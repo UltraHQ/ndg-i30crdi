@@ -2,7 +2,9 @@
 # RAM-only toggle to unhide Bass Boost (POWER_BASS 0x0b) & Live Dynamic (0x1f) in AppSetup -> Sound -> Advanced.
 # Never modifies /app or /rw_data; uses /tmp/.ndg_sound + mount --bind. Unplug/reboot or setting 0 = 100% stock.
 SD=/tmp/.ndg_sound
-BASE=/app/share/AppSetup/qml_new2.0/sound
+_APP=/app/share/AppSetup
+_TREE=qml_new2.0
+BASE="$_APP/$_TREE/sound"
 MSTATE=/tmp/.ndg_mounts
 L="${L:-/dev/null}"
 
