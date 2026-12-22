@@ -379,6 +379,19 @@ if [ "$HUB" = 1 ]; then
     done
     echo "  pages in $HSD: $(ls "$HSD" | tr '\n' ' ')" >>"$L"
     echo "  Open Settings -> 'NDG >' (top-right) -> pages. (AppHomeScreen NOT restarted; grid re-reads its QML when Settings opens.)" >>"$L"
+    if [ -f "$CODE/homescreen-pages/hs_nmode_inject.qml" ] && [ -f "$HSD/NdgNModeBridge.qml" ]; then
+      cp "$CODE/homescreen-pages/hs_nmode_inject.qml" /tmp/.ndg_hsnm.qml
+      _mq=/app/share/AppHomeScreen/qml_new2.0/HomeScreen/main.qml; _mc="$HSD/main_qml_new2.0.qml"
+      if [ -f "$_mq" ] && ! is_mnt "$_mq" && ! grep -q ndgNModeBridgeLoader "$_mq" 2>/dev/null; then
+        awk '/^}$/&&!d{while((getline l < "/tmp/.ndg_hsnm.qml")>0)print l; close("/tmp/.ndg_hsnm.qml"); d=1}{print}' "$_mq" > "$_mc"
+        NMN=$(grep -c ndgNModeBridgeLoader "$_mc"); NML=$(wc -l < "$_mc"); NMO=$(wc -l < "$_mq")
+        if [ "$NMN" -ge 1 ] && [ "$NML" -gt "$NMO" ] && [ "$(tail -n1 "$_mc")" = "}" ]; then
+          if mount --bind "$_mc" "$_mq" 2>>"$L"; then echo "$_mq" >> "$MSTATE"
+            echo "  bound N-Mode CRDi live bridge into qml_new2.0 main.qml ($NMO -> $NML lines)" >>"$L"
+          else echo "  WARN: bind of qml_new2.0 main.qml failed - N-Mode bridge inactive" >>"$L"; fi
+        else echo "  ABORT: injected main.qml looks wrong (bridge=$NMN lines $NMO->$NML) - left stock" >>"$L"; fi
+      fi
+    fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi
   if dbg; then   # developer tool (DEBUG_TOOLS=1)

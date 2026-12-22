@@ -58,7 +58,7 @@ NdgActionPage {
             id: col; x: 0; y: 52; width: pg.cw; spacing: 12
 
             NdgCard {
-                width: pg.cw; height: 226; title: "Factory N Mode status (RAM-only)"
+                width: pg.cw; height: 326; title: "Factory N Mode status (RAM-only)"
                 note: pg.shmFound ? ("shm id " + pg.nm.shmid + " · byte 0x21 = " + pg.nm.byte21) : "MICOM_STATUS_MESSAGE"
 
                 Row {
@@ -84,7 +84,7 @@ NdgActionPage {
                 }
 
                 Item {
-                    x: 0; y: 124; width: parent.width - 24; height: 48
+                    x: 0; y: 122; width: parent.width - 24; height: 48
                     Text { anchors.verticalCenter: parent.verticalCenter; x: 0; color: "#F4F5F6"; font.family: "HKMC_FONT_R"; font.pixelSize: 21
                            text: "Unlock automatically at USB plug / boot" }
                     NdgToggle {
@@ -92,6 +92,34 @@ NdgActionPage {
                         on: pg.setting("NMODE_AUTO", 0) === 1
                         busy: pg.pending === "NMODE_AUTO"
                         onToggled: pg.pick("NMODE_AUTO", pg.setting("NMODE_AUTO", 0) === 1 ? 0 : 1)
+                    }
+                }
+
+                Item {
+                    x: 0; y: 174; width: parent.width - 24; height: 48
+                    Text { anchors.verticalCenter: parent.verticalCenter; x: 0; color: "#F4F5F6"; font.family: "HKMC_FONT_R"; font.pixelSize: 21
+                           text: "2024 Facelift Track / Racing UI (nModeTrackUI)" }
+                    NdgToggle {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        on: pg.setting("NMODE_TRACK_UI", 0) === 1
+                        busy: pg.pending === "NMODE_TRACK_UI"
+                        onToggled: {
+                            var nv = pg.setting("NMODE_TRACK_UI", 0) === 1 ? 0 : 1
+                            try { if (typeof AppNModeModel !== "undefined" && AppNModeModel) AppNModeModel.nModeTrackUI = (nv === 1) } catch (e) {}
+                            pg.pick("NMODE_TRACK_UI", nv)
+                        }
+                    }
+                }
+
+                Item {
+                    x: 0; y: 226; width: parent.width - 24; height: 48
+                    Text { anchors.verticalCenter: parent.verticalCenter; x: 0; color: "#F4F5F6"; font.family: "HKMC_FONT_R"; font.pixelSize: 21
+                           text: "Feed live 1.6 CRDi C-CAN data into Factory N Mode" }
+                    NdgToggle {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        on: pg.setting("NMODE_CRDI_FEED", 1) === 1
+                        busy: pg.pending === "NMODE_CRDI_FEED"
+                        onToggled: pg.pick("NMODE_CRDI_FEED", pg.setting("NMODE_CRDI_FEED", 1) === 1 ? 0 : 1)
                     }
                 }
             }
@@ -128,13 +156,13 @@ NdgActionPage {
             }
 
             NdgCard {
-                width: pg.cw; height: 158; title: "What works on a non-N Hyundai i30 (1.6 CRDi)"
+                width: pg.cw; height: 158; title: "1.6 CRDi live bridge & 2024 Track UI"
                 Column {
                     x: 0; y: 0; width: parent.width - 24; spacing: 6
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: "#D7DADD"; font.family: "HKMC_FONT_R"; font.pixelSize: 18
-                           text: "• Live in Factory N Mode: Speed, G-Force plot, 0–100 km/h acceleration timer, Lap timer, and any engine gauges your Central Gateway forwards on M-CAN (0x15E / 0x15F)." }
+                           text: "• Live CRDi Bridge: feeds real C-CAN turbo boost, PS, Nm, oil temp, coolant, throttle, brake pressure, RPM & 7-DCT gear directly into Hyundai's original N-Mode gauges & graphs." }
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: "#D7DADD"; font.family: "HKMC_FONT_R"; font.pixelSize: 18
-                           text: "• Live on NDG's 'Engine / Oil Temp' page: reads BOTH M-CAN (can0) AND direct C-CAN powertrain frames (can1 0x492 / 0x316 / 0x329 / 0x545) — so oil temp, turbo boost, RPM, torque, DPF, 12 V and TPMS work even when the gateway hides N frames!" }
+                           text: "• 2024 Facelift Track / Racing UI: switches AppNModeModel.nModeTrackUI live between the 2021 i30 N layout and the newer 2024 Racing/Track dual-gauges & widgets." }
                 }
             }
         }

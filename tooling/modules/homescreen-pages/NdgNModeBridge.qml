@@ -1,0 +1,173 @@
+// Live 1.6 CRDi C-CAN -> Hyundai Factory N-Mode bridge + 2024 Facelift Track/Racing UI toggle.
+// Runs persistently inside AppHomeScreen's main.qml (RAM-only bind-mount).
+// Feeds real C-CAN telemetry (/tmp/.ndg_fast.json + /tmp/.ndg_can.json) directly into AppNModeModel's
+// native Q_SLOTS so Hyundai's original N-Mode gauges, dual-gauges, live graphs, and gear/RPM display
+// work with live CRDi turbo boost, torque, power, oil temp, coolant, throttle, brake pressure, and 7-DCT gear.
+import QtQuick 2.3
+
+Item {
+    id: br
+    width: 0; height: 0; visible: false
+
+    property int trackUi: 0
+    property int crdiFeed: 1
+    property bool inited: false
+    property bool hasBoost: false
+    property real lastFastT: -1
+    property real lastSlowT: -1
+
+    function hasModel() {
+        try { return typeof AppNModeModel !== "undefined" && AppNModeModel !== null } catch (e) { return false }
+    }
+    function nModeUnlocked() {
+        try {
+            if (typeof AppHomeModel !== "undefined" && AppHomeModel && AppHomeModel.nModeFlag !== undefined)
+                return !!AppHomeModel.nModeFlag
+        } catch (e) {}
+        return false
+    }
+    function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
+
+    function applyTrackUi() {
+        if (!hasModel()) return
+        try {
+            var want = (br.trackUi === 1)
+            if (AppNModeModel.nModeTrackUI !== want) AppNModeModel.nModeTrackUI = want
+        } catch (e) {}
+    }
+
+    function ensureInit() {
+        if (br.inited || !hasModel()) return
+        try {
+            // 1 atm reference (28 * 10.7316 + 458.98 = 759.46 mmHg -> * 1.333 = 1012.37 hPa)
+            AppNModeModel.slotAMP_CAN(28)
+            // Torque scale = 400 Nm (MUL_CODE=3 enables TQ_STND update; 40 * 10 = 400 Nm; zero friction offset)
+            AppNModeModel.slotMUL_CODE(3)
+            AppNModeModel.slotTQ_STND(40)
+            AppNModeModel.slotTQFR(0)
+            // Make 7-DCT gear indicator visible on Speed/Gear/RPM screen (CANConfTcu !== -1)
+            if (AppNModeModel.CANConfTcu === -1) AppNModeModel.slotCONF_TCU(1)
+            br.inited = true
+        } catch (e) {}
+    }
+
+    function readText(path, cb) {
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function() {
+            if (x.readyState !== XMLHttpRequest.DONE) return
+            cb(x.responseText || "")
+        }
+        try { x.open("GET", "file://" + path, true); x.send() } catch (e) {}
+    }
+
+    function parseConfInt(txt, key, defVal) {
+        var re = new RegExp("(^|\\n)" + key + "=([^\\r\\n]+)")
+        var m = re.exec(txt)
+        if (!m) return defVal
+        var n = parseInt(m[2], 10)
+        return isNaN(n) ? defVal : n
+    }
+
+    // Poll /tmp/.ndg_settings.conf every 2 s for NMODE_TRACK_UI and NMODE_CRDI_FEED
+    Timer {
+        interval: 2000; running: true; repeat: true; triggeredOnStart: true
+        onTriggered: {
+            br.readText("/tmp/.ndg_settings.conf", function(t) {
+                if (!t) return
+                br.trackUi = br.parseConfInt(t, "NMODE_TRACK_UI", 0)
+                br.crdiFeed = br.parseConfInt(t, "NMODE_CRDI_FEED", 1)
+                br.applyTrackUi()
+            })
+        }
+    }
+
+    // Poll /tmp/.ndg_can.json every 1 s for slow temps (Oil Temp, Coolant) + Boost validity
+    Timer {
+        interval: 1000; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: true
+        onTriggered: {
+            if (!br.hasModel() || !br.nModeUnlocked()) return
+            br.applyTrackUi()
+            br.ensureInit()
+            br.readText("/tmp/.ndg_can.json", function(t) {
+                if (!t) return
+                var c = null; try { c = JSON.parse(t) } catch (e) { return }
+                if (!c || c.T === undefined || c.T === br.lastSlowT) return
+                br.lastSlowT = c.T
+                br.hasBoost = (c.BOOST_BAR_OK === 1)
+                try {
+                    if (c.OIL_TEMP_C_OK === 1 && !isNaN(c.OIL_TEMP_C)) {
+                        // calculationOilTemp: raw * 0.75 - 40
+                        var oRaw = br.clamp(Math.round((Number(c.OIL_TEMP_C) + 40.0) / 0.75), 0, 254)
+                        AppNModeModel.slotCR_Ems_EngOilTemp(oRaw)
+                    }
+                    if (c.COOLANT_C_OK === 1 && !isNaN(c.COOLANT_C)) {
+                        // calculationCoolantTemp: raw * 0.75 - 48
+                        var cRaw = br.clamp(Math.round((Number(c.COOLANT_C) + 48.0) / 0.75), 0, 254)
+                        AppNModeModel.slotTEMP_ENG(cRaw)
+                    }
+                } catch (e) {}
+            })
+        }
+    }
+
+    // Poll /tmp/.ndg_fast.json every 250 ms (4 Hz) for live RPM, Turbo Boost, Torque, Power, Throttle, Brake, Speed, 7-DCT Gear
+    Timer {
+        interval: 250; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: false
+        onTriggered: {
+            if (!br.hasModel() || !br.nModeUnlocked()) return
+            br.ensureInit()
+            br.readText("/tmp/.ndg_fast.json", function(t) {
+                if (!t) return
+                var f = null; try { f = JSON.parse(t) } catch (e) { return }
+                if (!f || f.T === undefined || f.T === br.lastFastT) return
+                br.lastFastT = f.T
+                try {
+                    if (f.fs !== "none" && !isNaN(f.spd)) {
+                        AppNModeModel.slotCANSpeedValue(Number(f.spd))
+                        AppNModeModel.calculationSpeed()
+                    }
+                    if (f.ice && f.ice.ok === 1) {
+                        var rpm = Number(f.ice.rpm)
+                        if (!isNaN(rpm) && rpm >= 0) {
+                            // slotN: rpm = raw * 0.25
+                            AppNModeModel.slotN(br.clamp(Math.round(rpm * 4.0), 0, 65535))
+                        }
+                        if (br.hasBoost && !isNaN(f.ice.bst)) {
+                            // calculationTurboBoost: kPa = (raw * 1.322 - 1012.3666) / 10
+                            var bstBar = Math.max(0.0, Number(f.ice.bst))
+                            var bstRaw = br.clamp(Math.round((1012.3666 + bstBar * 1000.0) / 1.322), 0, 3097)
+                            AppNModeModel.slotCR_Ems_BstPre(bstRaw)
+                        }
+                        if (!isNaN(f.ice.nm)) {
+                            // calculationTorque: Nm = tq_stnd(400) * (tqi_acor - tqfr(0)) / 100, tqi_acor = raw * 0.390625
+                            var nm = br.clamp(Number(f.ice.nm), 0.0, 400.0)
+                            var tqiRaw = br.clamp(Math.round(nm / 400.0 * 100.0 / 0.390625), 0, 255)
+                            AppNModeModel.slotTQI_ACOR(tqiRaw)
+                            AppNModeModel.slotTQI(tqiRaw)
+                            AppNModeModel.calculationPower()
+                        }
+                        if (!isNaN(f.ice.thr)) {
+                            // calculationThrottle: pct = raw * 0.3906
+                            var thrRaw = br.clamp(Math.round(br.clamp(Number(f.ice.thr), 0.0, 100.0) / 0.3906), 0, 255)
+                            AppNModeModel.slotPV_AV_CAN(thrRaw)
+                        }
+                        if (!isNaN(f.ice.brk)) {
+                            // calculationBrakePress: bar = raw * 0.1
+                            var brkRaw = br.clamp(Math.round(br.clamp(Number(f.ice.brk), 0.0, 200.0) * 10.0), 0, 8190)
+                            AppNModeModel.slotCylPres(brkRaw)
+                        }
+                        var gr = f.ice.gr !== undefined ? Number(f.ice.gr) : 0
+                        var gs = f.ice.gs !== undefined ? Number(f.ice.gs) : -1
+                        if (gr >= 1 && gr <= 7) {
+                            AppNModeModel.slotEMS_CurGr(gr)
+                            AppNModeModel.gearPosRightTxtImg = String(gr)
+                        } else if (gs >= 0) {
+                            var gTxt = (gs === 0) ? "P" : (gs === 7 ? "R" : (gs === 6 ? "N" : "D"))
+                            AppNModeModel.gearPosRightTxtImg = gTxt
+                        }
+                    }
+                } catch (e) {}
+            })
+        }
+    }
+}
