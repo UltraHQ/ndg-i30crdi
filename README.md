@@ -1,5 +1,7 @@
 # NDG: open add-ons for Gen5W head units
 
+Info: It's 100% vibe code adjusted to make it i30 crdi 2021 compatible. It works on my machine. No guarantees.
+
 Live battery, speed and climate dashboards, battery preconditioning, a virtual engine sound, wireless Android Auto work and
 more for the Hyundai / Kia **Gen5W** infotainment unit (LG, `S5W_L`). Developed and tested on a **Hyundai Inster (EU, UNECE)**
 on head-unit software **`260128`**.
