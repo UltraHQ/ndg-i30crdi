@@ -35,8 +35,8 @@
         id: ndgWarmBanner
         z: 2500
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 18
-        width: 560; height: 64; radius: 16
+        y: 104
+        width: 560; height: 68; radius: 16
         visible: opacity > 0.01
         opacity: 0
         color: "#E8102618"

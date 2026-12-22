@@ -519,7 +519,7 @@ Item {
                     color: testMa.pressed ? "#2A4B7A" : "#1C2B42"
                     border.color: "#4B8BF0"; border.width: 1
                     Text { anchors.centerIn: parent; color: "#E8F1FF"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "Test" }
-                    MouseArea { id: testMa; anchors.fill: parent; onClicked: { if (pg.hub) pg.hub.tap("aa-cluster-tbt.oil-warm-test") } }
+                    MouseArea { id: testMa; anchors.fill: parent; onClicked: { if (pg.hub) { pg.hub.showWarmBanner(pg.warmTarget()); pg.hub.tap("aa-cluster-tbt.oil-warm-test") } } }
                 }
             }
         }

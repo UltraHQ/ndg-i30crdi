@@ -329,16 +329,21 @@ Item {
         MouseArea { anchors.fill: parent; onClicked: hub.tipText = "" }
     }
 
-    // ---- Non-blocking auto-dismiss Motor Warm banner (no click required; fades out after 6 s) ----
+    // ---- Non-blocking auto-dismiss Motor Warm banner (y: 104 = below the 90 px vendor statusbar; fades out after 6 s) ----
+    function showWarmBanner(deg) {
+        hubWarmBanner.bannerText = "MOTOR WARM  ·  Öl " + (deg !== undefined && deg !== "" ? deg : "90") + " °C"
+        hubWarmBanner.opacity = 1
+        hubWarmHide.restart()
+    }
     Rectangle {
         id: hubWarmBanner
         z: 1100
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 16
-        width: 560; height: 64; radius: 16
+        y: 104
+        width: 560; height: 68; radius: 16
         visible: opacity > 0.01
         opacity: 0
-        color: "#F0102A1A"
+        color: "#F2102E1C"
         border.color: "#5BD17A"; border.width: 2
         property string lastSeen: ""
         property bool primed: false
@@ -346,7 +351,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 250 } }
         Text {
             anchors.centerIn: parent
-            color: "#E8F9EC"; font.family: "HKMC_FONT_B"; font.pixelSize: 24
+            color: "#E8F9EC"; font.family: "HKMC_FONT_B"; font.pixelSize: 26
             text: hubWarmBanner.bannerText
         }
         Timer { id: hubWarmHide; interval: 6000; repeat: false; onTriggered: hubWarmBanner.opacity = 0 }
@@ -363,10 +368,7 @@ Item {
                     if (t !== "" && t !== hubWarmBanner.lastSeen) {
                         hubWarmBanner.lastSeen = t
                         var p = t.split("|")
-                        var deg = p.length > 1 ? p[1] : "90"
-                        hubWarmBanner.bannerText = "MOTOR WARM  ·  Öl " + deg + " °C"
-                        hubWarmBanner.opacity = 1
-                        hubWarmHide.restart()
+                        hub.showWarmBanner(p.length > 1 ? p[1] : "90")
                     }
                 })
             }
