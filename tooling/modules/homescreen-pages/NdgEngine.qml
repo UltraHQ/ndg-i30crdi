@@ -54,8 +54,6 @@ Item {
     property real odoKm: NaN
     property int driveMode: -1
     property int clusterOil: 1
-    property int warmAlert: 90
-    property int warmBeep: 0
     property string clusterState: ""
     property string clusterSum: ""
 
@@ -131,8 +129,6 @@ Item {
 
     function pickSetting(key, val) {
         if (key === "CLUSTER_OIL") pg.clusterOil = val
-        else if (key === "OIL_WARM_ALERT") pg.warmAlert = val
-        else if (key === "OIL_WARM_BEEP") pg.warmBeep = val
         if (!pg.hub) return
         pg.hub.hold(key, val)
         pg.hub.readTo("/tmp/.ndg_tap/aa/" + key + "_" + val, function(t) {
@@ -175,7 +171,7 @@ Item {
         }
     }
 
-    function warmTarget() { return pg.warmAlert >= 70 ? pg.warmAlert : 90 }
+    function warmTarget() { return 90 }
     function warmText(t) {
         if (isNaN(t)) return "WAITING FOR CAN"
         var tgt = pg.warmTarget()
@@ -266,8 +262,6 @@ Item {
             hub.readTo("/tmp/.ndg_settings.conf", function(t) {
                 if (t !== "") {
                     var v = hub.heldNum(t, "CLUSTER_OIL"); if (v >= 0) pg.clusterOil = v
-                    var wa = hub.heldNum(t, "OIL_WARM_ALERT"); if (wa >= 0) pg.warmAlert = wa
-                    var wb = hub.heldNum(t, "OIL_WARM_BEEP"); if (wb >= 0) pg.warmBeep = wb
                 }
             })
             hub.readTo("/tmp/.ndg_cantx.json", function(t) {
@@ -482,9 +476,9 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 322; width: pg.col3W; height: 256; title: "CRDi · 12 V · Warm-Alert"
+            x: pg.col3X; y: 322; width: pg.col3W; height: 256; title: "CRDi · 12 V"
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 6
+                x: 0; y: 0; width: parent.width; spacing: 8
                 NdgRow {
                     label: "DPF status"
                     value: pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN / WARN" : "CHECK DPF"))
@@ -492,35 +486,6 @@ Item {
                 }
                 NdgRow { label: "12 V system"; value: pg.f1(pg.vb12, 2) + " V" + (isNaN(pg.v12Soc) ? "" : (" · " + Math.round(pg.v12Soc) + "%")); src: "alt " + pg.f1(pg.altDuty, 0) + "%" }
                 NdgRow { label: "Odometer"; value: isNaN(pg.odoKm) ? "--" : (Math.round(pg.odoKm) + " km"); src: "CAN0 0x56E" }
-            }
-            Row {
-                x: 0; y: 158; spacing: 5; height: 36
-                Text { anchors.verticalCenter: parent.verticalCenter; color: "#C9CDD2"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "Warm:" }
-                Repeater {
-                    model: [ { v: 0, l: "Off" }, { v: 80, l: "80°" }, { v: 85, l: "85°" }, { v: 90, l: "90°" } ]
-                    delegate: Rectangle {
-                        width: 48; height: 34; radius: 10
-                        color: pg.warmAlert === modelData.v ? "#2E7D3E" : "#23262D"
-                        border.color: pg.warmAlert === modelData.v ? "#5BD17A" : "#3A3E47"; border.width: 1
-                        Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: modelData.l }
-                        MouseArea { anchors.fill: parent; onClicked: pg.pickSetting("OIL_WARM_ALERT", modelData.v) }
-                    }
-                }
-                Rectangle {
-                    width: 78; height: 34; radius: 10
-                    color: pg.warmBeep === 1 ? "#2E7D3E" : "#23262D"
-                    border.color: pg.warmBeep === 1 ? "#5BD17A" : "#3A3E47"; border.width: 1
-                    Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 13
-                           text: pg.warmBeep === 1 ? "Ton: AN" : "Ton: AUS" }
-                    MouseArea { anchors.fill: parent; onClicked: pg.pickSetting("OIL_WARM_BEEP", pg.warmBeep === 1 ? 0 : 1) }
-                }
-                Rectangle {
-                    width: 60; height: 34; radius: 10
-                    color: testMa.pressed ? "#2A4B7A" : "#1C2B42"
-                    border.color: "#4B8BF0"; border.width: 1
-                    Text { anchors.centerIn: parent; color: "#E8F1FF"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "Test" }
-                    MouseArea { id: testMa; anchors.fill: parent; onClicked: { if (pg.hub) { pg.hub.showWarmBanner(pg.warmTarget()); pg.hub.tap("aa-cluster-tbt.oil-warm-test") } } }
-                }
             }
         }
     }

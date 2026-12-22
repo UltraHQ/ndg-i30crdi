@@ -38,7 +38,7 @@ fi
 
 sec "S0 guards"
 grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_NAVI_MUTE is not 1"; finish 2; }
-grep -qE '^(AA_CLUSTER_TBT=1|CP_CLUSTER_TBT=1|CLUSTER_OIL=[12]|OIL_WARM_ALERT=[789])' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: no cluster display feature enabled"; finish 2; }
+grep -qE '^(AA_CLUSTER_TBT=1|CP_CLUSTER_TBT=1|CLUSTER_OIL=[12])' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: no cluster display feature enabled"; finish 2; }
 # The muted frames depend on the car family, and AppNavi's build-id alone does not tell it (one firmware serves several
 # cars): optCanDB 2/3 or "...High" = 3D-High; Inster (AX) and Hyundai i30 (PD, verified 2D cluster) = 2D; else refused.
 _cdb=$(sed -n 's/^OPTCANDB=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)

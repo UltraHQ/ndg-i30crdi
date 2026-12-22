@@ -377,41 +377,6 @@ if [ "$HUB" = 1 ]; then
         else echo "  WARN: bind of the $_t hub tile failed - that home screen left stock" >>"$L"; fi
       else echo "  ABORT $_t: injected grid file looks wrong (tile=$HSN lines $HSO->$HSL) - left stock" >>"$L"; fi
     done
-    # RAM-only AppOSDManager osdAlert.qml fallback: when our NotifyOSDRequest triggers an alert with empty getStringB(),
-    # show the Motor Warm text from /tmp/.ndg_oil_warm_banner right in Hyundai's native top bar (even over fullscreen AA).
-    for _ot in qml_new2.0 qml_eco3.0; do
-      _oa="/app/share/AppOSDManager/$_ot/osdAlert.qml"
-      if [ -f "$_oa" ] && ! is_mnt "$_oa" && grep -q 'AppOSDEngine.getStringB()' "$_oa" 2>/dev/null; then
-        _oc="$HSD/osdAlert_$_ot.qml"
-        awk '{
-          if ($0 ~ /return \(qsTr\(AppOSDEngine\.getStringB\(\)\)/) {
-            print "            stringB.text = Qt.binding(function() { var s = qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language; return s !== \"\" ? s : ndgOsdTxt })"
-            next
-          }
-          print
-        }' "$_oa" | sed '$d' > "$_oc.tmp" 2>/dev/null
-        cat >> "$_oc.tmp" <<'OSDQML'
-    property string ndgOsdTxt: "MOTOR WARM"
-    Component.onCompleted: {
-        try {
-            var x = new XMLHttpRequest()
-            x.onreadystatechange = function() {
-                if (x.readyState === XMLHttpRequest.DONE) {
-                    var t = (x.responseText || "").trim()
-                    if (t !== "") { var p = t.split("|"); ndgOsdTxt = "MOTOR WARM  ·  Öl " + (p.length > 1 ? p[1] : "90") + " °C" }
-                }
-            }
-            x.open("GET", "file:///tmp/.ndg_oil_warm_banner", true); x.send()
-        } catch (e) {}
-    }
-}
-OSDQML
-        if tail -n 1 "$_oa" | grep -q '^}' && [ -s "$_oc.tmp" ]; then
-          mv -f "$_oc.tmp" "$_oc"
-          mount --bind "$_oc" "$_oa" 2>>"$L" && echo "$_oa" >> "$MSTATE" && echo "  AppOSDManager osdAlert.qml bound ($_ot) for system-wide Motor Warm OSD" >>"$L"
-        else rm -f "$_oc.tmp"; fi
-      fi
-    done
     echo "  pages in $HSD: $(ls "$HSD" | tr '\n' ' ')" >>"$L"
     echo "  Open Settings -> 'NDG >' (top-right) -> pages. (AppHomeScreen NOT restarted; grid re-reads its QML when Settings opens.)" >>"$L"
     stamp "hub bound"
@@ -529,19 +494,19 @@ fi
 # AA turn-by-turn -> cluster (AA_CLUSTER_TBT=1) and Maps -> preconditioning (AA_PRECOND=1/2): 86 injects the nav receiver
 # into AppProjection BEFORE the phone connects and starts the follower (CANService nav-follow, idle = no TX).
 # Unplug: the watchdog SIGTERMs CANService -> it clears the cluster and exits.
-_pc=$(setv AA_PRECOND); _coil=$(setv CLUSTER_OIL); _owa=$(setv OIL_WARM_ALERT)
+_pc=$(setv AA_PRECOND); _coil=$(setv CLUSTER_OIL)
 if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; then
   ( AA_NAV_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null &
   echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0}: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
 fi
-if { [ "$_coil" = 1 ] || [ "$_coil" = 2 ] || [ "${_owa:-0}" -ge 70 ] 2>/dev/null; } && [ -f "$CODE/modules/aa-cluster-tbt/follow.sh" ]; then
+if { [ "$_coil" = 1 ] || [ "$_coil" = 2 ]; } && [ -f "$CODE/modules/aa-cluster-tbt/follow.sh" ]; then
   ( sh "$CODE/modules/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null &
-  echo "CLUSTER_OIL=${_coil:-0} OIL_WARM_ALERT=${_owa:-0}: follower started immediately for cluster oil / warm alert" >>"$L"
+  echo "CLUSTER_OIL=${_coil:-0}: follower started immediately for cluster oil display" >>"$L"
 fi
 # AA_NAVI_MUTE=1: navi_mute.so -> AppNavi, so the factory nav's own cluster frames (free-drive lane strips, no-route arrows)
 # stop fighting ours while AA, CarPlay or CLUSTER_OIL displays on the cluster; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
 # refuses any AppNavi build / car family it has no landmarks for (Oldcustard e9a83a9; 2D landmarks added here).
-if [ "$(setv AA_NAVI_MUTE)" = 1 ] && [ -f "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ] && { [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$(setv CP_CLUSTER_TBT)" = 1 ] || [ "$_coil" = 1 ] || [ "$_coil" = 2 ] || [ "${_owa:-0}" -ge 70 ] 2>/dev/null; }; then
+if [ "$(setv AA_NAVI_MUTE)" = 1 ] && [ -f "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ] && { [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$(setv CP_CLUSTER_TBT)" = 1 ] || [ "$_coil" = 1 ] || [ "$_coil" = 2 ]; }; then
   ( NAVI_MUTE_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ) >/dev/null 2>&1 </dev/null &
   echo "AA_NAVI_MUTE=1: launched in background (navi_mute.so -> AppNavi)" >>"$L"
 fi

@@ -910,18 +910,13 @@ static int follow_ok(aanav_t *n, char *why, size_t wn){
   return fresh && carok && n->active && !g_carnav; }
 
 /* CLUSTER_OIL (1 = big °C number + warm-up bar + text, 2 = text only, 0 = off): live engine oil temperature on the
-   cluster's navigation page whenever neither phone guidance nor AppNavi guidance is active. 2D/3D-Low classic clusters.
-   OIL_WARM_ALERT (0 = off, 80 / 85 / 90 = target °C): one-shot 12 s cluster popup (0x71 flag + "MOTOR WARM! Öl 90°C")
-   the first time oil reaches target °C after being seen cold (< target - 5 °C). Optional beep via /tmp/.ndg_oil_warm_event. */
-typedef struct { int mode; double oil, cool; int cool_ok, dpf, alert, target; } oil_nav_t;
+   cluster's navigation page whenever neither phone guidance nor AppNavi guidance is active. 2D/3D-Low classic clusters. */
+typedef struct { int mode; double oil, cool; int cool_ok, dpf; } oil_nav_t;
 static int g_oil_showing = 0;
-static int g_warm_armed = 0, g_warm_fired = 0;
-static long g_warm_until = 0;
 static int oil_follow_ok(oil_nav_t *o, char *why, size_t wn){
   memset(o,0,sizeof *o);
   int m = setting_int("CLUSTER_OIL",0); o->mode = m;
-  int wt = setting_int("OIL_WARM_ALERT",0); o->target = wt;
-  if (m!=1 && m!=2 && wt<70){ snprintf(why,wn,"CLUSTER_OIL=%d OIL_WARM_ALERT=%d (off)",m,wt); return 0; }
+  if (m!=1 && m!=2){ snprintf(why,wn,"CLUSTER_OIL=%d (off)",m); return 0; }
   g_carnav = navfocus_car_owns();
   if (g_carnav){ snprintf(why,wn,"CLUSTER_OIL=%d paused: the car's own navigation is guiding",m); return 0; }
   long aj=-1; const char *pj=P_CANJSON; if (dry && getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON");
@@ -932,25 +927,10 @@ static int oil_follow_ok(oil_nav_t *o, char *why, size_t wn){
   int have_oil = jok(j,"OIL_C") && jnum(j,"OIL_C",&o->oil);
   o->cool_ok = jok(j,"COOL_C") && jnum(j,"COOL_C",&o->cool);
   double dv=0; if (jok(j,"DPF_STAT") && jnum(j,"DPF_STAT",&dv)) o->dpf=(int)dv;
-  long now = mono_ms();
-  if (fresh && carok && have_oil && wt >= 70){
-    if (!g_warm_armed && !g_warm_fired && o->oil < (double)(wt - 5)){
-      g_warm_armed = 1;
-      if (g_follow) logf_("cluster-oil: warm-up alert ARMED (target %d C, current %.1f C)", wt, o->oil); }
-    else if (g_warm_fired && o->oil < (double)(wt - 15)){
-      g_warm_fired = 0; g_warm_armed = 1;
-      if (g_follow) logf_("cluster-oil: warm-up alert re-armed after cool-down (%.1f C)", o->oil); }
-    else if (g_warm_armed && !g_warm_fired && o->oil >= (double)wt){
-      g_warm_fired = 1; g_warm_armed = 0; g_warm_until = now + 12000L;
-      if (g_follow) logf_("cluster-oil: WARM-UP ALERT TRIGGERED (%.1f C >= %d C; showing 12 s on cluster)", o->oil, wt);
-      if (!dry){
-        FILE *bf = fopen("/tmp/.ndg_oil_warm_event","w");
-        if (bf){ fprintf(bf,"%d\n",(int)(o->oil + 0.5)); fclose(bf); } } } }
-  int want = (m==1 || m==2);
-  snprintf(why,wn,"setting CLUSTER_OIL=%d OIL_WARM_ALERT=%d%s; can.json %s (%ld ms); OIL_C %s (%.1f C); car %s",
-           m, wt, o->alert?" [ALERT]":"", fresh?"fresh":"STALE", aj, have_oil?"OK":"MISSING", o->oil, nav_carword(j));
+  snprintf(why,wn,"setting CLUSTER_OIL=%d; can.json %s (%ld ms); OIL_C %s (%.1f C); car %s",
+           m, fresh?"fresh":"STALE", aj, have_oil?"OK":"MISSING", o->oil, nav_carword(j));
   free(j);
-  return want && fresh && carok && have_oil; }
+  return fresh && carok && have_oil; }
 
 /* ------------------------------------------------------------------ the one TX path */
 static char il_last[700]="";
@@ -1960,21 +1940,20 @@ static int nav_follow(int for_s){
         if (refresh_ms>60000) refresh_ms=60000; if (refresh_ms<0) refresh_ms=0; }
       int oil_i = (int)(oil.oil >= 0 ? oil.oil + 0.5 : oil.oil - 0.5);
       int cool_i = oil.cool_ok ? (int)(oil.cool >= 0 ? oil.cool + 0.5 : oil.cool - 0.5) : -999;
-      int wtgt = oil.target >= 70 ? oil.target : 90;
       unsigned disp_oil = oil_i < 0 ? 0u : (oil_i > 250 ? 250u : (unsigned)oil_i);
-      unsigned bar = oil.oil < 40.0 ? 1u : (oil.oil >= (double)wtgt ? 9u : (1u + (unsigned)((oil.oil - 40.0) * 8.0 / (double)(wtgt - 40))));
+      unsigned bar = oil.oil < 40.0 ? 1u : (oil.oil >= 90.0 ? 9u : (1u + (unsigned)((oil.oil - 40.0) * 8.0 / 50.0)));
       if (bar < 1u) bar = 1u; if (bar > 9u) bar = 9u;
       uint8_t f115[8], f123[8], hb[8]; char hsnd[64], w[160];
       if (oil.mode == 1){
         arrow_t ao; memset(&ao,0,sizeof ao); ao.ok=1; ao.tn=0x0D; ao.tf=0x41; ao.dir=0x00;
-        follow_frames(&ao,1,oil.alert ? 9u : bar,disp_oil,0,0,1,f115,f123);
-        snprintf(w,sizeof w,"cluster-oil %s%d C (bar %u/9)",oil.alert?"WARM ":"",oil_i,oil.alert?9u:bar);
+        follow_frames(&ao,1,bar,disp_oil,0,0,1,f115,f123);
+        snprintf(w,sizeof w,"cluster-oil %d C (bar %u/9)",oil_i,bar);
       } else {
         /* Mode 2 (No Bar): arrival flag 0x71 + F0 text "Öl 92°C · H2O 95°C" without the blue approach bar
            (0x02 NAV_NOTURN hides F0 text on the i30 digital cluster and shows only the compass + 0x1E7 km) */
         memset(f115,0,8); memcpy(f123,BAR_NOLANE,8);
         f115[0]=0x71; f115[3]=0x00; f115[4]=(uint8_t)((disp_oil>>8)&0xFF); f115[5]=(uint8_t)(disp_oil&0xFF);
-        snprintf(w,sizeof w,"cluster-oil clean %s%d C (flag 0x71, no bar)",oil.alert?"WARM ":"",oil_i);
+        snprintf(w,sizeof w,"cluster-oil clean %d C (flag 0x71, no bar)",oil_i);
       }
       int over115 = showing && ov(ID_NAV,l115,w115,hb,hsnd);
       if (over115) over_stat(0,hb,hsnd);
