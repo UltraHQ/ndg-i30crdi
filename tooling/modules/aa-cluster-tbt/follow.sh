@@ -17,15 +17,13 @@ case "${1:-start}" in
     i=0; while [ $i -lt 20 ] && ! follow_pid >/dev/null; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done
     p=$(follow_pid) && {
       note "58: follower started pid $p (log $LOG)"
-      # Head-unit auto-dismiss banner + optional factory beep (OIL_WARM_BEEP=1): watch /tmp/.ndg_oil_warm_event while CANService lives
-      ( while [ -d "/proc/$p" ]; do
+      # System-wide OSD banner (works over Android Auto) + optional ALSA chime (OIL_WARM_BEEP=1)
+      ( _osdsh="$(dirname "$0")/oil-osd.sh"
+        while [ -d "/proc/$p" ]; do
           if [ -f /tmp/.ndg_oil_warm_event ]; then
             _ot=$(head -n 1 /tmp/.ndg_oil_warm_event 2>/dev/null | tr -cd '0-9')
             rm -f /tmp/.ndg_oil_warm_event 2>/dev/null
-            printf '%s|%s\n' "$(date +%s 2>/dev/null || echo 1)" "${_ot:-90}" > /tmp/.ndg_oil_warm_banner 2>/dev/null
-            if grep -q '^OIL_WARM_BEEP=1' /tmp/.ndg_settings.conf 2>/dev/null; then
-              dbus-send --system --type=method_call --dest=com.lge.car.micom /com/lge/car/micom com.lge.car.micom.audio.SetBeepPlay array:byte:0x00 >/dev/null 2>&1
-            fi
+            [ -f "$_osdsh" ] && sh "$_osdsh" "${_ot:-90}" >/dev/null 2>&1
           fi
           sleep 1
         done ) </dev/null >/dev/null 2>&1 &

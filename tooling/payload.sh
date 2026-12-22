@@ -377,6 +377,41 @@ if [ "$HUB" = 1 ]; then
         else echo "  WARN: bind of the $_t hub tile failed - that home screen left stock" >>"$L"; fi
       else echo "  ABORT $_t: injected grid file looks wrong (tile=$HSN lines $HSO->$HSL) - left stock" >>"$L"; fi
     done
+    # RAM-only AppOSDManager osdAlert.qml fallback: when our NotifyOSDRequest triggers an alert with empty getStringB(),
+    # show the Motor Warm text from /tmp/.ndg_oil_warm_banner right in Hyundai's native top bar (even over fullscreen AA).
+    for _ot in qml_new2.0 qml_eco3.0; do
+      _oa="/app/share/AppOSDManager/$_ot/osdAlert.qml"
+      if [ -f "$_oa" ] && ! is_mnt "$_oa" && grep -q 'AppOSDEngine.getStringB()' "$_oa" 2>/dev/null; then
+        _oc="$HSD/osdAlert_$_ot.qml"
+        awk '{
+          if ($0 ~ /return \(qsTr\(AppOSDEngine\.getStringB\(\)\)/) {
+            print "            stringB.text = Qt.binding(function() { var s = qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language; return s !== \"\" ? s : ndgOsdTxt })"
+            next
+          }
+          print
+        }' "$_oa" | sed '$d' > "$_oc.tmp" 2>/dev/null
+        cat >> "$_oc.tmp" <<'OSDQML'
+    property string ndgOsdTxt: "MOTOR WARM"
+    Component.onCompleted: {
+        try {
+            var x = new XMLHttpRequest()
+            x.onreadystatechange = function() {
+                if (x.readyState === XMLHttpRequest.DONE) {
+                    var t = (x.responseText || "").trim()
+                    if (t !== "") { var p = t.split("|"); ndgOsdTxt = "MOTOR WARM  ·  Öl " + (p.length > 1 ? p[1] : "90") + " °C" }
+                }
+            }
+            x.open("GET", "file:///tmp/.ndg_oil_warm_banner", true); x.send()
+        } catch (e) {}
+    }
+}
+OSDQML
+        if tail -n 1 "$_oa" | grep -q '^}' && [ -s "$_oc.tmp" ]; then
+          mv -f "$_oc.tmp" "$_oc"
+          mount --bind "$_oc" "$_oa" 2>>"$L" && echo "$_oa" >> "$MSTATE" && echo "  AppOSDManager osdAlert.qml bound ($_ot) for system-wide Motor Warm OSD" >>"$L"
+        else rm -f "$_oc.tmp"; fi
+      fi
+    done
     echo "  pages in $HSD: $(ls "$HSD" | tr '\n' ' ')" >>"$L"
     echo "  Open Settings -> 'NDG >' (top-right) -> pages. (AppHomeScreen NOT restarted; grid re-reads its QML when Settings opens.)" >>"$L"
     stamp "hub bound"
