@@ -1931,7 +1931,11 @@ static int nav_follow(int for_s){
           if (list_shown){ tx(ID_LIST1,LIST_EMPTY,"cluster-oil: clear previous TBT list",1); tx(ID_LIST2,LIST_EMPTY,"cluster-oil: clear previous TBT list 2",1); list_shown=0; memcpy(l507,LIST_EMPTY,8); memcpy(l3CA,LIST_EMPTY,8); }
           if (names_shown){ tx_tp(ID_TP_TEXT,TP_NAMES_EMPTY,3,"cluster-oil: clear previous TBT names",1); names_shown=0; lnames_n=-1; }
           if (lanes_shown){ tx_lanes(LANE_CLEAR,"cluster-oil: clear previous lanes",1); lanes_shown=0; lanes_sent=0; memcpy(llanes,LANE_CLEAR,LANE_TP_N); }
-          memset(l115,0,8); memset(l123,0,8); memset(l1E7,0,8); lst[0]=0; ldn[0]=0; }
+          /* Clear any previous 0x1E7 destination distance & F4 destination name when Maps guidance ends
+             and CLUSTER_OIL takes over; otherwise the last remaining km stays stuck above the fuel gauge. */
+          tx(ID_DEST,DEST_INVALID,"cluster-oil: clear previous destination (0x1E7 invalid)",0);
+          if (ldn[0]) tx_tp(ID_TP_TEXT,TP_DEST_EMPTY,4,"cluster-oil: clear previous destination name",0);
+          memset(l115,0,8); memset(l123,0,8); memset(l1E7,0,8); lst[0]=0; ldn[0]=0; dest_last=-1; }
         g_oil_showing=1; sm.have=0; arrow_up=0; textoff=0;
         logf_("nav-follow: CLUSTER_OIL GO - %s",owhy); snprintf(lastwhy,sizeof lastwhy,"OIL"); }
       long refresh_ms; { const char *hd=hu_dir(); char hp[220]; struct stat hs; int alive=0;

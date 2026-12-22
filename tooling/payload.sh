@@ -392,6 +392,9 @@ if [ "$HUB" = 1 ]; then
         else echo "  ABORT: injected main.qml looks wrong (bridge=$NMN lines $NMO->$NML) - left stock" >>"$L"; fi
       fi
     fi
+    if [ -f "$CODE/modules/core/sound-hidden.sh" ] && [ "$(sed -n 's/^SOUND_HIDDEN_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" = 1 ]; then
+      L="$L" sh "$CODE/modules/core/sound-hidden.sh" on
+    fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi
   if dbg; then   # developer tool (DEBUG_TOOLS=1)
