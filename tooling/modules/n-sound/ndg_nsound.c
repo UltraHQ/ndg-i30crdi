@@ -180,6 +180,20 @@ static int read_fast(in_t *in, double *T){
   in->rgl = jnum(b, "rgl", &v) ? (int)v : -1;
   in->ap = jnum(b, "ap", &v) ? (int)v : -1; in->brk = jnum(b, "brk", &v) ? (int)v : -1;
   in->prnd = jnum(b, "prnd", &v) ? (int)v : -1;
+  /* ICE / 1.6 CRDi feed ("ice":{"ok":1,"rpm":..,"thr":..,"brk":..,"nm":..,"gs":..}) when EV fields are absent */
+  const char *ip = strstr(b, "\"ice\":{");
+  if (ip && jnum(ip, "ok", &v) && (int)v == 1) {
+    if (in->ap < 0 && jnum(ip, "thr", &v)) in->ap = (int)clampd(v * AP_FULL / 100.0 + 0.5, 0, AP_FULL);
+    if (in->tq == 0 && jnum(ip, "nm", &v) && v > 0) in->tq = clampd(v * (TQMAX / 280.0), 0, TQMAX * 1.15);
+    if (in->brk < 0 && jnum(ip, "brk", &v)) in->brk = (v > 1.5) ? 1 : 0;
+    if (in->prnd < 0 && jnum(ip, "gs", &v)) {
+      int gs = (int)v;
+      if (gs == 0) in->prnd = 1;                  /* P */
+      else if (gs == 5 || gs == 8) in->prnd = 0;  /* D / S */
+      else if (gs == 6) in->prnd = 3;             /* N */
+      else if (gs == 7) in->prnd = 2;             /* R */
+    }
+  }
   return 1; }
 
 /* ------------------------------------------------------------------ engine state */

@@ -28,7 +28,7 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 # <<< mod:aa-cluster-tbt
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
-OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_OIL=$(get CLUSTER_OIL); OLD_OWA=$(get OIL_WARM_ALERT); OLD_THM=$(get HU_THEME)
+OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_OIL=$(get CLUSTER_OIL); OLD_OWA=$(get OIL_WARM_ALERT)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
@@ -129,10 +129,5 @@ fi
 _cpw=$(cat /tmp/.ndg_carplay.pid 2>/dev/null)
 if [ "$(get CP_CLUSTER_TBT)" = 1 ] && [ -n "$_cpw" ] && [ -d "/proc/$_cpw" ] && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ]; then
   ( sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null & echo "CarPlay -> cluster: CP_CLUSTER_TBT=1 TRY_UNTESTED=$(get TRY_UNTESTED) (follower ensured)" >>"$L"; fi
-# Head Unit Dark / Light theme (HU_THEME 0=Factory, 1=Dark, 2=Light): apply live via NotifyThemeStatusChanged
-THM=$(get HU_THEME)
-if [ "$THM" != "$OLD_THM" ] && [ -f "$NDG_MODS/core/theme-apply.sh" ]; then
-  NDG_LOG="$L" sh "$NDG_MODS/core/theme-apply.sh" "$THM" >>"$L" 2>&1
-fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0

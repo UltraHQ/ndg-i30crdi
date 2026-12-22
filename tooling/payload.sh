@@ -824,11 +824,6 @@ echo "(not brought up; nothing sent)" >>"$L"
 # ============================================================ 7a. DBUS INTROSPECTION (both buses: system + app/session)
 sec "DBUS introspection (names + method/signal maps; system AND session bus)"
 find_sbus; echo "session bus = ${DBUS_SESSION_BUS_ADDRESS:-NOT FOUND} (src: ${SBUS_SRC:-none})" >>"$L"
-# Apply saved Head Unit Dark / Light theme if set (HU_THEME=1 Dark, 2 Light)
-_thm=$(setv HU_THEME)
-if { [ "$_thm" = 1 ] || [ "$_thm" = 2 ]; } && [ -f "$CODE/modules/core/theme-apply.sh" ]; then
-  NDG_LOG="$L" sh "$CODE/modules/core/theme-apply.sh" "$_thm" </dev/null
-fi
 # --reply-timeout is dbus-send's OWN per-call cap (ms) — works even if the car has no `timeout` binary
 # (in which case the T wrapper is a no-op and an un-capped dbus-send --print-reply blocks the whole payload,
 # which is exactly what stalled a prior run before the MENU section). Belt-and-braces with T.
@@ -849,11 +844,6 @@ echo "introspection (system+session) -> $OUT/introspect.*.txt ; names -> dbus_na
 sec "MICOM live data + app/session bus (PASSIVE; nothing transmitted on CAN)"
 # The APP/SESSION bus (CryptoService, appphev, vbtd, mof...) is separate from --system.
 find_sbus; echo "session bus = ${DBUS_SESSION_BUS_ADDRESS:-NOT FOUND} (src: ${SBUS_SRC:-none})" >>"$L"
-# Apply saved Head Unit Dark / Light theme if set (HU_THEME=1 Dark, 2 Light)
-_thm=$(setv HU_THEME)
-if { [ "$_thm" = 1 ] || [ "$_thm" = 2 ]; } && [ -f "$CODE/modules/core/theme-apply.sh" ]; then
-  NDG_LOG="$L" sh "$CODE/modules/core/theme-apply.sh" "$_thm" </dev/null
-fi
 ( T 22 dbus-monitor --system "type='signal',interface='com.lge.car.micom.ihu'" "type='signal',interface='com.lge.car.micom.can'" 2>&1 | ndg_scrub > "$OUT/micom_monitor.txt" ) & MON=$!
 # EAVESDROP (still listen-only, nothing sent): MICOM delivers CAN frames to AppHomeScreen as signals ADDRESSED to it
 # (NotifyM/I/BCANEachMsg); the plain monitor above only sees broadcasts -> it saw no power frames. This is
