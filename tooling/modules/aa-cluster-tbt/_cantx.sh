@@ -15,9 +15,15 @@ ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
 # one log per plug session, INSIDE that plug's session folder: <USB>/logs/<ts>/CANTX_<ts>.log. payload.sh writes the
 # folder to /tmp/.ndg_session_dir at plug time (and clears .ndg_cantx.logpath, so every plug starts a new log).
 # Fallback (no payload.sh session on this stick, e.g. a tap run by hand): <USB>/CANTX_<ts>.log as before.
-SESS=$(cat /tmp/.ndg_session_dir 2>/dev/null)
-case "$SESS" in "$USB_ROOT"/logs/*) [ -d "$SESS" ] || SESS="";; *) SESS="";; esac
-LOGDIR="${SESS:-$USB_ROOT}"
+if [ -f /tmp/.ndg_nolog_pref ]; then
+  mkdir -p /tmp/.ndg_nolog
+  grep -q " /tmp/.ndg_nolog " /proc/mounts 2>/dev/null || mount -t tmpfs -o size=4m,mode=0755 ndgnolog /tmp/.ndg_nolog 2>/dev/null
+  LOGDIR=/tmp/.ndg_nolog
+else
+  SESS=$(cat /tmp/.ndg_session_dir 2>/dev/null)
+  case "$SESS" in "$USB_ROOT"/logs/*|/tmp/.ndg_nolog*) [ -d "$SESS" ] || SESS="";; *) SESS="";; esac
+  LOGDIR="${SESS:-$USB_ROOT}"
+fi
 LOG=$(cat /tmp/.ndg_cantx.logpath 2>/dev/null)
 case "$LOG" in "$LOGDIR"/CANTX_*.log) [ -f "$LOG" ] || LOG="";; *) LOG="";; esac
 if [ -z "$LOG" ]; then
