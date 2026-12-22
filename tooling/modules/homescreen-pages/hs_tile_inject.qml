@@ -13,7 +13,7 @@
         color: ndgHubTileMa.pressed ? "#1E3A1E" : "#12361B"
         border.color: "#7CF08A"
         border.width: 2
-        Text { anchors.centerIn: parent; color: "#7CF08A"; font.pixelSize: 28; text: "NDG ▶" }
+        Text { anchors.centerIn: parent; color: "#7CF08A"; font.pixelSize: 28; text: "Admin ▶" }
         MouseArea { id: ndgHubTileMa; anchors.fill: parent; onClicked: ndgHubLoader.active = true }
         Connections { target: root; onVisibleChanged: { if (!root.visible) ndgHubLoader.active = false } }
     }

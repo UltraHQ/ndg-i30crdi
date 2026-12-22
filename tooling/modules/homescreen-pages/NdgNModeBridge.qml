@@ -95,15 +95,18 @@ Item {
                 br.lastSlowT = c.T
                 br.hasBoost = (c.BOOST_BAR_OK === 1)
                 try {
-                    if (c.OIL_TEMP_C_OK === 1 && !isNaN(c.OIL_TEMP_C)) {
+                    if (c.OIL_C_OK === 1 && !isNaN(c.OIL_C)) {
                         // calculationOilTemp: raw * 0.75 - 40
-                        var oRaw = br.clamp(Math.round((Number(c.OIL_TEMP_C) + 40.0) / 0.75), 0, 254)
+                        var oRaw = br.clamp(Math.round((Number(c.OIL_C) + 40.0) / 0.75), 0, 254)
                         AppNModeModel.slotCR_Ems_EngOilTemp(oRaw)
                     }
-                    if (c.COOLANT_C_OK === 1 && !isNaN(c.COOLANT_C)) {
+                    if (c.COOL_C_OK === 1 && !isNaN(c.COOL_C)) {
                         // calculationCoolantTemp: raw * 0.75 - 48
-                        var cRaw = br.clamp(Math.round((Number(c.COOLANT_C) + 48.0) / 0.75), 0, 254)
+                        var cRaw = br.clamp(Math.round((Number(c.COOL_C) + 48.0) / 0.75), 0, 254)
                         AppNModeModel.slotTEMP_ENG(cRaw)
+                    }
+                    if (c.AMB_OK === 1 && !isNaN(c.AMB)) {
+                        AppNModeModel.slotAmbientTempC(Math.round(Number(c.AMB)))
                     }
                 } catch (e) {}
             })
@@ -158,12 +161,14 @@ Item {
                         }
                         var gr = f.ice.gr !== undefined ? Number(f.ice.gr) : 0
                         var gs = f.ice.gs !== undefined ? Number(f.ice.gs) : -1
-                        if (gr >= 1 && gr <= 7) {
+                        var gSel = (gs === 0) ? "P" : (gs === 7 ? "R" : (gs === 6 ? "N" : (gs === 8 ? "S" : "D")))
+                        if (gr >= 1 && gr <= 7 && (gs === 5 || gs === 8 || gs < 0)) {
                             AppNModeModel.slotEMS_CurGr(gr)
+                            AppNModeModel.gearPosLeftTxtImg = (gs === 8 ? "S" : "D")
                             AppNModeModel.gearPosRightTxtImg = String(gr)
                         } else if (gs >= 0) {
-                            var gTxt = (gs === 0) ? "P" : (gs === 7 ? "R" : (gs === 6 ? "N" : "D"))
-                            AppNModeModel.gearPosRightTxtImg = gTxt
+                            AppNModeModel.gearPosLeftTxtImg = ""
+                            AppNModeModel.gearPosRightTxtImg = gSel
                         }
                     }
                 } catch (e) {}
