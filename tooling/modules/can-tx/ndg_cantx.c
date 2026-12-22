@@ -946,12 +946,6 @@ static int oil_follow_ok(oil_nav_t *o, char *why, size_t wn){
       if (!dry){
         FILE *bf = fopen("/tmp/.ndg_oil_warm_event","w");
         if (bf){ fprintf(bf,"%d\n",(int)(o->oil + 0.5)); fclose(bf); } } } }
-  if (!dry && access("/tmp/.ndg_oil_warm_test", F_OK) == 0){
-    unlink("/tmp/.ndg_oil_warm_test");
-    g_warm_until = now + 8000L;
-    if (g_follow) logf_("cluster-oil: WARM-UP ALERT TEST triggered (showing 8 s on cluster)"); }
-  if (g_warm_until > 0 && now < g_warm_until) o->alert = 1;
-  else g_warm_until = 0;
   int want = (m==1 || m==2);
   snprintf(why,wn,"setting CLUSTER_OIL=%d OIL_WARM_ALERT=%d%s; can.json %s (%ld ms); OIL_C %s (%.1f C); car %s",
            m, wt, o->alert?" [ALERT]":"", fresh?"fresh":"STALE", aj, have_oil?"OK":"MISSING", o->oil, nav_carword(j));
@@ -1992,13 +1986,9 @@ static int nav_follow(int for_s){
         if (over123 || memcmp(f123,l123,8) || (bar_valid && refresh_ms>0 && cyc-t123>=refresh_ms)){
           if (!tx(ID_BAR,f123,"cluster-oil warm-up bar",1)){ memcpy(l123,f123,8); w123=wall_ms(); t123=cyc; bar_valid = f123[7]!=0; } }
         char oil_st[80];
-        if (oil.alert){
-          snprintf(oil_st,sizeof oil_st,"MOTOR WARM! \xC3\x96l %d\xC2\xB0""C",oil_i);
-        } else {
-          if (oil.dpf > 0) snprintf(oil_st,sizeof oil_st,"DPF REGEN \xC2\xB7 \xC3\x96l %d\xC2\xB0""C",oil_i);
-          else if (oil.cool_ok) snprintf(oil_st,sizeof oil_st,"\xC3\x96l %d\xC2\xB0""C \xC2\xB7 H2O %d\xC2\xB0""C",oil_i,cool_i);
-          else snprintf(oil_st,sizeof oil_st,"Motor\xC3\xB6l %d\xC2\xB0""C",oil_i);
-        }
+        if (oil.dpf > 0) snprintf(oil_st,sizeof oil_st,"DPF REGEN \xC2\xB7 \xC3\x96l %d\xC2\xB0""C",oil_i);
+        else if (oil.cool_ok) snprintf(oil_st,sizeof oil_st,"\xC3\x96l %d\xC2\xB0""C \xC2\xB7 H2O %d\xC2\xB0""C",oil_i,cool_i);
+        else snprintf(oil_st,sizeof oil_st,"Motor\xC3\xB6l %d\xC2\xB0""C",oil_i);
         if (!textoff && (strcmp(oil_st,lst) || (refresh_ms>0 && cyc-tst>=(refresh_ms>5000?refresh_ms:5000)))){
           uint8_t t[84]; int k=utf8_tp(t,1,oil_st);
           if (!tx_tp(ID_TP_TEXT,t,k,"cluster-oil text F0",1)){ snprintf(lst,sizeof lst,"%s",oil_st); street_shown=1; tst=cyc; } }

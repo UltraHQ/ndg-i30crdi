@@ -328,4 +328,48 @@ Item {
         Text { id: tipT; x: 18; y: 18; width: parent.width - 36; wrapMode: Text.WordWrap; color: "#F0E2C4"; font.family: "HKMC_FONT_R"; font.pixelSize: 21; text: hub.tipText }
         MouseArea { anchors.fill: parent; onClicked: hub.tipText = "" }
     }
+
+    // ---- Non-blocking auto-dismiss Motor Warm banner (no click required; fades out after 6 s) ----
+    Rectangle {
+        id: hubWarmBanner
+        z: 1100
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 16
+        width: 560; height: 64; radius: 16
+        visible: opacity > 0.01
+        opacity: 0
+        color: "#F0102A1A"
+        border.color: "#5BD17A"; border.width: 2
+        property string lastSeen: ""
+        property bool primed: false
+        property string bannerText: "MOTOR WARM"
+        Behavior on opacity { NumberAnimation { duration: 250 } }
+        Text {
+            anchors.centerIn: parent
+            color: "#E8F9EC"; font.family: "HKMC_FONT_B"; font.pixelSize: 24
+            text: hubWarmBanner.bannerText
+        }
+        Timer { id: hubWarmHide; interval: 6000; repeat: false; onTriggered: hubWarmBanner.opacity = 0 }
+        Timer {
+            interval: 500; running: true; repeat: true; triggeredOnStart: true
+            onTriggered: {
+                hub.readTo("/tmp/.ndg_oil_warm_banner", function(raw) {
+                    var t = (raw || "").trim()
+                    if (!hubWarmBanner.primed) {
+                        hubWarmBanner.primed = true
+                        hubWarmBanner.lastSeen = t
+                        return
+                    }
+                    if (t !== "" && t !== hubWarmBanner.lastSeen) {
+                        hubWarmBanner.lastSeen = t
+                        var p = t.split("|")
+                        var deg = p.length > 1 ? p[1] : "90"
+                        hubWarmBanner.bannerText = "MOTOR WARM  ·  Öl " + deg + " °C"
+                        hubWarmBanner.opacity = 1
+                        hubWarmHide.restart()
+                    }
+                })
+            }
+        }
+    }
 }
