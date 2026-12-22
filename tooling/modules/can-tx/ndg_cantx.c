@@ -1619,7 +1619,8 @@ static int nav_follow(int for_s){
   while (!g_stop && (for_s<=0 || mono_ms()-t0 < for_s*1000L)){
     long cyc=mono_ms(); aanav_t n; oil_nav_t oil; char why[400], owhy[400]="";
     int ok=follow_ok(&n,why,sizeof why);
-    int oil_ok = (!ok && !g_fam3d && !g_cls3d) ? oil_follow_ok(&oil,owhy,sizeof owhy) : 0;
+    int oil_raw = (!g_fam3d && !g_cls3d) ? oil_follow_ok(&oil,owhy,sizeof owhy) : 0;
+    int oil_ok = !ok && oil_raw;
     { il_t fi; interlock(&fi); int c3 = fi.car3d && !fi.fam2d && force_classic(), was = g_fam3d+2*g_cls3d;
       g_cls3d = c3; g_fam3d = fi.car3d && !fi.fam2d && !c3; g_dest3d = g_fam3d && setting_int("AA_TBT_DEST",1)==1;
       if (was!=g_fam3d+2*g_cls3d && showing){             /* frame set switched live (AA_TBT_FORCE_CLASSIC): re-send everything */
