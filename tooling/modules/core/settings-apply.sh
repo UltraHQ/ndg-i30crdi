@@ -135,9 +135,13 @@ if [ "$(get USB_LOGGING)" = 0 ]; then : > /tmp/.ndg_nolog_pref; else rm -f /tmp/
 if [ -f "$NDG_MODS/core/sound-hidden.sh" ]; then
   if [ "$(get SOUND_HIDDEN_UI)" = 1 ]; then L="$L" sh "$NDG_MODS/core/sound-hidden.sh" on; else L="$L" sh "$NDG_MODS/core/sound-hidden.sh" off; fi
 fi
-# HARDKEY_REMAP: physical MEDIA -> Admin menu, NAV -> Factory N-Mode
+# HARDKEY_REMAP / GEMINI_SHORT_VR: physical MEDIA->Admin, NAV->N-Mode, steering Voice->Gemini
 if [ -f "$NDG_MODS/core/hardkey-remap.sh" ]; then
-  if [ "$(get HARDKEY_REMAP)" = 0 ]; then L="$L" sh "$NDG_MODS/core/hardkey-remap.sh" stop; else L="$L" sh "$NDG_MODS/core/hardkey-remap.sh" start; fi
+  L="$L" sh "$NDG_MODS/core/hardkey-remap.sh" apply
+fi
+# PERF_BOOST: RAM-only CPU/IO priority & VM cache optimization
+if [ -f "$NDG_MODS/core/perf-boost.sh" ]; then
+  if [ "$(get PERF_BOOST)" = 0 ]; then L="$L" sh "$NDG_MODS/core/perf-boost.sh" off; else L="$L" sh "$NDG_MODS/core/perf-boost.sh" on; fi
 fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0
