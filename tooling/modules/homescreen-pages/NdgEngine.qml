@@ -494,25 +494,32 @@ Item {
                 NdgRow { label: "Odometer"; value: isNaN(pg.odoKm) ? "--" : (Math.round(pg.odoKm) + " km"); src: "CAN0 0x56E" }
             }
             Row {
-                x: 0; y: 158; spacing: 6; height: 36
-                Text { anchors.verticalCenter: parent.verticalCenter; color: "#C9CDD2"; font.family: "HKMC_FONT_B"; font.pixelSize: 14; text: "Warm:" }
+                x: 0; y: 158; spacing: 5; height: 36
+                Text { anchors.verticalCenter: parent.verticalCenter; color: "#C9CDD2"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "Warm:" }
                 Repeater {
                     model: [ { v: 0, l: "Off" }, { v: 80, l: "80°" }, { v: 85, l: "85°" }, { v: 90, l: "90°" } ]
                     delegate: Rectangle {
-                        width: 58; height: 34; radius: 10
+                        width: 48; height: 34; radius: 10
                         color: pg.warmAlert === modelData.v ? "#2E7D3E" : "#23262D"
                         border.color: pg.warmAlert === modelData.v ? "#5BD17A" : "#3A3E47"; border.width: 1
-                        Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 14; text: modelData.l }
+                        Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: modelData.l }
                         MouseArea { anchors.fill: parent; onClicked: pg.pickSetting("OIL_WARM_ALERT", modelData.v) }
                     }
                 }
                 Rectangle {
-                    width: 92; height: 34; radius: 10
+                    width: 78; height: 34; radius: 10
                     color: pg.warmBeep === 1 ? "#2E7D3E" : "#23262D"
                     border.color: pg.warmBeep === 1 ? "#5BD17A" : "#3A3E47"; border.width: 1
-                    Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 14
+                    Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 13
                            text: pg.warmBeep === 1 ? "Ton: AN" : "Ton: AUS" }
                     MouseArea { anchors.fill: parent; onClicked: pg.pickSetting("OIL_WARM_BEEP", pg.warmBeep === 1 ? 0 : 1) }
+                }
+                Rectangle {
+                    width: 60; height: 34; radius: 10
+                    color: testMa.pressed ? "#2A4B7A" : "#1C2B42"
+                    border.color: "#4B8BF0"; border.width: 1
+                    Text { anchors.centerIn: parent; color: "#E8F1FF"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "Test" }
+                    MouseArea { id: testMa; anchors.fill: parent; onClicked: { if (pg.hub) pg.hub.tap("aa-cluster-tbt.oil-warm-test") } }
                 }
             }
         }

@@ -946,6 +946,10 @@ static int oil_follow_ok(oil_nav_t *o, char *why, size_t wn){
       if (!dry){
         FILE *bf = fopen("/tmp/.ndg_oil_warm_event","w");
         if (bf){ fprintf(bf,"%d\n",(int)(o->oil + 0.5)); fclose(bf); } } } }
+  if (!dry && access("/tmp/.ndg_oil_warm_test", F_OK) == 0){
+    unlink("/tmp/.ndg_oil_warm_test");
+    g_warm_until = now + 8000L;
+    if (g_follow) logf_("cluster-oil: WARM-UP ALERT TEST triggered (showing 8 s on cluster)"); }
   if (g_warm_until > 0 && now < g_warm_until) o->alert = 1;
   else g_warm_until = 0;
   int want = (m==1 || m==2);
