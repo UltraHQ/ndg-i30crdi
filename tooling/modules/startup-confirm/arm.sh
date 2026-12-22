@@ -52,6 +52,7 @@ for d in new_qml qml_eco3.0 qml_genesis; do for f in Screen_AppStandbyClock_Conf
         interval: 100; repeat: true; running: true
         property int ticks: 0
         property int ndgPressedAt: -1
+        property int ndgRetries: 0
         property bool ndgShown: false
         property bool ndgOpaque: false
         property bool ndgGone: false
@@ -75,7 +76,12 @@ for d in new_qml qml_eco3.0 qml_genesis; do for f in Screen_AppStandbyClock_Conf
             } else {
                 if (!ndgVis && !ndgGone) { ndgGone = true; ndgMark("@TAG@_gone" + (ticks - ndgPressedAt <= 10 ? "1s" : "late")) }
                 if (ndgVis && ticks - ndgPressedAt === 10) ndgMark("@TAG@_still1s")
-                if (ndgGone || ticks - ndgPressedAt > 100) stop()
+                // If AppStandbyClock ignored the first press (debounce / transition), retry every 1.2 s until it closes
+                if (ndgVis && AppStandbyClockModel.enableBtn && idButtonConfirm.enabled && ndgRetries < 12 && (ticks - ndgPressedAt) >= 12 && ((ticks - ndgPressedAt) % 12 === 0)) {
+                    ndgRetries++
+                    idButtonConfirm.btnClicked()
+                }
+                if (ndgGone || ticks - ndgPressedAt > 180) stop()
             }
         }
         Component.onDestruction: { if (ndgPressedAt >= 0 && !ndgGone) ndgMark("@TAG@_destroyed") }
@@ -97,8 +103,8 @@ TAPBIN="${BIN:-}/ndg_tap"
 if [ -x "$STG/ndg_tap" ] && command -v dbus-send >/dev/null 2>&1; then
   (
     sleep 1
-    taps=0; falses=0; i=0
-    while [ $i -lt 35 ]; do
+    taps=0; i=0
+    while [ $i -lt 65 ]; do
       i=$((i + 1))
       if changed "$STG/mark_loaded" || changed "$STG/mark_pressed"; then exit 0; fi
       if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
@@ -113,9 +119,12 @@ if [ -x "$STG/ndg_tap" ] && command -v dbus-send >/dev/null 2>&1; then
         --dest=com.lge.hkmc.avn.appfunc.AppStandbyClock \
         /com/lge/hkmc/avn/appfunc/standby \
         com.lge.hkmc.avn.appfunc.appInterface.askCheckAgreementDisplay 2>/dev/null)
+      [ -z "$ag" ] && ag=$(dbus-send --session --print-reply --reply-timeout=1000 \
+        --dest=com.lge.hkmc.avn.appfunc.AppStandbyClock \
+        /com/lge/hkmc/avn/appfunc/appInterface \
+        com.lge.hkmc.avn.appfunc.appInterface.askCheckAgreementDisplay 2>/dev/null)
       case "$ag" in
         *"boolean true"*)
-          falses=0
           if changed "$STG/mark_loaded" || changed "$STG/mark_pressed"; then exit 0; fi
           out=$("$STG/ndg_tap" 430 910 2>&1); rc=$?
           taps=$((taps + 1))
@@ -127,8 +136,8 @@ if [ -x "$STG/ndg_tap" ] && command -v dbus-send >/dev/null 2>&1; then
             say "fallback dismissed safety notice after $taps tap(s) at uptime $(up) s"
             exit 0
           fi
-          falses=$((falses + 1))
-          [ "$falses" -ge 8 ] && exit 0
+          _up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 99)
+          [ "${_up:-99}" -ge 55 ] && exit 0
           ;;
       esac
       sleep 1
