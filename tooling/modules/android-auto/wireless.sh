@@ -47,12 +47,13 @@ FAST=$(sv AA_FAST_START); FAST=${AA_FAST_START:-${FAST:-1}}; [ "$FAST" = 1 ] || 
 export AA_FAST_START=$FAST   # _aa_pid.sh (here and in bridge-ensure.sh) reads it
 # AP options: AA_AP_HIDDEN=1 -> no SSID in beacons (ignore_broadcast_ssid=1; UNTESTED on car: the phone
 #   must then actively probe for it).
+APH=$(sv AA_AP_HIDDEN); APH=${AA_AP_HIDDEN:-${APH:-$PROJ_HIDDEN}}; APS=0
+ap_extra_down(){ :; }   # no-op unless the ssh module is in this build
 # >>> mod:ssh
 # AA_AP_SSH=1 (full build) -> dropbear on 10.10.0.1:22 while the AP is up, key-only (SSH_PUBKEY from <stick>/ndg-private.conf),
 #   :22 only from 10.10.0.0/24, torn down with the AP.
 APS=$(sv AA_AP_SSH); APS=${AA_AP_SSH:-${APS:-0}}; [ "$(sv DEBUG_TOOLS)" = 1 ] || [ -n "${AA_AP_SSH:-}" ] || APS=0 # developer tool
-APH=$(sv AA_AP_HIDDEN); APH=${AA_AP_HIDDEN:-${APH:-$PROJ_HIDDEN}}; APS=0
-ap_extra_down(){ :; }   # no-op unless the ssh module is in this build
+APS=0
 SSHD=/run/.ndg_aa_ssh   # set to the exec-capable tmpfs in S1 (before the unplug watchdog forks)
 ap_extra_down(){
   [ -f "$SSHD/pid" ] && kill "$(cat "$SSHD/pid")" 2>/dev/null

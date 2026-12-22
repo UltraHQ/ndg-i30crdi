@@ -25,6 +25,7 @@ case "$CT" in
   AEPE) CLASS=newgui; NAME="Ioniq Electric";;  SG2) CLASS=newgui; NAME="Niro EV";;  SG2MY25) CLASS=newgui; NAME="Niro EV (25MY)";;
   SK3) CLASS=newgui; NAME="Soul EV";;  DE) CLASS=newgui; NAME="e-Niro";;
   CD) CLASS=newgui; NAME="Ceed";;   # Kia Ceed (pvv 0x0a, -gui:1, petrol): NEW GUI, the Inster's 260128 AA binaries (gschuurman 72da4af)
+  PD|PDe|PDe_PE2|PDe_PE2_Pre_EU7) CLASS=newgui; NAME="i30";;   # Hyundai i30 (PDe PE, pvv 0x0f, -gui:1, ICE/MHEV): NEW GUI, same 260128 AA binaries
   '') CLASS=unknown; NAME="car (type not detected)";;
   *) CLASS=unknown; NAME="car type $CT";;
 esac
@@ -54,14 +55,15 @@ if [ -f "$CONF" ]; then
   # followed by "(" -- even with spaces between, e.g. the concatenation T = T (x ? a : b) -- as a call to function
   # NAME ("Call to undefined function"; EV model refused on every plug 12-14..12-16). Never put "(" right after a
   # variable here; no printf either (crashes). Output: line 1 = T, line 2 = N, then RUN_ lines.
-  _o=$(CLASS="$CLASS" FWT="$FWT" FW="$FW" FWN="$FWN" SINON="$SINON" LAUNCHER="$LAUNCHER" WIFI="$WIFI" PCB="$PCB" TRY="$TRY" TRY3="$TRY3" HOOKMODS="$HOOKMODS" awk -F'|' '
-    BEGIN { cl = ENVIRON["CLASS"]; fwt = ENVIRON["FWT"]; fw = ENVIRON["FW"]; fwn = ENVIRON["FWN"]; hm = ENVIRON["HOOKMODS"]
+  _o=$(CT="$CT" CLASS="$CLASS" FWT="$FWT" FW="$FW" FWN="$FWN" SINON="$SINON" LAUNCHER="$LAUNCHER" WIFI="$WIFI" PCB="$PCB" TRY="$TRY" TRY3="$TRY3" HOOKMODS="$HOOKMODS" awk -F'|' '
+    BEGIN { ct = ENVIRON["CT"]; cl = ENVIRON["CLASS"]; fwt = ENVIRON["FWT"]; fw = ENVIRON["FW"]; fwn = ENVIRON["FWN"]; hm = ENVIRON["HOOKMODS"]
             fwshort = fw; sub(/.*[.]/, "", fwshort) }
     { m = $1; ti = $2; tn = $3; te = $4; note = $5; for (i = 6; i <= NF; i++) note = note "|" $i
       if (m == "" || substr(m, 1, 1) == "#") next
       if (cl == "inster") t = ti; else if (cl == "newgui") t = tn; else if (cl == "eco3") t = te
       else { t = "try"; if (tn == "theory" || te == "theory") t = "theory"; if (tn == "no" || te == "no") t = "no" }
       if (t !~ /^(ok|exp|try|theory|no)$/) t = "try"
+      if (m == "aa-cluster-tbt" && ct ~ /^PD/) { t = "exp"; note = "Hyundai i30 (PD): 2D cluster protocol verified on-car (hu_can_tx.log 0x115/0x123/0x1E7/0x49B)" }
       if (index(hm, " " m " ") && fwt == "try" && fw != "" && (t == "ok" || t == "exp")) { t = "try"; note = "firmware " fwshort ": " fwn }
       if (m == "sinon-entry" && ENVIRON["SINON"] == "0") { t = "no"; l = ENVIRON["LAUNCHER"]; if (l == "") l = "another launcher"
         note = "SINON is not installed on this head unit (started by " l "); this tweak edits SINON'"'"'s own row" }

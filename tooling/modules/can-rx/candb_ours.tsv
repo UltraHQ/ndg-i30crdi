@@ -84,3 +84,27 @@
 0	0x1D4	USM echo: cluster wiper/lights display	(B1>>2)&3	0	1	0	code	-	M	1	settings-actuation capture (toggled in the car's settings menu); recovered from the next build
 0	0x1D4	USM echo: cluster theme linked to drive mode	(B4>>3)&3	0	1	0	code	-	M	1	settings-actuation capture (toggled in the car's settings menu); recovered from the next build
 0	0x134	USM echo: recirculation on washer use	(B2>>6)&3	0	1	0	code	-	M	1	settings-actuation capture (toggled in the car's settings menu); recovered from the next build
+# ---- f: ICE / 1.6 CRDi / N-Mode signals (AppHomeScreen 260128 onCAN_data_received2D + AppNModeModel exact + C-CAN EMS/TCU)
+0	0x15E	Engine oil temp (GW_HU_PE_01)	B3	0	0.75	-40	degC	>254	H	0	AppHomeScreen 0x931fae + AppNModeModel::calculationOilTemp (raw*0.75 - 40, 0xFF invalid)
+0	0x15E	Engine coolant temp (GW_HU_PE_01)	B4	0	0.75	-48	degC	>254	H	0	AppHomeScreen 0x931fae + AppNModeModel::calculationCoolantTemp (raw*0.75 - 48, 0xFF invalid)
+0	0x15F	Engine speed (GW_HU_PE_02)	B1*256+B2	0	0.25	0	rpm	=65535	H	0	AppHomeScreen 0x9322c0 + AppNModeModel::slotN (big-endian B1:B2 * 0.25)
+0	0x15F	Turbo abs pressure (GW_HU_PE_02)	((u>>36)&0xFF0)+((u>>52)&0xF)	0	1.322	0	hPa	>4093	H	0	AppHomeScreen 0x9321c0 + slotCR_Ems_BstPre (raw * 1.322 hPa)
+0	0x15F	Actual torque TQI_ACOR (GW_HU_PE_02)	B0	0	0.390625	0	%	=255	H	0	AppHomeScreen 0x932360
+0	0x15F	Indicated torque TQI (GW_HU_PE_02)	B3	0	0.390625	0	%	=255	H	0	AppHomeScreen 0x932314
+0	0x1D1	Fuel range (CLU_HU_PE_03)	(B2&7)*256+B3	0	1	0	km	=2047	H	0	AppHomeScreen 0x9300d5 signal_CF_Clu_GasDTEDisp
+1	0x492	Engine oil temp (EMS19)	B4	0	0.75	-40	degC	>254	H	0	Hyundai C-CAN EMS19 CR_Ems_EngOilTemp (1.6 CRDi / N cars)
+1	0x492	Turbo abs pressure (EMS19)	(u>>20)&0xFFF	0	1.322	0	hPa	>4093	H	0	Hyundai C-CAN EMS19 CR_Ems_BstPre
+1	0x492	DPF lamp status (EMS19)	B5&3	0	1	0	code	-	M	0	Hyundai C-CAN EMS19 DPF_LAMP_STAT (0=OK, 1=warn/regen, 2=blink)
+1	0x316	Engine speed (EMS11)	B2+B3*256	0	0.25	0	rpm	=65535	H	0	Hyundai C-CAN EMS11 N
+1	0x316	Actual torque TQI_ACOR (EMS11)	B1	0	0.390625	0	%	=255	H	0	Hyundai C-CAN EMS11 TQI_ACOR
+1	0x316	Friction torque TQFR (EMS11)	B5	0	0.390625	0	%	=255	H	0	Hyundai C-CAN EMS11 TQFR
+1	0x329	Engine coolant temp (EMS12)	B1	0	0.75	-48	degC	>254	H	0	Hyundai C-CAN EMS12 TEMP_ENG
+1	0x329	Accelerator pedal (EMS12)	B6	0	0.390625	0	%	=255	H	0	Hyundai C-CAN EMS12 PV_AV_CAN
+1	0x545	12 V system voltage (EMS14)	B3	0	0.1015625	0	V	=255	H	0	Hyundai C-CAN EMS14 VB
+1	0x545	Alternator duty (EMS14)	B1	0	0.4	0	%	=255	M	0	Hyundai C-CAN EMS14 BAT_Alt_FR_Duty
+1	0x545	Fuel temperature (EMS14)	B7	0	0.75	-48	degC	>254	M	0	Hyundai C-CAN EMS14 TEMP_FUEL
+1	0x549	12 V battery SoC (BAT11 IBS)	B2	0	1	0	%	>100	H	0	TmsRemoteApp Ican_BAT11_0x549 BAT_SOC (verified 88-90% on 2021 i30 1.6 CRDi)
+1	0x557	Turbo abs pressure MAP (CRDi)	B4	0	1	0	kPa	<50	H	0	Verified on 2021 i30 1.6 CRDi driving log (100 kPa idle -> 241 kPa = +1.41 bar boost; matches 0x5CE B2*2)
+1	0x5CE	Turbo abs pressure MAP wide (CRDi)	B2	0	2	0	kPa	<25	H	0	Verified on 2021 i30 1.6 CRDi driving log (B1=target, B2=actual MAP * 2 kPa up to 5.1 bar abs)
+0	0x169	12 V battery SoC (GW_CHASSIS_PE_1)	B3	0	1	0	%	>100	H	0	TmsRemoteApp Mcan_GW_CHASSIS_PE_1_0x169 BAT_SOC (mirrors BAT11 B2 on i30 PD)
+0	0x15E	Steering wheel heat active (GW_HU_PE_01)	(B7>>2)&1	0	1	0	flag	-	H	1	TmsRemoteApp C_StrgWhlHeatedState (verified on 2021 i30 PD alongside B-CAN 0x107)

@@ -10,8 +10,10 @@ Item {
     id: cc
     property var pg: null
     property var hub: null
+    property bool iceHide: !!(hub && hub.car && (hub.car.type === "PD" || hub.car.type === "PDe" || hub.car.type === "CD"))
+    visible: !iceHide
     width: pg ? pg.cw : 400
-    height: 320
+    height: iceHide ? 0 : 320
 
     property var nav: ({})
     property real navAge: -1

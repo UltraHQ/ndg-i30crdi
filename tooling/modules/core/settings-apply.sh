@@ -28,7 +28,7 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 # <<< mod:aa-cluster-tbt
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
-OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH)
+OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_OIL=$(get CLUSTER_OIL); OLD_OWA=$(get OIL_WARM_ALERT); OLD_THM=$(get HU_THEME)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
@@ -90,10 +90,31 @@ if [ "$EVCAP" != "$OLD_EVCAP" ] && [ -f "$EVC" ]; then
 # clears the cluster at once; 86 additionally loads/disarms the receiver and starts/stops the follower process.
 # Maps -> preconditioning (AA_PRECOND 0/1/2) shares the receiver + follower: "wanted" = either feature on.
 [ "$PC" != "$OLD_PC" ] && echo "Maps preconditioning: AA_PRECOND=$PC (the follower re-reads it every 0.5 s; 0 = vendor cancel at once)" >>"$L"
+OIL=$(get CLUSTER_OIL); OWA=$(get OIL_WARM_ALERT); OIL_NEED=0
+{ [ "$OIL" = 1 ] || [ "$OIL" = 2 ] || [ "${OWA:-0}" -ge 70 ] 2>/dev/null; } && OIL_NEED=1
 if [ "$W_NEW" != "$W_OLD" ]; then
   if [ "$W_NEW" = 1 ] && [ $RC = 1 ]; then :
   elif [ "$W_NEW" = 1 ]; then ( AA_NAV_WAIT=60 sh "$NDG_MODS/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null & echo "cluster TBT: starting (86)" >>"$L"
-  else NDG_REVERT=1 sh "$NDG_MODS/aa-cluster-tbt/arm.sh" >>"$L" 2>&1; echo "cluster TBT: off (86 revert: follower stopped + cluster cleared)" >>"$L"; fi; fi
+  else
+    NDG_REVERT=1 sh "$NDG_MODS/aa-cluster-tbt/arm.sh" >>"$L" 2>&1
+    if [ "$OIL_NEED" = 1 ] && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ]; then
+      ( sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null &
+      echo "cluster TBT off, CLUSTER_OIL=${OIL:-0}/OIL_WARM_ALERT=${OWA:-0} still on: follower restarted" >>"$L"
+    else echo "cluster TBT: off (86 revert: follower stopped + cluster cleared)" >>"$L"; fi
+  fi
+fi
+if { [ "$OIL" != "$OLD_OIL" ] || [ "$OWA" != "$OLD_OWA" ]; } && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ]; then
+  if [ "$OIL_NEED" = 1 ]; then
+    ( sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null &
+    [ "$(get AA_NAVI_MUTE)" = 1 ] && [ -f "$NDG_MODS/aa-cluster-tbt/navi_mute.sh" ] && { ( NAVI_MUTE_WAIT=30 sh "$NDG_MODS/aa-cluster-tbt/navi_mute.sh" ) >/dev/null 2>&1 </dev/null & }
+    echo "cluster oil: CLUSTER_OIL=${OIL:-0} OIL_WARM_ALERT=${OWA:-0} (follower ensured; live within 0.5 s)" >>"$L"
+  elif [ "$W_NEW" = 0 ] && [ "$(get CP_CLUSTER_TBT)" != 1 ]; then
+    sh "$NDG_MODS/aa-cluster-tbt/follow.sh" stop >>"$L" 2>&1
+    echo "cluster oil: all cluster features off -> follower stopped (cluster cleared)" >>"$L"
+  else
+    echo "cluster oil: CLUSTER_OIL=0 OIL_WARM_ALERT=0 (follower re-reads within 0.5 s)" >>"$L"
+  fi
+fi
 # AA_NAV_RICH (developer experiment: ask the phone for AA 1.7): straight to an armed receiver over its command pipe; it is
 # negotiated when the phone connects, so it applies from the next phone connection
 if [ "$(get AA_NAV_RICH)" != "$OLD_RICH" ] && [ -p /tmp/aa_nav.cmd ]; then
@@ -108,5 +129,10 @@ fi
 _cpw=$(cat /tmp/.ndg_carplay.pid 2>/dev/null)
 if [ "$(get CP_CLUSTER_TBT)" = 1 ] && [ -n "$_cpw" ] && [ -d "/proc/$_cpw" ] && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ]; then
   ( sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null & echo "CarPlay -> cluster: CP_CLUSTER_TBT=1 TRY_UNTESTED=$(get TRY_UNTESTED) (follower ensured)" >>"$L"; fi
+# Head Unit Dark / Light theme (HU_THEME 0=Factory, 1=Dark, 2=Light): apply live via NotifyThemeStatusChanged
+THM=$(get HU_THEME)
+if [ "$THM" != "$OLD_THM" ] && [ -f "$NDG_MODS/core/theme-apply.sh" ]; then
+  NDG_LOG="$L" sh "$NDG_MODS/core/theme-apply.sh" "$THM" >>"$L" 2>&1
+fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0

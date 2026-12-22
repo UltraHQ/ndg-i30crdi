@@ -147,7 +147,11 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        U_AUTOLOCK, U_AUTOUNLOCK, U_HLDELAY, U_TURN1T, U_RWIPER, U_WCHG, U_ROA, U_RWINDOW, U_HBA, U_AMB_BRT, U_AMB_DIM,
        U_AMB_DM, U_PDW, U_RVM, U_CLU_WELSND, U_CLU_WIPER, U_CLU_ICY, U_CLU_DM, U_CLU_THEME, U_WASHREC, U_DEHUM, U_DEFOG,
        /* f: 3D-High charge-door state (beckershoff cad1471; Fidel10 car-validated on a 2021 Ioniq 5 Gen5W 260128) */
-       CDOOR, NFLD };
+       CDOOR,
+       /* g: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
+       OIL_C, COOL_C, FUEL_C, ATF_C, RPM, BOOST_BAR, BOOST_MAX, TQI_PCT, TQ_REF, ENG_NM, ENG_KW, ENG_PS,
+       THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
+       TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN, NFLD };
 #define FIRST_NULLKEY BATT_KW
 static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BATW","HEATW","SOC","DTE","DTEC",
   "SPD","SPDU","ODO","WFL","WFR","WRL","WRR","AMB","GEAR","SCUPOS","CHG","CHGQ","RTIME","RTIMEQ","TSOC","TSOCQ",
@@ -156,10 +160,14 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "KW1","DRV_ONLY","OTHER_KW","DLOSS_KW","AC_RPM","AC_ON","PTC_ON","COOL_ACT","COOL_T1","COOL_T2","REGEN_LVL","DRIVE_MODE","MOTOR_NM",
   "U_AUTOLOCK","U_AUTOUNLOCK","U_HLDELAY","U_TURN1T","U_RWIPER","U_WCHG","U_ROA","U_RWINDOW","U_HBA","U_AMB_BRT","U_AMB_DIM",
   "U_AMB_DM","U_PDW","U_RVM","U_CLU_WELSND","U_CLU_WIPER","U_CLU_ICY","U_CLU_DM","U_CLU_THEME","U_WASHREC","U_DEHUM","U_DEFOG",
-  "CDOOR" };
+  "CDOOR",
+  "OIL_C","COOL_C","FUEL_C","ATF_C","RPM","BOOST_BAR","BOOST_MAX","TQI_PCT","TQ_REF","ENG_NM","ENG_KW","ENG_PS",
+  "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
+  "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN" };
 static double fv[NFLD]; static long ft[NFLD]; static const char *fsrc[NFLD]; static int fset[NFLD];
 static void put(int f, double v, const char *src){ fv[f]=v; ft[f]=now_ms(); fsrc[f]=src; fset[f]=1; }
 static int ok(int f){ return fset[f]; }
+static int fresh(int f);
 
 /* 3DHigh drive power = MG1 + MG2 (AppPHEVModel adds both into pwrInstantDrivingKw) */
 static int mg[2]; static long mgt[2] = {-1,-1};
@@ -181,11 +189,14 @@ static void fam_hit(int f, uint32_t id, int eff){
   fam_t[f]=now_ms();
   if (eff){ if (!fam_eff){ fam_eff=1; fam_n[f]++; } return; }
   if (!fam_seen[f][id&0x7ff]){ fam_seen[f][id&0x7ff]=1; fam_n[f]++; } }
-static void mark_family(uint32_t id, int eff){
+static void mark_family(int ifi, uint32_t id, int eff){
   if (eff) { fam_hit(2,id,1); return; }   /* 29-bit aliases exist only in the 3DHigh decoder */
+  /* C-CAN (can1) carries 0x316 (EMS11) and 0x593 (TPMS11) on 2D ICE cars (i30, Ceed), which collide with M-CAN 3DH/3DL IDs */
+  if (ifi == 1 && (id == 0x316 || id == 0x593)) return;
   switch (id) {
     case 0x55D: case 0x55E: case 0x56A: case 0x56B: case 0x56D: case 0x57D: case 0x57E: case 0x56F:
     case 0x1AD: case 0x1DF: case 0x135: fam_hit(0,id,0); break;
+    case 0x15E: case 0x15F: case 0x19F: case 0x132: case 0x15D: if (ifi == 0) fam_hit(0,id,0); break;
     case 0x589: case 0x58D: case 0x591: case 0x593: case 0x52C: fam_hit(1,id,0); break;
     case 0x2FC: case 0x326: case 0x2B7: case 0x2B8: case 0x2D8: case 0x253: case 0x257: case 0x25D:
     case 0x147: case 0x1B2: case 0x316: case 0x333: case 0x334: case 0x382: case 0x2AD: fam_hit(2,id,0); break;
@@ -217,8 +228,9 @@ static int candb_fam(void){
   if (strstr(c,"3") && (strstr(c,"Low") || strstr(c,"low") || strstr(c,"L"))) return 1;
   return -1; }
 static const char *car_model(const char *code){
-  static const char *map[][2]={{"AX","Inster"},{"NE","Ioniq 5"},{"CE","Ioniq 6"},{"CV","EV6"},{"CV1","EV6"},{"JW","GV60"},{"MV","EV9"},
-    {"ME","Ioniq 9"},{"SX2","Kona EV"},{"OS","Kona EV"},{"SG2","Niro EV"},{"DE","Niro EV"},{"AE","Ioniq"}};
+  static const char *map[][2]={{"AX","Inster"},{"PD","i30"},{"PDe","i30"},{"PDe_PE2","i30"},{"PDe_PE2_Pre_EU7","i30"},{"CD","Ceed"},
+    {"NE","Ioniq 5"},{"CE","Ioniq 6"},{"CV","EV6"},{"CV1","EV6"},{"JW","GV60"},{"MV","EV9"},
+    {"ME","Ioniq 9"},{"SX2","Kona EV"},{"OS","Kona EV"},{"OSPE","Kona EV"},{"SG2","Niro EV"},{"DE","Niro EV"},{"AE","Ioniq"}};
   for (size_t i=0;i<sizeof map/sizeof map[0];i++) if (!strcmp(code,map[i][0])) return map[i][1];
   return NULL; }
 /* the Kia EV6 (car-type code CV, or CV1 as an EV6 reported it in ultragain's issue): gates its 3D-High extras */
@@ -253,7 +265,39 @@ static adas_t A, A0; static int A0set;
 /* FAST feed: chassis + ADAS numbers for the Speed/ADAS pages, written every 100 ms to a ~300-byte file so the
    QML (interpreter-only JS on the car) needs no big-JSON parse or row search. Decodes: drive-checked. */
 static const char *p_fast = "/tmp/.ndg_fast.json";
-static struct { double steer, w[4], lat, lon, yaw, spd; int ok_s, ok_w, ok_e, ok_v; int ap, brk, ok_ap, ok_brk, prnd, ok_prnd; } F;
+static struct { double steer, w[4], lat, lon, yaw, spd; int ok_s, ok_w, ok_e, ok_v; int ap, brk, ok_ap, ok_brk, prnd, ok_prnd;
+                double rpm, thr, brk_bar, boost, nm, ps; int gr, gs, ok_ice; } F;
+static double ice_atmo_hpa = 1013.25, ice_tqfr_pct = 0.0;
+static void ice_update_boost_hpa(double abs_hpa, const char *src){
+  if (abs_hpa < 600.0 || abs_hpa > 5000.0) return;
+  double b = (abs_hpa - ice_atmo_hpa) / 1000.0;
+  if (b < -0.95) b = -0.95;
+  if (ok(RPM) && fv[RPM] < 400.0 && b < 0.0) b = 0.0;
+  put(BOOST_BAR, ((long)(b * 1000.0 + (b >= 0 ? 0.5 : -0.5))) / 1000.0, src);
+  F.boost = fv[BOOST_BAR]; F.ok_ice = 1;
+  if ((!ok(BOOST_MAX) || fv[BOOST_BAR] > fv[BOOST_MAX]) && (!ok(RPM) || fv[RPM] >= 400.0))
+    put(BOOST_MAX, fv[BOOST_BAR], src);
+}
+static void ice_update_boost(unsigned raw, const char *src){
+  /* raw * 1.322 is manifold ABSOLUTE pressure in hPa; raw < 50 (< 66 hPa abs = outer-space vacuum) means unpopulated 0
+     on Bosch diesel CRDi EMS19/GW_HU_PE_02 (verified on 2021 i30 1.6 CRDi where 0x492/0x15F boost bits are 0x000) */
+  if (raw < 50 || raw >= 0xffe) return;
+  ice_update_boost_hpa(raw * 1.322, src);
+}
+static void ice_update_power(const char *src){
+  if (!ok(TQI_PCT)) return;
+  double ref = (ok(TQ_REF) && fv[TQ_REF] >= 80.0) ? fv[TQ_REF] : 300.0; /* 300 Nm default for 1.6 CRDi until EMS12 m3 arrives */
+  double net_pct = fv[TQI_PCT] - ice_tqfr_pct; if (net_pct < 0.0) net_pct = 0.0;
+  double nm = ref * (net_pct / 100.0);
+  put(ENG_NM, ((long)(nm * 10.0 + 0.5)) / 10.0, src); F.nm = fv[ENG_NM];
+  if (ok(RPM)){
+    double kw = nm * fv[RPM] / 9549.2966;
+    double ps = kw * 1.3596216;
+    put(ENG_KW, ((long)(kw * 10.0 + 0.5)) / 10.0, src);
+    put(ENG_PS, ((long)(ps * 10.0 + 0.5)) / 10.0, src);
+    F.ps = fv[ENG_PS];
+  }
+}
 static void fast_power(FILE *o);
 static void other_sample(void); static void th_sample(void); static void th_json(FILE *o);
 /* "fs" / FAST_SRC: "fast" while a 10 Hz can1 value is fresh (speed 0x4F1, pack 0x595 or motor 0x524, < 3 s old), "slow"
@@ -272,7 +316,10 @@ static void write_fast(void){
             "\"acc\":%d,\"acc_main\":%d,\"vset\":%d,\"gap\":%d,\"obj\":%d,\"dist\":%.1f,\"rel\":%.1f,\"olat\":%.1f,\"lfa\":%d,\"lkastq\":%.2f,\"drvtq\":%.2f,\"ldwl\":%d,\"ldwr\":%d,\"phase\":%d,\"p\":",
           now_ms(), fs, F.steer, F.ok_s, w[0],w[1],w[2],w[3],wok,F.lat,F.lon,F.yaw,F.ok_e,spd,
           A.acc_mode,A.acc_main,A.vset,A.gap,A.obj,A.obj?A.objdist:0.0,A.obj?A.objrel*3.6:0.0,A.obj?A.objlat:0.0,A.act,A.lkastq,A.drvtq,A.ldwl,A.ldwr,A.vsmw);
-  fast_power(o); fputs("}\n",o);
+  fast_power(o);
+  fprintf(o,",\"ice\":{\"ok\":%d,\"rpm\":%.0f,\"thr\":%.1f,\"brk\":%.1f,\"bst\":%.2f,\"nm\":%.0f,\"ps\":%.0f,\"gr\":%d,\"gs\":%d}",
+          F.ok_ice, F.rpm, F.thr, F.brk_bar, F.boost, F.nm, F.ps, F.gr, F.gs);
+  fputs("}\n",o);
   fclose(o); rename(tmp,p_fast); }
 #define AEVN 80
 static char aev[AEVN][120]; static int aev_n, aev_head;
@@ -390,13 +437,63 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   case 0x251: NEED(fam < 2); A.drvtq=(u&0x7ff)*0.0078125-8.0; A.mdpstoi=(u>>13)&1; return;                                 /* MDPS12 */
   case 0x2B0: NEED(fam < 2); F.steer=(int16_t)(u&0xffff)*0.1; F.ok_s=1; return;                                           /* SAS11 angle, +left */
   case 0x386: NEED(fam < 2); for (int k=0;k<4;k++) F.w[k]=((u>>(16*k))&0x3fff)*0.03125; F.ok_w=1; return;                 /* WHL_SPD11 FL FR RL RR */
-  case 0x220: NEED(fam < 2); F.lat=(u&0x7ff)*0.01-10.23; F.lon=((u>>13)&0x7ff)*0.01-10.23; F.yaw=((u>>40)&0x1fff)*0.01-40.95; F.ok_e=1; return;  /* ESP12 */
+  case 0x220: NEED(fam < 2); F.lat=(u&0x7ff)*0.01-10.23; F.lon=((u>>13)&0x7ff)*0.01-10.23; F.yaw=((u>>40)&0x1fff)*0.01-40.95; F.ok_e=1;
+              v = (unsigned)((u>>26)&0xfff);
+              if (v < 0xffe){ put(BRK_BAR, v*0.1, "can1:220"); F.brk_bar = v*0.1; if (!F.ok_brk){ F.brk = v > 15; F.ok_brk = 1; } }
+              return;  /* ESP12 + CYL_PRES */
+  /* ---- ICE / 1.6 CRDi C-CAN powertrain + TPMS (2D & 3DLow cars: i30 PD, Ceed CD, N cars) ---- */
+  case 0x316: NEED(fam < 2); if (len < 6) return;                      /* EMS11: RPM (N), TQI_ACOR, TQFR */
+    v = B(2) | (B(3)<<8);
+    if (v < 0xffff){ put(RPM, v*0.25, "can1:316"); F.rpm = v*0.25; F.ok_ice = 1; fast_seen = 1; }
+    if (B(1) < 0xff) put(TQI_PCT, B(1)*0.390625, "can1:316");
+    if (B(5) < 0xff) ice_tqfr_pct = B(5)*0.390625;
+    ice_update_power("can1:316"); return;
+  case 0x329: NEED(fam < 2); if (len < 7) return;                      /* EMS12: TEMP_ENG, PV_AV_CAN, MUL_CODE/TQ_STND */
+    if (B(1) <= 0xfe) put(COOL_C, B(1)*0.75 - 48.0, "can1:329");
+    if (B(6) < 0xff){ put(THR_PCT, B(6)*0.390625, "can1:329"); F.thr = fv[THR_PCT]; F.ap = B(6)>>1; F.ok_ap = 1; F.ok_ice = 1; }
+    if (((B(0)>>6)&3) == 3 && (B(0)&0x3f) > 0) put(TQ_REF, (B(0)&0x3f)*10.0, "can1:329");
+    return;
+  case 0x260: NEED(fam < 2); if (len < 6) return;                      /* EMS16: diesel GLOW_STAT */
+    put(GLOW_STAT, B(3)&1, "can1:260"); return;
+  case 0x492: NEED(fam < 2); if (len < 6) return;                      /* EMS19: CR_Ems_EngOilTemp, CR_Ems_BstPre, DPF_LAMP_STAT */
+    if (B(4) <= 0xfe) put(OIL_C, B(4)*0.75 - 40.0, "can1:492");
+    ice_update_boost((unsigned)((u>>20)&0xfff), "can1:492");
+    put(DPF_STAT, B(5)&3, "can1:492"); return;
+  case 0x545: NEED(fam < 2); if (len < 8) return;                      /* EMS14: AMP_CAN, Alternator duty, 12V VB, TEMP_FUEL */
+    v = (B(0)>>3)&0x1f; if (v > 0 && v < 0x1f) ice_atmo_hpa = (v*10.731613 + 458.98)*1.33322;
+    if (B(1) < 0xff) put(ALT_DUTY, B(1)*0.4, "can1:545");
+    if (B(3) > 0 && B(3) < 0xff) put(VB_12V, B(3)*0.1015625, "can1:545");
+    if (B(7) <= 0xfe) put(FUEL_C, B(7)*0.75 - 48.0, "can1:545");
+    return;
+  case 0x111: NEED(fam < 2); if (len < 5) return;                      /* TCU11: G_SEL_DISP, TEMP_AT */
+    v = B(1)&0xf; put(GEAR_SEL, v, "can1:111"); F.gs = (int)v;
+    if (v == 0 || (v >= 5 && v <= 7)){ F.prnd = v == 0 ? 1 : v == 5 ? 0 : v == 6 ? 3 : 2; F.ok_prnd = 1; }
+    if (B(4) >= 1 && B(4) <= 0xfe) put(ATF_C, (int)B(4) - 40.0, "can1:111");
+    return;
+  case 0x112: NEED(fam < 2); if (len < 2) return;                      /* TCU12: CUR_GR */
+    v = B(1)&0xf; if (v <= 8){ put(GEAR_CUR, v, "can1:112"); F.gr = (int)v; }
+    return;
+  case 0x113: NEED(fam < 2); if (len < 4) return;                      /* TCU13: CF_Tcu_TarGr */
+    v = (B(2)>>4)&0xf; if (!fresh(GEAR_CUR) && v <= 8){ put(GEAR_CUR, v, "can1:113"); F.gr = (int)v; }
+    return;
+  case 0x593: NEED(fam < 2); if (len < 6) return;                      /* TPMS11: FL, FR, RL, RR + UNIT + warning */
+    put(TPMS_WARN, B(0), "can1:593"); put(TPMS_UNIT, (B(1)>>3)&3, "can1:593");
+    if (B(2) > 0 && B(2) < 0xff) put(TPMS_FL, B(2), "can1:593");
+    if (B(3) > 0 && B(3) < 0xff) put(TPMS_FR, B(3), "can1:593");
+    if (B(4) > 0 && B(4) < 0xff) put(TPMS_RL, B(4), "can1:593");
+    if (B(5) > 0 && B(5) < 0xff) put(TPMS_RR, B(5), "can1:593");
+    return;
   case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
   case 0x4F1: NEED(fam < 2); A.crsw=u&7; A.crmain=(u>>3)&1;
               F.spd=((unsigned)(u>>8)&0x1ff)*0.5; F.ok_v=1; fast_seen=1;
               put(SPD1, ((unsigned)(u>>8)&0x1ff)*0.5, "can1:4F1");     /* CLU11 CF_Clu_Vanz (opendbc layout, fits) */
               put(SPDU1, (u>>17)&1, "can1:4F1"); return;
-  case 0x50C: NEED(fam < 2); put(DTE1, (u>>24)&0x3ff, "can1:50C"); return;  /* CLU13 CF_Clu_DTE (opendbc, == 0x56A B7) */
+  case 0x50C: NEED(fam < 2); v = (unsigned)((u>>24)&0x3ff); put(DTE1, v, "can1:50C");
+              if (v > 0 && v < 0x3fe && !fresh(GAS_DTE)) put(GAS_DTE, v, "can1:50C");
+              v = (unsigned)((u>>18)&0x1f); if (v > 0) put(FUEL_LVL, v, "can1:50C"); return;  /* CLU13 CF_Clu_DTE + CF_Clu_FuelDispLvl */
+  case 0x549: NEED(fam < 2); if (len >= 3 && B(2) > 0 && B(2) <= 100) put(V12SOC, B(2), "can1:549"); return; /* BAT11 IBS BAT_SOC */
+  case 0x557: NEED(fam < 2); if (len >= 5 && B(4) >= 60 && B(4) < 0xff) ice_update_boost_hpa(B(4) * 10.0, "can1:557"); return; /* CRDi 1 kPa/LSB MAP */
+  case 0x5CE: NEED(fam < 2); if (len >= 3 && B(2) >= 30 && B(2) < 0xff && (!fresh(BOOST_BAR) || B(2) >= 127)) ice_update_boost_hpa(B(2) * 20.0, "can1:5CE"); return; /* CRDi 2 kPa/LSB MAP (>1.55 bar) */
   case 0x5B0: NEED(fam < 2); v = u & 0xffffff; if (v != 0xffffff) put(ODO1, v*0.1, "can1:5B0"); return;  /* CLU12 odometer */
   case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
   /* preconditioning (on-car, one full cycle; PRECONDITIONING.md s4.1). 10 Hz, unlike the can0 0x55E/0x57E. */
@@ -426,7 +523,8 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   /* ======================= can0 extras (ours, CAN-INVENTORY.md s1/s5; Inster = 2D only) ======================= */
   if (ifi == 0 && !eff) switch (id) {
   case 0x56D: NEED(fam == 0); put(CAPWH, B(6)*256 + B(7), "can0:56D"); return;  /* CR_Bms_EvEnergyCapa (VTMS name), Wh */
-  case 0x19F: NEED(fam == 0); if (B(1) <= 100) put(V12SOC, B(1), "can0:19F"); return;  /* V2D signalBatt_SoC, 12 V battery % */
+  case 0x169: NEED(fam == 0); if (len >= 4 && !fresh(V12SOC) && B(3) > 0 && B(3) <= 100) put(V12SOC, B(3), "can0:169"); return; /* GW_CHASSIS_PE_1 BAT_SOC */
+  case 0x19F: NEED(fam == 0); if (!fresh(V12SOC) && B(1) > 0 && B(1) <= 100) put(V12SOC, B(1), "can0:19F"); return;  /* V2D signalBatt_SoC, 12 V battery % */
   case 0x56F: NEED(fam == 0);
               put(EMOT, B(0)*256 + B(1), "can0:56F");                  /* V2D CR_Mcu_Mot_Power_Wh */
               put(EGEN, B(2)*256 + B(3), "can0:56F");                  /* V2D CR_Mcu_Gen_Power_Wh */
@@ -435,6 +533,18 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   case 0x157: NEED(fam == 0); if (B(1) && B(1) < 255) put(TSR, B(1), "can0:157"); return;  /* GW_WARNING_PE_02 TSR speed */
   case 0x15D: NEED(fam == 0); if (len < 8) return; v = B(7)>>4;            /* GW_HU_PE_00 DrivingModeState_New {7,4,4}, AppSetup 2D */
     if (v != 15) put(DRIVE_MODE, v, "can0:15D"); return;                    /* 0 Normal 1 Sport 2 Eco 8 Eco+ */
+  case 0x15E: NEED(fam == 0); if (len < 5) return;                         /* GW_HU_PE_01 (AppHomeScreen 0x931fae exact): OilTemp B3, TEMP_ENG B4 */
+    if (!fresh(OIL_C) && B(3) <= 0xfe) put(OIL_C, B(3)*0.75 - 40.0, "2D:15E");
+    if (!fresh(COOL_C) && B(4) <= 0xfe) put(COOL_C, B(4)*0.75 - 48.0, "2D:15E");
+    return;
+  case 0x15F: NEED(fam == 0); if (len < 8) return;                         /* GW_HU_PE_02 (AppHomeScreen 0x93211b exact): RPM, Boost, Torque */
+    v = (unsigned)((u>>34)&0x1f); if (v > 0 && v < 0x1f) ice_atmo_hpa = (v*10.731613 + 458.98)*1.33322;
+    if (((u>>32)&3) == 3){ v = (unsigned)(((u>>46)&0x3c) | (u>>62)); if (v > 0 && !fresh(TQ_REF)) put(TQ_REF, v*10.0, "2D:15F"); }
+    v = (B(1)<<8) | B(2);
+    if (!fresh(RPM) && v < 0xffff){ put(RPM, v*0.25, "2D:15F"); F.rpm = v*0.25; F.ok_ice = 1; }
+    if (!fresh(TQI_PCT) && B(0) < 0xff){ put(TQI_PCT, B(0)*0.390625, "2D:15F"); ice_update_power("2D:15F"); }
+    if (!fresh(BOOST_BAR)) ice_update_boost((unsigned)(((u>>36)&0xff0) | ((u>>52)&0xf)), "2D:15F");
+    return;
   case 0x05B: NEED(fam == 0); v = B(0) & 15;                               /* DriveModeState_New_Change event, then 0x0F */
     if (v != 15) put(DRIVE_MODE, v, "can0:05B"); return;
   /* USM settings echoes: the car answers each settings-menu toggle on these frames (settings-actuation capture; the 22
@@ -498,8 +608,10 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     if (v <= 200) put(TSOC, v*0.5, "2D:55E");
     if (B(5) <= 200) put(TSOCQ, B(5)*0.5, "2D:55E");         /* CR_Bms_TgSoc_QcChg */
     return;
-  case 0x1D1: NEED(fam < 2);                                 /* CF_Clu_EVDTEDisp (2D and 3DLow, same layout) */
+  case 0x1D1: NEED(fam < 2);                                 /* CLU_HU_PE_03: CF_Clu_EVDTEDisp + CF_Clu_GasDTEDisp (0x9300d5) */
     put(DTEC, (B(0)&1)*256 + B(1), fam==1 ? "3DL:1D1" : "2D:1D1");
+    v = ((B(2)&7)<<8) | B(3);
+    if (v > 0 && v < 0x7ff) put(GAS_DTE, v, fam==1 ? "3DL:1D1" : "2D:1D1");
     return;
   case 0x56E: NEED(fam < 2);                                 /* 2D and 3DLow, same layout */
     put(SPD, (B(5)&1)*256 + B(6), fam==1 ? "3DL:56E" : "2D:56E");   /* CANSpeedValue (unit = SPDU) */
@@ -614,7 +726,7 @@ static int canN(const char *s);
 static char busname[8][16];
 static void decode(int ifi, uint32_t id, int eff, const uint8_t *d, int len){
   if (ifi < 0 || ifi > 1 || canN(busname[ifi]) != ifi || len > 8) return;
-  mark_family(id, eff); decode_frame(ifi, id, eff, d, len); }
+  mark_family(ifi, id, eff); decode_frame(ifi, id, eff, d, len); }
 
 /* ---------------------------------------------------------------- source switch (/tmp/.ndg_src.conf) */
 static const char *p_srcconf = "/tmp/.ndg_src.conf";

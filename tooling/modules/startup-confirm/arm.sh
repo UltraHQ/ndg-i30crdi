@@ -88,6 +88,53 @@ QML
   mount --bind "$C" "$O" 2>>"$L" && { echo "$O" >> "$ST"; n=$((n+1)); } || say "bind FAILED $O"
 done; done
 say "auto-press armed on $n screen file(s) at uptime $(up) s"
+# FALLBACK (when ERIS/USB starts AFTER AppStandbyClock already compiled the factory QML = lost the boot race):
+# Poll AppStandbyClock's own D-Bus askCheckAgreementDisplay(); ONLY while it returns "boolean true" AND our QML
+# overlay has NOT loaded, send a synthetic touch tap on Confirm (43.0% X, 91.0% Y = dead-center of idButtonConfirm on
+# both 10.25" 1920x720 and 8" 1280x720 screens). Exits immediately as soon as the notice closes or the overlay loads.
+TAPBIN="${BIN:-}/ndg_tap"
+[ -x "$TAPBIN" ] && cp "$TAPBIN" "$STG/ndg_tap" 2>/dev/null && chmod 755 "$STG/ndg_tap" 2>/dev/null
+if [ -x "$STG/ndg_tap" ] && command -v dbus-send >/dev/null 2>&1; then
+  (
+    sleep 1
+    taps=0; falses=0; i=0
+    while [ $i -lt 35 ]; do
+      i=$((i + 1))
+      if changed "$STG/mark_loaded" || changed "$STG/mark_pressed"; then exit 0; fi
+      if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        [ -f /tmp/session_appmgr.env ] && . /tmp/session_appmgr.env 2>/dev/null
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+          _sp=$(pidof AppStandbyClock 2>/dev/null | cut -d' ' -f1)
+          [ -n "$_sp" ] && DBUS_SESSION_BUS_ADDRESS=$(tr '\0' '\n' < "/proc/$_sp/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n 1)
+        fi
+        [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && export DBUS_SESSION_BUS_ADDRESS
+      fi
+      ag=$(dbus-send --session --print-reply --reply-timeout=1000 \
+        --dest=com.lge.hkmc.avn.appfunc.AppStandbyClock \
+        /com/lge/hkmc/avn/appfunc/standby \
+        com.lge.hkmc.avn.appfunc.appInterface.askCheckAgreementDisplay 2>/dev/null)
+      case "$ag" in
+        *"boolean true"*)
+          falses=0
+          if changed "$STG/mark_loaded" || changed "$STG/mark_pressed"; then exit 0; fi
+          out=$("$STG/ndg_tap" 430 910 2>&1); rc=$?
+          taps=$((taps + 1))
+          [ "$taps" -eq 1 ] && say "fallback tap (rc=$rc): $out at uptime $(up) s"
+          [ "$rc" -ne 0 ] && exit 0
+          ;;
+        *"boolean false"*)
+          if [ "$taps" -gt 0 ]; then
+            say "fallback dismissed safety notice after $taps tap(s) at uptime $(up) s"
+            exit 0
+          fi
+          falses=$((falses + 1))
+          [ "$falses" -ge 8 ] && exit 0
+          ;;
+      esac
+      sleep 1
+    done
+  ) </dev/null >/dev/null 2>&1 &
+fi
 # EVIDENCE (read-only): what the notice waited for this boot. RE: Confirm is enabled when ApplicationManager
 # sends eUSER_INPUT_STANDBY_AGREE_ENABLE, after AppLauncher's "preload complete" (every app in launch groups 0-7 reported
 # loaded; per-app timeout 30 s, overall 60 s) and, if required, the last audio app being enabled (10 s cap). AppLauncher.log

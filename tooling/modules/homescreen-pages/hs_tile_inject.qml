@@ -30,3 +30,46 @@
         ignoreUnknownSignals: true
         onCloseRequested: ndgHubLoader.active = false
     }
+    // Non-blocking auto-dismiss banner for Motor Warm alert (no click required; fades out after 6 s)
+    Rectangle {
+        id: ndgWarmBanner
+        z: 2500
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 18
+        width: 560; height: 64; radius: 16
+        visible: opacity > 0.01
+        opacity: 0
+        color: "#E8102618"
+        border.color: "#5BD17A"; border.width: 2
+        property string lastSeen: ""
+        property string bannerText: "MOTOR WARM"
+        Behavior on opacity { NumberAnimation { duration: 250 } }
+        Text {
+            anchors.centerIn: parent
+            color: "#E8F9EC"; font.pixelSize: 24; font.bold: true
+            text: ndgWarmBanner.bannerText
+        }
+        Timer { id: ndgWarmHide; interval: 6000; repeat: false; onTriggered: ndgWarmBanner.opacity = 0 }
+        Timer {
+            interval: 1000; running: true; repeat: true
+            onTriggered: {
+                try {
+                    var x = new XMLHttpRequest()
+                    x.onreadystatechange = function() {
+                        if (x.readyState === XMLHttpRequest.DONE) {
+                            var t = (x.responseText || "").trim()
+                            if (t !== "" && t !== ndgWarmBanner.lastSeen) {
+                                ndgWarmBanner.lastSeen = t
+                                var p = t.split("|")
+                                var deg = p.length > 1 ? p[1] : "90"
+                                ndgWarmBanner.bannerText = "MOTOR WARM  ·  Öl " + deg + " °C"
+                                ndgWarmBanner.opacity = 1
+                                ndgWarmHide.restart()
+                            }
+                        }
+                    }
+                    x.open("GET", "file:///tmp/.ndg_oil_warm_banner", true); x.send()
+                } catch (e) {}
+            }
+        }
+    }

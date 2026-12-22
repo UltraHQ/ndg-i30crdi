@@ -47,16 +47,17 @@ Item {
 
     // ---- cluster turn-by-turn ----
     property bool tbtOn: cc.pg && cc.pg.set.AA_CLUSTER_TBT === 1
-    property bool tbtShowing: tbtOn && guiding && (fstate === "showing" || fstate === "noturn")
-    property string tbtTitle: !tbtOn ? "Off"
+    property bool tbtShowing: (tbtOn && guiding && (fstate === "showing" || fstate === "noturn")) || fstate === "oil"
+    property string tbtTitle: fstate === "oil" && !guiding ? "Showing live Oil Temp on cluster"
+                            : (!tbtOn ? "Off"
                             : (fstate === "showing" && guiding ? "Showing on the cluster"
                             : (fstate === "noturn" && guiding ? "Route on the cluster, no turn yet"
                             : (fstate === "busy" ? "Paused: a CAN send test is running"
                             : (guiding ? "Guidance found, starting…"
                             : (navLive ? (nav.link === 1 ? "Waiting for guidance in Maps" : "Waiting for Android Auto")
                             : (/^(REFUSED|STOP)/.test(strip(rxStep)) ? "Not running"
-                            : (rxStep !== "" ? "Waiting for Android Auto" : (cc.pg && cc.pg.pending === "AA_CLUSTER_TBT" ? "Starting…" : "Starts at the next plug-in"))))))))
-    property color tbtColor: !tbtOn ? "#C9CDD2" : (fstate === "showing" && guiding ? "#5BD17A" : (/^Not running|^Paused/.test(tbtTitle) ? "#F07A6A" : "#D9A441"))
+                            : (rxStep !== "" ? "Waiting for Android Auto" : (cc.pg && cc.pg.pending === "AA_CLUSTER_TBT" ? "Starting…" : "Ready (select cluster Navigation page)")))))))))
+    property color tbtColor: (fstate === "oil" && !guiding) || (tbtOn && fstate === "showing" && guiding) ? "#5BD17A" : (!tbtOn ? "#C9CDD2" : (/^Not running|^Paused/.test(tbtTitle) ? "#F07A6A" : "#D9A441"))
     property string tbtDetail: "Now: " + (tx.follow ? tx.follow : "(no follower status yet)")
                              + "\nReceiver: " + (rxStep !== "" ? strip(rxStep) : "(no status yet)")
                              + "\nLast sender line: " + (tbtLast !== "" ? strip(tbtLast) : "(nothing yet)")

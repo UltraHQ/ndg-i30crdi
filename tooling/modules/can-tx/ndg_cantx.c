@@ -178,6 +178,7 @@ static const uint16_t ALLOWED_TP[] = { 0x49B, 0x4E1, 0x4CF };
 #define ID_PATTERN 0x642          /* junction pattern: "turn exists, no picture" / cleared (AA_TBT_HUD_LIST experiment) */
 #define ID_RSTART  0x4DF          /* AppNavi's one-off route-start frame (AA_TBT_4DF experiment) */
 static int inster_id(uint16_t id){ return id==ID_NAV||id==ID_BAR||id==ID_DEST||id==ID_PCST||id==ID_PCDT||id==ID_TP_TEXT||id==ID_LIST1||id==ID_LIST2; }
+static int nav_id(uint16_t id){ return id==ID_NAV||id==ID_BAR||id==ID_DEST||id==ID_TP_TEXT||id==ID_TP_LANE1||id==ID_TP_LANE2||id==ID_LIST1||id==ID_LIST2; }
 /* 0x115 clear (MurzzZ: type 08, byte 7 = F0) */
 static const uint8_t NAV_CLEAR[8] = {0x08,0x00,0x00,0x00,0x00,0x00,0x00,0xF0};
 /* AppNavi 260127 on THIS car (hu_can_tx.log): a route that is active but has no turn to show yet (parked at the
@@ -246,10 +247,16 @@ static int force_classic(void){ return setting_int("AA_TBT_FORCE_CLASSIC",0)==1;
  * (stick setting TRY_UNTESTED=1, "Try it anyway" in the hub). That is the 2D family and 3D-Low: AppNavi builds the SAME
  * classic messages for canDBGen < 2 (2D, 3DLow) and switches to other IDs only for >= 2 (3DHigh). Logged as untested. */
 static int is_ax_json(const char *j){ return j && strstr(j,"\"CARCODE\":\"AX\"") != NULL; }
+static int is_pd_json(const char *j){ return j && (strstr(j,"\"CARCODE\":\"PD\"") != NULL || strstr(j,"\"CARCODE\":\"PDe\"") != NULL); }
 static int is_classic_json(const char *j){ return j && (strstr(j,"\"CARFAM\":\"2D\"") || strstr(j,"\"CARFAM\":\"3DL\"")); }
 static int is_inster_json(const char *j){
   if (!is_classic_json(j)) return 0;
   return (is_ax_json(j) && strstr(j,"\"CARFAM\":\"2D\"")) || setting_int("TRY_UNTESTED",0) == 1; }
+/* Hyundai i30 (PD, 2D): on-car hu_can_tx.log confirmed AppNavi sends the exact 2D cluster TBT set
+   (0x115/0x123/0x1E7/0x507/0x3CA + TP 0x49B/0x4E1/0x4CF). EV preconditioning (0x227/0x558) stays AX/opt-in only. */
+static int is_nav2d_json(const char *j){
+  if (is_inster_json(j)) return 1;
+  return is_pd_json(j) && j && strstr(j,"\"CARFAM\":\"2D\"") != NULL; }
 /* (the maintainer: "if we can theorize 3d can messages then include ... label them untested, even more untested"):
  * 3D-High cars (Ioniq 5/6, EV6). AppNavi's own >= 2 branch sends the same content under other IDs with swapped byte /
  * nibble order (Ghidra, features/can-tx/3D-HIGH-TX.md). We build the Inster frame as always, check it with the same
@@ -257,10 +264,14 @@ static int is_inster_json(const char *j){
  * (fw 260319: cluster TBT) and an EV6 (fw 260128: route / turns on the cluster, preconditioning). */
 static int is_3d_json(const char *j){ return j && strstr(j,"\"CARFAM\":\"3DH\"") && setting_int("TRY_UNTESTED",0) == 1 && setting_int("TRY_3D_CAN",0) == 1; }
 static int tx_car_ok(const char *j){ return is_inster_json(j) || is_3d_json(j); }
+static int tx_nav_car_ok(const char *j){ return is_nav2d_json(j) || is_3d_json(j); }
 static const char *carword(const char *j){
   if (is_3d_json(j)) return "3D-High car: translated frames (TRY_UNTESTED=1 + TRY_3D_CAN=1; reverse engineered, owner-tested on an IONIQ 6 and an EV6)";
   if (!is_inster_json(j)) return "NOT an Inster or an opted-in car (needs CARFAM 2D + CARCODE AX, or TRY_UNTESTED=1 on 2D/3DL, or both opt-ins on 3DH)";
   return (is_ax_json(j) && strstr(j,"\"CARFAM\":\"2D\"")) ? "Inster (AX, 2D)" : "untested 2D/3DL car (not an Inster; TRY_UNTESTED=1)"; }
+static const char *nav_carword(const char *j){
+  if (is_pd_json(j) && j && strstr(j,"\"CARFAM\":\"2D\"")) return "Hyundai i30 (PD, 2D cluster verified)";
+  return carword(j); }
 /* Inster (classic) frame -> the 3D-High frame AppNavi sends for the same content (canDBGen >= 2 branch). 0 = no translation.
    0x1E7's 3D-High twin (0x4E8) carries the turn direction in byte 3: the last 0x115 direction (g_3d_dir). */
 #define SWN(x) ((uint8_t)((((x) >> 4) & 0x0F) | (((x) & 0x0F) << 4)))
@@ -541,7 +552,7 @@ static frame_t row(const char *all, long fileage, int bus, int id){
   f.len=n; f.age=age+(fileage>0?fileage:0); f.ok=1; return f; }
 
 typedef struct {
-  int ok; char why[700]; int fam2d; int inster; int car3d; int fresh;
+  int ok; char why[700]; int fam2d; int inster; int nav2d; int car3d; int fresh;
   double soc; int soc_ok; double amb; int amb_ok; double heatw; int heat_ok;
 } il_t;
 
@@ -551,7 +562,7 @@ static void interlock(il_t *r){
   if (dry){ if (getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON"); if (getenv("NDG_CANALL")) pa=getenv("NDG_CANALL"); }
   long aj=-1, aa=-1; char *j=slurp(pj,&aj), *a=slurp(pa,&aa);
   char *w=r->why; size_t n=sizeof r->why; int bad=0;
-  if (j){ r->fam2d = strstr(j,"\"CARFAM\":\"2D\"")!=NULL; r->inster = is_inster_json(j); r->car3d = !r->inster && is_3d_json(j); }   /* identity: read even if the file is stale (it does not change) */
+  if (j){ r->fam2d = strstr(j,"\"CARFAM\":\"2D\"")!=NULL; r->inster = is_inster_json(j); r->nav2d = is_nav2d_json(j); r->car3d = !r->nav2d && is_3d_json(j); }   /* identity: read even if the file is stale (it does not change) */
 #define ADD(...) do{ size_t _l=strlen(w); snprintf(w+_l,n-_l,__VA_ARGS__); }while(0)
   if (j && r->inster && !(is_ax_json(j) && r->fam2d)) ADD("UNTESTED 2D/3DL car, not an Inster (TRY_UNTESTED=1); ");
   if (r->car3d) ADD("3D-High translation (TRY_UNTESTED=1 + TRY_3D_CAN=1; reverse engineered, owner-tested on an IONIQ 6 and an EV6); ");
@@ -878,7 +889,7 @@ static int follow_ok(aanav_t *n, char *why, size_t wn){
   int st=setting_on(), cpe=cp_enabled(), cps=setting_int("CP_CLUSTER_TBT",0);
   aanav_t aa, cp; aanav_read(&aa); cpnav_read(&cp);
   long aj=-1; const char *pj=P_CANJSON; if (dry && getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON");
-  char *j=slurp(pj,&aj); int carok = tx_car_ok(j); char cw[200]; snprintf(cw,sizeof cw,"%s",carword(j)); free(j);
+  char *j=slurp(pj,&aj); int carok = tx_nav_car_ok(j); char cw[200]; snprintf(cw,sizeof cw,"%s",nav_carword(j)); free(j);
   int aa_live = st && rec_fresh(&aa) && aa.active, cp_live = cpe && rec_fresh(&cp) && cp.active;
   int src=1, both=0;
   if (aa_live && cp_live){ both=1; src = g_cur_src ? g_cur_src : (aa.age<=cp.age ? 1 : 2); }
@@ -897,6 +908,51 @@ static int follow_ok(aanav_t *n, char *why, size_t wn){
   if (g_carnav){ size_t l=strlen(why); snprintf(why+l,wn-l,"; the car's own navigation is guiding (AA_NAV_FOCUS): it owns the cluster"); }
   if (src==1 ? !st : !cpe) return 0;
   return fresh && carok && n->active && !g_carnav; }
+
+/* CLUSTER_OIL (1 = big °C number + warm-up bar + text, 2 = text only, 0 = off): live engine oil temperature on the
+   cluster's navigation page whenever neither phone guidance nor AppNavi guidance is active. 2D/3D-Low classic clusters.
+   OIL_WARM_ALERT (0 = off, 80 / 85 / 90 = target °C): one-shot 12 s cluster popup (0x71 flag + "MOTOR WARM! Öl 90°C")
+   the first time oil reaches target °C after being seen cold (< target - 5 °C). Optional beep via /tmp/.ndg_oil_warm_event. */
+typedef struct { int mode; double oil, cool; int cool_ok, dpf, alert, target; } oil_nav_t;
+static int g_oil_showing = 0;
+static int g_warm_armed = 0, g_warm_fired = 0;
+static long g_warm_until = 0;
+static int oil_follow_ok(oil_nav_t *o, char *why, size_t wn){
+  memset(o,0,sizeof *o);
+  int m = setting_int("CLUSTER_OIL",0); o->mode = m;
+  int wt = setting_int("OIL_WARM_ALERT",0); o->target = wt;
+  if (m!=1 && m!=2 && wt<70){ snprintf(why,wn,"CLUSTER_OIL=%d OIL_WARM_ALERT=%d (off)",m,wt); return 0; }
+  g_carnav = navfocus_car_owns();
+  if (g_carnav){ snprintf(why,wn,"CLUSTER_OIL=%d paused: the car's own navigation is guiding",m); return 0; }
+  long aj=-1; const char *pj=P_CANJSON; if (dry && getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON");
+  char *j=slurp(pj,&aj);
+  if (!j){ snprintf(why,wn,"CLUSTER_OIL=%d: can.json missing",m); return 0; }
+  int fresh = aj>=-1000 && aj<=3000;
+  int carok = is_nav2d_json(j);
+  int have_oil = jok(j,"OIL_C") && jnum(j,"OIL_C",&o->oil);
+  o->cool_ok = jok(j,"COOL_C") && jnum(j,"COOL_C",&o->cool);
+  double dv=0; if (jok(j,"DPF_STAT") && jnum(j,"DPF_STAT",&dv)) o->dpf=(int)dv;
+  long now = mono_ms();
+  if (fresh && carok && have_oil && wt >= 70){
+    if (!g_warm_armed && !g_warm_fired && o->oil < (double)(wt - 5)){
+      g_warm_armed = 1;
+      if (g_follow) logf_("cluster-oil: warm-up alert ARMED (target %d C, current %.1f C)", wt, o->oil); }
+    else if (g_warm_fired && o->oil < (double)(wt - 15)){
+      g_warm_fired = 0; g_warm_armed = 1;
+      if (g_follow) logf_("cluster-oil: warm-up alert re-armed after cool-down (%.1f C)", o->oil); }
+    else if (g_warm_armed && !g_warm_fired && o->oil >= (double)wt){
+      g_warm_fired = 1; g_warm_armed = 0; g_warm_until = now + 12000L;
+      if (g_follow) logf_("cluster-oil: WARM-UP ALERT TRIGGERED (%.1f C >= %d C; showing 12 s on cluster)", o->oil, wt);
+      if (!dry){
+        FILE *bf = fopen("/tmp/.ndg_oil_warm_event","w");
+        if (bf){ fprintf(bf,"%d\n",(int)(o->oil + 0.5)); fclose(bf); } } } }
+  if (g_warm_until > 0 && now < g_warm_until) o->alert = 1;
+  else g_warm_until = 0;
+  int want = (m==1 || m==2);
+  snprintf(why,wn,"setting CLUSTER_OIL=%d OIL_WARM_ALERT=%d%s; can.json %s (%ld ms); OIL_C %s (%.1f C); car %s",
+           m, wt, o->alert?" [ALERT]":"", fresh?"fresh":"STALE", aj, have_oil?"OK":"MISSING", o->oil, nav_carword(j));
+  free(j);
+  return want && fresh && carok && have_oil; }
 
 /* ------------------------------------------------------------------ the one TX path */
 static char il_last[700]="";
@@ -933,7 +989,8 @@ static int tx(uint16_t id, const uint8_t d[8], const char *what, int need_il){
   if ((id==ID_CLUSTER||id==ID_ICON) && il.fam2d){ logf_("REFUSED id=0x%03X [%s] %s: Ioniq 5 test ID on an Inster (CARFAM 2D): 0x4E8 is the Inster's live radio-text ID, 0x4CC unknown here",id,hx,what); write_status(il.why); return 3; }
   if ((id==ID_HUDLIST||id==ID_PATTERN||id==ID_RSTART) && (il.fam2d || !il.car3d)){ logf_("REFUSED id=0x%03X [%s] %s: 3D-High only (ndg_canrx does not report an opted-in 3D-High car)",id,hx,what); write_status(il.why); return 3; }
   if (id==ID_NAV && (d[0]==NAV_DEST_CODE || d[0]==0x49 || !memcmp(d,NAV_ARRIVED,8)) && (!il.car3d || cls)){ logf_("REFUSED id=0x115 [%s] %s: the destination flag 70 / arrival 03 / right U-turn 49 are AppNavi's 3D-High frames (0x4CC) only%s",hx,what,cls?" (AA_TBT_FORCE_CLASSIC=1 sends 0x115 as is)":""); return 3; }
-  if (g_follow){ aanav_t n; char fw[400]; int pcid = (id==ID_PCST||id==ID_PCDT) && !g_rs; int fo = pcid ? pc_follow_ok(&n,fw,sizeof fw) : follow_ok(&n,fw,sizeof fw);
+  if (g_follow){ aanav_t n; oil_nav_t on; char fw[400]; int pcid = (id==ID_PCST||id==ID_PCDT) && !g_rs;
+    int fo = pcid ? pc_follow_ok(&n,fw,sizeof fw) : (follow_ok(&n,fw,sizeof fw) || ((id==ID_NAV||id==ID_BAR||id==ID_DEST||id==ID_LIST1||id==ID_LIST2) && oil_follow_ok(&on,fw,sizeof fw)));
     if (need_il && !fo){ logf_("REFUSED id=0x%03X [%s] %s: %s interlock: %s",id,hx,what,pcid?"PRECOND-RELAY":"NAV-FOLLOW",fw); write_status(fw); return 4; }
     snprintf(g_follow_why,sizeof g_follow_why,"%s%s",need_il?"":"[exempt clear] ",fw); snprintf(il.why,sizeof il.why,"%s",g_follow_why); }
   else if (g_ptimer){
@@ -941,7 +998,7 @@ static int tx(uint16_t id, const uint8_t d[8], const char *what, int need_il){
     if (need_il && !(il.fresh && (il.inster || il.car3d))){ logf_("REFUSED id=0x%03X [%s] %s: TIMER interlock: %s%s",id,hx,what,il.inster?"":(il.fam2d?"not an Inster (CARCODE != AX) and TRY_UNTESTED is off; ":"not CARFAM 2D; "),il.why); write_status(il.why); return 4; }
     char tw[700]; snprintf(tw,sizeof tw,"%s | %s",need_il?"data fresh, 2D, moving allowed":"[exempt cancel]",il.why); snprintf(il.why,sizeof il.why,"%s",tw); }
   else if (need_il && !il.ok){ logf_("REFUSED id=0x%03X [%s] %s: NOT PARKED/DATA: %s",id,hx,what,il.why); write_status(il.why); return 4; }
-  if (inster_id(id) && !il.inster && !il.car3d){ logf_("REFUSED id=0x%03X [%s] %s: Inster-only frame and ndg_canrx does not report %s",id,hx,what,il.fam2d?"CARCODE AX (a 2D car that is not an Inster; TRY_UNTESTED=1 lets its owner try)":"CARFAM 2D + CARCODE AX"); write_status(il.why); return 3; }
+  if (inster_id(id) && !(nav_id(id) ? il.nav2d : il.inster) && !il.car3d){ logf_("REFUSED id=0x%03X [%s] %s: Inster-only frame and ndg_canrx does not report %s",id,hx,what,il.fam2d?"CARCODE AX (a 2D car that is not an Inster; TRY_UNTESTED=1 lets its owner try)":"CARFAM 2D + CARCODE AX"); write_status(il.why); return 3; }
   if (il.car3d && !cls && id==ID_LIST2){ logf_("3D-THEORY 0x3CA [%s] %s: not sent on 3D-High (AppNavi's canDBGen>=2 branch sends the list as one 0x63E, from 0x507)",hx,what); return 0; }
   rate_wait(id);
   { int k=idx_of(id); if (k>=0) last_id[k]=mono_ms(); }
@@ -990,13 +1047,14 @@ static int tx_tp(uint16_t id, const uint8_t *p, int n, const char *what, int nee
   if (lane && x3 && !empty){                               /* 3D-High lane icons: the compass codes only (Oldcustard 58d39cb) */
     for (int i=0;i<p[1] && i<8;i++) for (int k=0;k<3;k++){ uint8_t ic=p[0x13+3*i+k];
       if (ic && !((ic>=1 && ic<=8) || ic==0x10 || ic==0x12)){ logf_("REFUSED TP id=0x%03X [%s] %s: 3D-High lane icon code must be 1..8 (compass) or 0x10/0x12 (straight+right lane)",id,hx,what); return 8; } } }
-  if (g_follow){ aanav_t nn; char fw[400]; if (!follow_ok(&nn,fw,sizeof fw) && (!empty || need_il)){ logf_("REFUSED TP id=0x%03X [%s] %s: NAV-FOLLOW interlock: %s",id,hx,what,fw); write_status(fw); return 4; }
+  if (g_follow){ aanav_t nn; oil_nav_t on; char fw[400];
+    if (!follow_ok(&nn,fw,sizeof fw) && !(id==ID_TP_TEXT && oil_follow_ok(&on,fw,sizeof fw)) && (!empty || need_il)){ logf_("REFUSED TP id=0x%03X [%s] %s: NAV-FOLLOW interlock: %s",id,hx,what,fw); write_status(fw); return 4; }
     snprintf(il.why,sizeof il.why,"%s%s",empty&&!need_il?"[exempt clear] ":"",fw); }     /* text is never exempt, only its clear */
   else if (need_il && !il.ok){ logf_("REFUSED TP id=0x%03X [%s] %s: NOT PARKED/DATA: %s",id,hx,what,il.why); write_status(il.why); return 4; }
   uint8_t q[LANE_TP_N+3];
   if (!lane && x3 && n>3 && p[0]==0xF4 && !p[n-1] && !p[n-2]){   /* 3D-High destination text: AppNavi drops the last 2 bytes */
     memcpy(q,p,n); n = n==4 ? 3 : n-2; p=q; tp_hex(p,n,hx,0); }
-  if (!il.inster && !il.car3d){ logf_("REFUSED TP id=0x%03X %s: Inster-only and ndg_canrx does not report CARFAM 2D + CARCODE AX (or an opted-in car)",id,what); return 3; }
+  if (!il.nav2d && !il.car3d){ logf_("REFUSED TP id=0x%03X %s: Inster-only and ndg_canrx does not report CARFAM 2D + CARCODE AX/PD (or an opted-in car)",id,what); return 3; }
   rate_wait(id); { int k=idx_of(id); last_any=mono_ms(); if (k>=0) last_id[k]=last_any; } rate_commit();
   if (lane) self_add(x3 ? (id==ID_TP_LANE1?0x680:0x681) : id, p);   /* the capture keeps a lane frame's first 8 bytes */
   uint8_t ay[3+LANE_TP_N]; ay[0]=(uint8_t)(id>>8); ay[1]=(uint8_t)id; ay[2]=(uint8_t)n; memcpy(ay+3,p,n);
@@ -1559,7 +1617,9 @@ static int nav_follow(int for_s){
   uint8_t lhud[8]; memset(lhud,0,8); uint8_t lcard[84]; int lcardn=0, card_stage=0, card_off=0, rstart_sent=0, fam_log=-1;
   g_over_t=mono_ms();
   while (!g_stop && (for_s<=0 || mono_ms()-t0 < for_s*1000L)){
-    long cyc=mono_ms(); aanav_t n; char why[400]; int ok=follow_ok(&n,why,sizeof why);
+    long cyc=mono_ms(); aanav_t n; oil_nav_t oil; char why[400], owhy[400]="";
+    int ok=follow_ok(&n,why,sizeof why);
+    int oil_ok = (!ok && !g_fam3d && !g_cls3d) ? oil_follow_ok(&oil,owhy,sizeof owhy) : 0;
     { il_t fi; interlock(&fi); int c3 = fi.car3d && !fi.fam2d && force_classic(), was = g_fam3d+2*g_cls3d;
       g_cls3d = c3; g_fam3d = fi.car3d && !fi.fam2d && !c3; g_dest3d = g_fam3d && setting_int("AA_TBT_DEST",1)==1;
       if (was!=g_fam3d+2*g_cls3d && showing){             /* frame set switched live (AA_TBT_FORCE_CLASSIC): re-send everything */
@@ -1573,12 +1633,16 @@ static int nav_follow(int for_s){
       else if (!pcbusy){ pcbusy=1; logf_("precond-relay: BUSY - %s is held (a CAN TX page precond test?); not sending",P_LOCK_PC); } }
     if (pcheld) pcbusy=0;
     if (!pcw && !pc_on && pcheld){ pclock_release(); pcheld=0; }
-    if (ok && !lockheld){
+    if ((ok || oil_ok) && !lockheld){
       if (lock_try()) lockheld=1;
       else { snprintf(g_fstate,sizeof g_fstate,"busy"); snprintf(g_fsum,sizeof g_fsum,"paused: a CAN TX page test is sending");
              if (strcmp(lastwhy,"BUSY")){ logf_("nav-follow: BUSY - another CANService holds %s (a CAN TX page test?); not sending",P_LOCK); snprintf(lastwhy,sizeof lastwhy,"BUSY"); }
              sleep_ms(500-(mono_ms()-cyc)); continue; } }
     if (ok){
+      if (g_oil_showing){
+        logf_("nav-follow: phone guidance active -> switching cluster from oil temp to turn-by-turn");
+        g_oil_showing=0; sm.have=0; ldn[0]=0; lst[0]=0; arrow_up=0;
+        memset(l115,0,8); memset(l123,0,8); memset(l1E7,0,8); }
       if (n.src!=g_cur_src){
         if (g_cur_src) logf_("nav-follow: guidance source %s -> %s",g_cur_src==2?"CarPlay":"Android Auto",n.src==2?"CarPlay":"Android Auto");
         if (n.src==2) logf_("nav-follow: source CarPlay (iAP2 route guidance via iap2bt) - UNTESTED feature (CP_CLUSTER_TBT=1 + TRY_UNTESTED=1)");
@@ -1881,7 +1945,67 @@ static int nav_follow(int for_s){
         if (!rc){ snprintf(ldn,sizeof ldn,"%s",n.dest_name); tdn=cyc; }
         else if (rc!=4){ logf_("nav-follow: destination text failed (rc %d) - text off for this guidance",rc); textoff=1; } }
       over_summary(0);
+    } else if (oil_ok) {
+      g_cur_src=0;
+      if (!g_oil_showing){
+        if (showing){
+          if (list_shown){ tx(ID_LIST1,LIST_EMPTY,"cluster-oil: clear previous TBT list",1); tx(ID_LIST2,LIST_EMPTY,"cluster-oil: clear previous TBT list 2",1); list_shown=0; memcpy(l507,LIST_EMPTY,8); memcpy(l3CA,LIST_EMPTY,8); }
+          if (names_shown){ tx_tp(ID_TP_TEXT,TP_NAMES_EMPTY,3,"cluster-oil: clear previous TBT names",1); names_shown=0; lnames_n=-1; }
+          if (lanes_shown){ tx_lanes(LANE_CLEAR,"cluster-oil: clear previous lanes",1); lanes_shown=0; lanes_sent=0; memcpy(llanes,LANE_CLEAR,LANE_TP_N); }
+          memset(l115,0,8); memset(l123,0,8); memset(l1E7,0,8); lst[0]=0; ldn[0]=0; }
+        g_oil_showing=1; sm.have=0; arrow_up=0; textoff=0;
+        logf_("nav-follow: CLUSTER_OIL GO - %s",owhy); snprintf(lastwhy,sizeof lastwhy,"OIL"); }
+      long refresh_ms; { const char *hd=hu_dir(); char hp[220]; struct stat hs; int alive=0;
+        if (hd){ snprintf(hp,sizeof hp,"%s/.ndg_hu_alive",hd); if (!stat(hp,&hs)){ long age=wall_ms()-((long)hs.st_mtim.tv_sec*1000L+hs.st_mtim.tv_nsec/1000000); alive = age+2000>=0 && age+2000<=7000; } }
+        refresh_ms = alive ? 0 : (long)setting_int("AA_TBT_REFRESH_S",2)*1000;
+        if (refresh_ms>60000) refresh_ms=60000; if (refresh_ms<0) refresh_ms=0; }
+      int oil_i = (int)(oil.oil >= 0 ? oil.oil + 0.5 : oil.oil - 0.5);
+      int cool_i = oil.cool_ok ? (int)(oil.cool >= 0 ? oil.cool + 0.5 : oil.cool - 0.5) : -999;
+      int wtgt = oil.target >= 70 ? oil.target : 90;
+      unsigned disp_oil = oil_i < 0 ? 0u : (oil_i > 250 ? 250u : (unsigned)oil_i);
+      unsigned bar = oil.oil < 40.0 ? 1u : (oil.oil >= (double)wtgt ? 9u : (1u + (unsigned)((oil.oil - 40.0) * 8.0 / (double)(wtgt - 40))));
+      if (bar < 1u) bar = 1u; if (bar > 9u) bar = 9u;
+      uint8_t f115[8], f123[8], hb[8]; char hsnd[64], w[160];
+      if (oil.mode == 1){
+        arrow_t ao; memset(&ao,0,sizeof ao); ao.ok=1; ao.tn=0x0D; ao.tf=0x41; ao.dir=0x00;
+        follow_frames(&ao,1,oil.alert ? 9u : bar,disp_oil,0,0,1,f115,f123);
+        snprintf(w,sizeof w,"cluster-oil %s%d C (bar %u/9)",oil.alert?"WARM ":"",oil_i,oil.alert?9u:bar);
+      } else {
+        /* Mode 2 (No Bar): arrival flag 0x71 + F0 text "Öl 92°C · H2O 95°C" without the blue approach bar
+           (0x02 NAV_NOTURN hides F0 text on the i30 digital cluster and shows only the compass + 0x1E7 km) */
+        memset(f115,0,8); memcpy(f123,BAR_NOLANE,8);
+        f115[0]=0x71; f115[3]=0x00; f115[4]=(uint8_t)((disp_oil>>8)&0xFF); f115[5]=(uint8_t)(disp_oil&0xFF);
+        snprintf(w,sizeof w,"cluster-oil clean %s%d C (flag 0x71, no bar)",oil.alert?"WARM ":"",oil_i);
+      }
+      int over115 = showing && ov(ID_NAV,l115,w115,hb,hsnd);
+      if (over115) over_stat(0,hb,hsnd);
+      if (!showing || memcmp(f115,l115,8) || over115 || (refresh_ms && cyc-t115>=refresh_ms)){
+        if (!tx(ID_NAV,f115,w,1)){ memcpy(l115,f115,8); w115=wall_ms(); t115=cyc; showing=1; sent=1; snprintf(g_state,sizeof g_state,"following: %s",w); } }
+      if (showing){
+        int over123 = bar_valid && ov(ID_BAR,l123,w123,hb,hsnd);
+        if (over123) over_stat(1,hb,hsnd);
+        if (over123 || memcmp(f123,l123,8) || (bar_valid && refresh_ms>0 && cyc-t123>=refresh_ms)){
+          if (!tx(ID_BAR,f123,"cluster-oil warm-up bar",1)){ memcpy(l123,f123,8); w123=wall_ms(); t123=cyc; bar_valid = f123[7]!=0; } }
+        char oil_st[80];
+        if (oil.alert){
+          snprintf(oil_st,sizeof oil_st,"MOTOR WARM! \xC3\x96l %d\xC2\xB0""C",oil_i);
+        } else {
+          if (oil.dpf > 0) snprintf(oil_st,sizeof oil_st,"DPF REGEN \xC2\xB7 \xC3\x96l %d\xC2\xB0""C",oil_i);
+          else if (oil.cool_ok) snprintf(oil_st,sizeof oil_st,"\xC3\x96l %d\xC2\xB0""C \xC2\xB7 H2O %d\xC2\xB0""C",oil_i,cool_i);
+          else snprintf(oil_st,sizeof oil_st,"Motor\xC3\xB6l %d\xC2\xB0""C",oil_i);
+        }
+        if (!textoff && (strcmp(oil_st,lst) || (refresh_ms>0 && cyc-tst>=(refresh_ms>5000?refresh_ms:5000)))){
+          uint8_t t[84]; int k=utf8_tp(t,1,oil_st);
+          if (!tx_tp(ID_TP_TEXT,t,k,"cluster-oil text F0",1)){ snprintf(lst,sizeof lst,"%s",oil_st); street_shown=1; tst=cyc; } }
+        /* Do NOT send 0x1E7 / F4 destination in CLUSTER_OIL mode: on the i30 digital cluster 0x1E7 draws a
+           persistent destination flag ("93.0 km") above the fuel gauge on every cluster tab. */
+      }
+      snprintf(g_fstate,sizeof g_fstate,"oil");
+      if (oil.cool_ok) snprintf(g_fsum,sizeof g_fsum,"cluster oil: %d\xC2\xB0""C \xC2\xB7 coolant %d\xC2\xB0""C (bar %u/9)",oil_i,cool_i,bar);
+      else snprintf(g_fsum,sizeof g_fsum,"cluster oil: %d\xC2\xB0""C (bar %u/9)",oil_i,bar);
+      over_summary(0);
     } else {
+      g_oil_showing=0;
       g_cur_src=0;
       char wk[400]; snprintf(wk,sizeof wk,"%s",why); { char *ra=strstr(wk," (record age"); if (ra) *ra=0; }   /* the age changes every cycle: not a new reason */
       if (strcmp(lastwhy,wk) || showing){ logf_("nav-follow: %s%s",showing?(g_carnav?"STOP (yield, no clear): ":"STOP -> CLEAR: "):"idle, nothing sent: ",why); snprintf(lastwhy,sizeof lastwhy,"%s",wk);
@@ -1922,7 +2046,8 @@ static int nav_follow(int for_s){
         else if (l1E7[0] && ov(ID_DEST,l1E7,w1E7,hb,hs)) k=4;
         if (!k) continue;
         uint16_t kid = k==1?ID_NAV : k==2?ID_BAR : k==3?ID_TP_LANE1 : ID_DEST;
-        { aanav_t nn; char fw[400]; if (!follow_ok(&nn,fw,sizeof fw)){ sleep_ms(500-(mono_ms()-cyc)); break; } }   /* guidance ended: the next cycle clears */
+        { aanav_t nn; oil_nav_t on2; char fw[400];
+          if (!follow_ok(&nn,fw,sizeof fw) && !(g_oil_showing && oil_follow_ok(&on2,fw,sizeof fw))){ sleep_ms(500-(mono_ms()-cyc)); break; } }   /* guidance ended: the next cycle clears */
         g_fast = g_fam3d;
         if (!gap_ready(kid) || (g_fam3d && !react_ok())){ g_fast=0; continue; }   /* next poll */
         if (k<=2) over_stat(k-1,hb,hs); else if (k==4) over_stat(2,hb,hs);

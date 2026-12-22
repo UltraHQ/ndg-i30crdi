@@ -38,14 +38,15 @@ fi
 
 sec "S0 guards"
 grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_NAVI_MUTE is not 1"; finish 2; }
-grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_CLUSTER_TBT is not 1 (nothing of ours to protect)"; finish 2; }
+grep -qE '^(AA_CLUSTER_TBT=1|CP_CLUSTER_TBT=1|CLUSTER_OIL=[12]|OIL_WARM_ALERT=[789])' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: no cluster display feature enabled"; finish 2; }
 # The muted frames depend on the car family, and AppNavi's build-id alone does not tell it (one firmware serves several
-# cars): optCanDB 2/3 or "...High" = 3D-High; the Inster (car type AX, not 3D-High) = 2D; anything else = refused.
+# cars): optCanDB 2/3 or "...High" = 3D-High; Inster (AX) and Hyundai i30 (PD, verified 2D cluster) = 2D; else refused.
 _cdb=$(sed -n 's/^OPTCANDB=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
 _ins=$(sed -n 's/^INSTER=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
-case "$_cdb" in 2|3|*High*|*high*) FAM=3DH;; *) [ "$_ins" = 1 ] && FAM=2D || FAM="";; esac
-[ -n "$FAM" ] || { mark "REFUSED: neither a 3D-High car nor the Inster (optCanDB=${_cdb:-unknown}, INSTER=${_ins:-?})"; finish 2; }
-echo "  car family $FAM (optCanDB=${_cdb:-?}, INSTER=${_ins:-?})" >>"$L"
+_car=$(sed -n 's/^CAR=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
+case "$_cdb" in 2|3|*High*|*high*) FAM=3DH;; *) { [ "$_ins" = 1 ] || [ "$_car" = PD ]; } && FAM=2D || FAM="";; esac
+[ -n "$FAM" ] || { mark "REFUSED: unsupported car family (optCanDB=${_cdb:-unknown}, INSTER=${_ins:-?}, CAR=${_car:-?})"; finish 2; }
+echo "  car family $FAM (optCanDB=${_cdb:-?}, INSTER=${_ins:-?}, CAR=${_car:-?})" >>"$L"
 for f in ndg_inject "$SO"; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${NAVI_MUTE_WAIT:-60}; i=0
 while [ -z "$P" ] && [ $i -lt "$W" ]; do sleep 1; i=$((i+1)); P=$(pidof1 AppNavi); done

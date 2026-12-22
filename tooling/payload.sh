@@ -201,7 +201,7 @@ BIN="$CODE/bin"; [ -d "$BIN" ] || BIN="$CODE"
 # shows it, so the overlay must be bound before then (AppStandbyClock starts ~6 s after boot; SINON starts us ~5.8 s).
 # : was behind the AA probe -> bound at ~14 s = always too late. Default ON.
 if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv STARTUP_CONFIRM)" != 0 ]; then
-  NDG_LOG="$L" sh "$CODE/modules/startup-confirm/arm.sh" </dev/null; stamp "startup notice auto-press armed"
+  NDG_LOG="$L" BIN="$BIN" sh "$CODE/modules/startup-confirm/arm.sh" </dev/null; stamp "startup notice auto-press armed"
 fi
 # >>> mod:android-auto
 # addioCable (LocalPaperAI's wireless CarPlay, a PERSISTENT install) shares wlan0, /run/iap2bt, the iap2bt name and the
@@ -400,7 +400,7 @@ _pvv=$(printf '%s' "$_ahs" | sed -n 's/.* -pvv:\(0x[0-9A-Fa-f]*\).*/\1/p' | tr '
 _gui=$(printf '%s' "$_ahs" | sed -n 's/.* -gui:\([0-9]\).*/\1/p')
 # vehicle codes (hidden-widgets/MODEL-SEGMENTATION.md, the launcher table of fw 260820/260128)
 case "$_pvv" in 0x55) _pc=AX;; 0x26) _pc=NE;; 0x37) _pc=CE;; 0x1d) _pc=CV;; 0x0d) _pc=OS;; 0x24) _pc=OSPE;; 0x09) _pc=AEPE;;
-  0x0a) _pc=CD;; 0x1c) _pc=SG2;; 0x56) _pc=SG2MY25;; 0x40) _pc=SK3;; 0x30) _pc=DE;; *) _pc="";; esac
+  0x0a) _pc=CD;; 0x0f) _pc=PD;; 0x1c) _pc=SG2;; 0x56) _pc=SG2MY25;; 0x40) _pc=SK3;; 0x30) _pc=DE;; *) _pc="";; esac
 [ -z "$_ct" ] && [ -n "$_pc" ] && { _ct=$_pc; _ctsrc="AppHomeScreen -pvv:$_pvv"; }
 [ -z "$_ct" ] && { _ct=$(sed -n 's/^CARTYPE=\([A-Za-z0-9]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1); _ctsrc="earlier plug this boot"; }
 [ -z "$_gui" ] && _gui=$(sed -n 's/^GUI=\([0-9]\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
@@ -480,15 +480,19 @@ fi
 # AA turn-by-turn -> cluster (AA_CLUSTER_TBT=1) and Maps -> preconditioning (AA_PRECOND=1/2): 86 injects the nav receiver
 # into AppProjection BEFORE the phone connects and starts the follower (CANService nav-follow, idle = no TX).
 # Unplug: the watchdog SIGTERMs CANService -> it clears the cluster and exits.
-_pc=$(setv AA_PRECOND)
+_pc=$(setv AA_PRECOND); _coil=$(setv CLUSTER_OIL); _owa=$(setv OIL_WARM_ALERT)
 if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; then
   ( AA_NAV_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null &
   echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0}: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
 fi
+if { [ "$_coil" = 1 ] || [ "$_coil" = 2 ] || [ "${_owa:-0}" -ge 70 ] 2>/dev/null; } && [ -f "$CODE/modules/aa-cluster-tbt/follow.sh" ]; then
+  ( sh "$CODE/modules/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null &
+  echo "CLUSTER_OIL=${_coil:-0} OIL_WARM_ALERT=${_owa:-0}: follower started immediately for cluster oil / warm alert" >>"$L"
+fi
 # AA_NAVI_MUTE=1: navi_mute.so -> AppNavi, so the factory nav's own cluster frames (free-drive lane strips, no-route arrows)
-# stop fighting ours while AA or CarPlay guides; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
+# stop fighting ours while AA, CarPlay or CLUSTER_OIL displays on the cluster; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
 # refuses any AppNavi build / car family it has no landmarks for (Oldcustard e9a83a9; 2D landmarks added here).
-if [ "$(setv AA_NAVI_MUTE)" = 1 ] && { [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$(setv CP_CLUSTER_TBT)" = 1 ]; }; then
+if [ "$(setv AA_NAVI_MUTE)" = 1 ] && [ -f "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ] && { [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$(setv CP_CLUSTER_TBT)" = 1 ] || [ "$_coil" = 1 ] || [ "$_coil" = 2 ] || [ "${_owa:-0}" -ge 70 ] 2>/dev/null; }; then
   ( NAVI_MUTE_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ) >/dev/null 2>&1 </dev/null &
   echo "AA_NAVI_MUTE=1: launched in background (navi_mute.so -> AppNavi)" >>"$L"
 fi
@@ -521,6 +525,18 @@ if [ "$(setv NSOUND_AUTO)" = 1 ] && [ -f "$CODE/modules/n-sound/start.sh" ]; the
   echo "NSOUND_AUTO=1: N Sound (virtual engine) started at plug; waits for the audio stack; Stop on its page / unplug = stop" >>"$L"
   stamp "N Sound launched (background)"
 fi
+# >>> mod:n-mode
+# Factory N-Mode Unlock (RAM-only: MICOM_STATUS_MESSAGE byte 0x21 bit 3 + AppHomeScreen reload; NEW GUI -gui:1 only).
+if [ -f "$BIN/ndg_nmode_shm" ]; then
+  mkdir -p /tmp/.ndg_nmode
+  cp "$BIN/ndg_nmode_shm" /tmp/.ndg_nmode/ndg_nmode_shm 2>/dev/null && chmod 0755 /tmp/.ndg_nmode/ndg_nmode_shm
+  /tmp/.ndg_nmode/ndg_nmode_shm status >>"$L" 2>&1 || true
+  if [ "$(setv NMODE_AUTO)" = 1 ] && [ -f "$CODE/modules/n-mode/unlock.sh" ]; then
+    ( sleep 4; sh "$CODE/modules/n-mode/unlock.sh" ) >>"$L" 2>&1 </dev/null &
+    echo "NMODE_AUTO=1: Factory N Mode unlock scheduled in background (RAM-only)" >>"$L"
+  fi
+fi
+# <<< mod:n-mode
 fi   # SUBRUN != 1
 
 # ============================================================ 6. TAP CHANNEL + RUNNER (hub actions)
@@ -808,6 +824,11 @@ echo "(not brought up; nothing sent)" >>"$L"
 # ============================================================ 7a. DBUS INTROSPECTION (both buses: system + app/session)
 sec "DBUS introspection (names + method/signal maps; system AND session bus)"
 find_sbus; echo "session bus = ${DBUS_SESSION_BUS_ADDRESS:-NOT FOUND} (src: ${SBUS_SRC:-none})" >>"$L"
+# Apply saved Head Unit Dark / Light theme if set (HU_THEME=1 Dark, 2 Light)
+_thm=$(setv HU_THEME)
+if { [ "$_thm" = 1 ] || [ "$_thm" = 2 ]; } && [ -f "$CODE/modules/core/theme-apply.sh" ]; then
+  NDG_LOG="$L" sh "$CODE/modules/core/theme-apply.sh" "$_thm" </dev/null
+fi
 # --reply-timeout is dbus-send's OWN per-call cap (ms) — works even if the car has no `timeout` binary
 # (in which case the T wrapper is a no-op and an un-capped dbus-send --print-reply blocks the whole payload,
 # which is exactly what stalled a prior run before the MENU section). Belt-and-braces with T.
@@ -828,6 +849,11 @@ echo "introspection (system+session) -> $OUT/introspect.*.txt ; names -> dbus_na
 sec "MICOM live data + app/session bus (PASSIVE; nothing transmitted on CAN)"
 # The APP/SESSION bus (CryptoService, appphev, vbtd, mof...) is separate from --system.
 find_sbus; echo "session bus = ${DBUS_SESSION_BUS_ADDRESS:-NOT FOUND} (src: ${SBUS_SRC:-none})" >>"$L"
+# Apply saved Head Unit Dark / Light theme if set (HU_THEME=1 Dark, 2 Light)
+_thm=$(setv HU_THEME)
+if { [ "$_thm" = 1 ] || [ "$_thm" = 2 ]; } && [ -f "$CODE/modules/core/theme-apply.sh" ]; then
+  NDG_LOG="$L" sh "$CODE/modules/core/theme-apply.sh" "$_thm" </dev/null
+fi
 ( T 22 dbus-monitor --system "type='signal',interface='com.lge.car.micom.ihu'" "type='signal',interface='com.lge.car.micom.can'" 2>&1 | ndg_scrub > "$OUT/micom_monitor.txt" ) & MON=$!
 # EAVESDROP (still listen-only, nothing sent): MICOM delivers CAN frames to AppHomeScreen as signals ADDRESSED to it
 # (NotifyM/I/BCANEachMsg); the plain monitor above only sees broadcasts -> it saw no power frames. This is

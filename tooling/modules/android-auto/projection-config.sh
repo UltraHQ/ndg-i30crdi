@@ -12,10 +12,10 @@ PROJ_SSID=InsterAA; PROJ_CH=$(sed -n 's/^PROJ_AP_CH=\([0-9]*\).*/\1/p' /tmp/.ndg
 proj_car_name(){ _ct=$(sed -n 's/^CARTYPE=\([A-Za-z0-9]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | tail -n 1)
   if [ -z "$_ct" ]; then
     _pv=$(for _p in $(pidof AppHomeScreen 2>/dev/null); do { tr '\0' ' ' < "/proc/$_p/cmdline"; } 2>/dev/null; done | sed -n 's/.* -pvv:\(0x[0-9A-Fa-f]*\).*/\1/p' | head -n 1 | tr 'A-F' 'a-f')
-    case "$_pv" in 0x55) _ct=AX;; 0x0a) _ct=CD;; 0x26) _ct=NE;; 0x37) _ct=CE;; 0x1d) _ct=CV;; 0x0d) _ct=OS;; 0x24) _ct=OSPE;;
+    case "$_pv" in 0x55) _ct=AX;; 0x0a) _ct=CD;; 0x0f) _ct=PD;; 0x26) _ct=NE;; 0x37) _ct=CE;; 0x1d) _ct=CV;; 0x0d) _ct=OS;; 0x24) _ct=OSPE;;
       0x09) _ct=AEPE;; 0x1c) _ct=SG2;; 0x56) _ct=SG2MY25;; 0x40) _ct=SK3;; 0x30) _ct=DE;; esac
   fi
-  case "$_ct" in AX) echo Inster;; CD) echo Ceed;; NE) echo Ioniq5;; CE) echo Ioniq6;; CV|CV1) echo EV6;; OS|OSPE) echo Kona;;
+  case "$_ct" in AX) echo Inster;; CD) echo Ceed;; PD|PDe|PDe_PE2|PDe_PE2_Pre_EU7) echo i30;; NE) echo Ioniq5;; CE) echo Ioniq6;; CV|CV1) echo EV6;; OS|OSPE) echo Kona;;
     AEPE) echo Ioniq;; SG2|SG2MY25) echo Niro;; SK3) echo Soul;; DE) echo eNiro;; *) echo Inster;; esac; }
 _ps=$( { tr -cd 'A-Za-z0-9' < /tmp/.ndg_aa_ssid; } 2>/dev/null | head -c 32)
 if [ -z "$_ps" ]; then _ps="$(proj_car_name)AA"; printf '%s' "$_ps" > /tmp/.ndg_aa_ssid 2>/dev/null; fi

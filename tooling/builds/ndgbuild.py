@@ -365,7 +365,7 @@ def assemble(bid, dest, quiet=False):
         r = subprocess.run([os.path.join(T, "bin/ndg_canrx"), "--dump-db"], capture_output=True)
         if not r.stdout[:40].count(b"NCANDS"):
             fail.append("bin/ndg_canrx has no CAN DB (modules/can-rx/build_ndg_canrx.sh)")
-    if "can-tx" in incs:
+    if "can-tx" in incs or "aa-cluster-tbt" in incs:
         h = hashlib.sha256(open(os.path.join(T, "bin/CANService"), "rb").read()).hexdigest()
         if ("EXP_CANSERVICE=" + h) not in open(os.path.join(dest, "modules/aa-cluster-tbt/_cantx.sh")).read():
             fail.append("aa-cluster-tbt/_cantx.sh EXP_CANSERVICE != bin/CANService (modules/can-tx/build_cantx.sh)")
