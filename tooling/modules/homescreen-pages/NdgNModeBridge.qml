@@ -9,6 +9,8 @@ Item {
     id: br
     width: 0; height: 0; visible: false
 
+    property var adminOverlay: null
+    property string lastKeyCmd: ""
     property int trackUi: 0
     property int crdiFeed: 1
     property bool inited: false
@@ -66,6 +68,27 @@ Item {
         if (!m) return defVal
         var n = parseInt(m[2], 10)
         return isNaN(n) ? defVal : n
+    }
+
+    // Poll /tmp/.ndg_key_cmd every 200 ms for physical MEDIA -> Admin & NAV -> N-Mode triggers
+    Timer {
+        interval: 200; running: true; repeat: true; triggeredOnStart: false
+        onTriggered: {
+            br.readText("/tmp/.ndg_key_cmd", function(t) {
+                var s = (t || "").replace(/^\s+|\s+$/g, "")
+                if (!s || s === br.lastKeyCmd) return
+                br.lastKeyCmd = s
+                if (s.indexOf("admin ") === 0) {
+                    if (br.adminOverlay) br.adminOverlay.active = !br.adminOverlay.active
+                } else if (s.indexOf("nmode ") === 0) {
+                    if (br.adminOverlay) br.adminOverlay.active = false
+                    try {
+                        if (typeof QML_Handler !== "undefined" && typeof HMIEVENTS !== "undefined" && HMIEVENTS.EVT_GOTO_N_MODE !== undefined)
+                            QML_Handler.qmlChangeTopMsg(HMIEVENTS.EVT_GOTO_N_MODE)
+                    } catch (e) {}
+                }
+            })
+        }
     }
 
     // Poll /tmp/.ndg_settings.conf every 2 s for NMODE_TRACK_UI and NMODE_CRDI_FEED

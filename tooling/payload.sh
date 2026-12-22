@@ -395,6 +395,9 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/sound-hidden.sh" ] && [ "$(sed -n 's/^SOUND_HIDDEN_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" = 1 ]; then
       L="$L" sh "$CODE/modules/core/sound-hidden.sh" on
     fi
+    if [ -f "$CODE/modules/core/hardkey-remap.sh" ] && [ "$(sed -n 's/^HARDKEY_REMAP=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
+      L="$L" sh "$CODE/modules/core/hardkey-remap.sh" start
+    fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi
   if dbg; then   # developer tool (DEBUG_TOOLS=1)
