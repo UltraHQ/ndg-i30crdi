@@ -85,8 +85,17 @@ if [ "${NDG_RT:-0}" != 1 ] && [ "${NDG_SWITCHED:-0}" != 1 ] && [ "${NDG_RECON_ON
   # first-stage process actually exits (it does NOT exit on the exec into RAM); a reboot clears /tmp regardless.
   trap '[ "$(cat "$NDG_PLUGLOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$NDG_PLUGLOCK"' EXIT
 fi
+# USB_LOGGING=0: redirect ALL session logs & recordings into a 4 MB RAM tmpfs (/tmp/.ndg_nolog) so zero log files
+# are written to the USB stick (settings in ndg-settings.conf are still saved normally).
+_usblog=$(sed -n 's/^USB_LOGGING=\([01]\).*/\1/p' "$HERE/ndg-settings.conf" 2>/dev/null | head -n 1)
+if [ "$_usblog" = 0 ]; then
+  mkdir -p /tmp/.ndg_nolog; grep -q ' /tmp/.ndg_nolog ' /proc/mounts 2>/dev/null || mount -t tmpfs -o size=4m,mode=0755 ndgnolog /tmp/.ndg_nolog 2>/dev/null
+  LOGBASE=/tmp/.ndg_nolog; : > /tmp/.ndg_nolog_pref
+else
+  LOGBASE="$HERE"; rm -f /tmp/.ndg_nolog_pref
+fi
 if [ "${NDG_RT:-0}" = 1 ]; then   # second stage (from RAM): same session, same folder, nothing re-created
-  TS=$NDG_TS; SUBRUN=0; W=/tmp/.ndg; OUT="$HERE/logs/$TS"; L="$OUT/session.log"; SYNCPID=${NDG_SYNCPID:-}
+  TS=$NDG_TS; SUBRUN=0; W=/tmp/.ndg; OUT="$LOGBASE/logs/$TS"; L="$OUT/session.log"; SYNCPID=${NDG_SYNCPID:-}
 else
 # The head unit's clock syncs a second or two after power-on, and we start very early (~5 s uptime), so we often race it
 # and get a 1970 date -> an "up<N>s" folder name. It is not slow or broken, just later than us. Wait briefly (bounded) for
@@ -111,7 +120,7 @@ case "$TS" in up*) _n=1; while [ -e "$HERE/logs/boot${_n}_$TS" ] || ls -d "$HERE
   *) [ -e "$HERE/logs/$TS" ] && { _n=2; while [ -e "$HERE/logs/${TS}_$_n" ]; do _n=$((_n+1)); done; TS="${TS}_$_n"; };; esac
 W=/tmp/.ndg; [ "$SUBRUN" = 1 ] && W=/tmp/.ndg_sub   # never wipe the boot run's staged binaries
 [ "${NDG_RT:-0}" = 1 ] || rm -rf "$W"; mkdir -p "$W"
-OUT="$HERE/logs/$TS"; mkdir -p "$OUT"; L="$OUT/session.log"
+OUT="$LOGBASE/logs/$TS"; mkdir -p "$OUT"; L="$OUT/session.log"
 echo "NDG SESSION $TS  id=$(id 2>/dev/null)  start=$(ts)  uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s" >"$L"
 fi
 # Publish the session paths as soon as the log directory exists. Early feature startup can now log
@@ -123,7 +132,11 @@ stamp(){ echo "@ $(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >>"$L"; }
 if [ "${NDG_RT:-0}" = 1 ]; then stamp "payload continues from RAM ($CODE)"
 else
 stamp "payload start (launcher: ${NDG_LAUNCHER:-sinon?})"   # SCOURGE/usb2root set NDG_LAUNCHER; SINON does not (full detection later, line ~332)
-( while :; do sleep 5; sync 2>/dev/null; done ) & SYNCPID=$!   # flush USB every 5s so a pulled stick loses <=5s of output
+if [ "$_usblog" != 0 ]; then
+  ( while :; do sleep 5; sync 2>/dev/null; done ) & SYNCPID=$!   # flush USB every 5s so a pulled stick loses <=5s of output
+else
+  SYNCPID=""
+fi
 # a new plug: the stick is back (logging on again); where modules find the stick and how to tell it is still there
 rm -f /tmp/.ndg_nousb; echo "$HERE" > /tmp/.ndg_stick_dir; echo "$STICK_MNT" > /tmp/.ndg_stick_mnt
 fi
@@ -285,7 +298,7 @@ fi
 # Right after the RAM handoff so the first minutes of boot are covered (a vendor app restarted / crashed in the first ~60 s):
 # the vendor apps' process timeline every 2 s for 5 min + snapshots of dmesg, DLT, crash files, ps at plug / +60 s / +180 s
 # into logs/<ts>/system/. Detached, lowest CPU + I/O priority, never waited for (one fork here). modules/syslog/README.md.
-if [ "$SUBRUN" != 1 ] && [ "$(setv SYSLOG_CAPTURE)" = 1 ] && [ -f "$CODE/modules/syslog/_capture.sh" ]; then
+if [ "$SUBRUN" != 1 ] && [ "$_usblog" != 0 ] && [ "$(setv SYSLOG_CAPTURE)" = 1 ] && [ -f "$CODE/modules/syslog/_capture.sh" ]; then
   ( sh "$CODE/modules/syslog/_capture.sh" "$OUT/system" plug ) </dev/null >/dev/null 2>&1 &
   stamp "system log capture started (background, 5 min) -> system/"
 fi
@@ -442,7 +455,7 @@ _uj=""; for _f in $NDG_UNTESTED_MODULES; do _uj="${_uj:+$_uj,}\"$_f\""; done
 printf '{"build":"%s","name":"%s","ver":"%s","built":"%s","debug":%s,"features":[%s],"dbgmods":[%s],"untmods":[%s],"car":"%s","inster":%s}\n' "$NDG_BUILD" "$NDG_NAME" "$NDG_VER" "$NDG_BUILT" "$NDG_DEBUG" "$_fj" "$_dj" "$_uj" "$_ct" "$INSTER" > /tmp/.ndg_build.json.tmp && mv -f /tmp/.ndg_build.json.tmp /tmp/.ndg_build.json
 stamp "car identity + build json written"
 [ -f "$CODE/modules/core/switch-build.sh" ] && sh "$CODE/modules/core/switch-build.sh" status >>"$L" 2>&1   # builds on this stick -> /tmp/.ndg_builds.json
-echo "$HERE/recordings" > /tmp/.ndg_rec_dir   # recordings/can|screen/<ts>/
+echo "$LOGBASE/recordings" > /tmp/.ndg_rec_dir   # recordings/can|screen/<ts>/
 
 # ============================================================ 4. CAN DECODER (receive-only; never transmits, never touches link state)
 # Same frames AppHomeScreen's QCANControllerListener reads. Listens on EVERY /sys/class/net/canN; decodes live values into
@@ -456,7 +469,8 @@ printf 'CLIM_SRC=can1\nSPD_SRC=can1\nDTE_SRC=can0\nODO_SRC=can0\nSOC_SRC=can0\nK
 # CAN recording = a standard tool, ON by default (CAN_RECORD=1): receive-only, into recordings/can/<ts>/. The recorder
 # auto-pauses if the stick runs low on space (NDG_RECMIN_MB) so it can never crowd out the session log/outputs.
 CANREC=$(setv CAN_RECORD); case "$CANREC" in 0|1) ;; *) CANREC=1;; esac
-CANRECF="$HERE/recordings/can/$TS/can_all.log"
+[ "$_usblog" = 0 ] && CANREC=0
+CANRECF="$LOGBASE/recordings/can/$TS/can_all.log"
 if [ "$CANREC" = 1 ]; then mkdir -p "${CANRECF%/*}"; printf '%s\n' "$CANRECF" > /tmp/.ndg_canrec.tmp && mv -f /tmp/.ndg_canrec.tmp /tmp/.ndg_canrec
 else rm -f /tmp/.ndg_canrec; fi
 if [ -x "$W/ndg_canrx" ]; then

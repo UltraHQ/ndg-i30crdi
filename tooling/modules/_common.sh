@@ -12,7 +12,7 @@ USB_MNT=$(cat /tmp/.ndg_stick_mnt 2>/dev/null); [ -n "$USB_MNT" ] || USB_MNT=$(d
 # the stick pulled (no longer a kill switch): logs go to a 4 MB RAM folder instead; nothing else changes
 ndg_stick_in(){ [ ! -f /tmp/.ndg_nousb ] && grep -q " $USB_MNT " /proc/mounts 2>/dev/null; }
 LOGROOT="$USB_ROOT"
-if ! ndg_stick_in; then mkdir -p /tmp/.ndg_nolog; grep -q " /tmp/.ndg_nolog " /proc/mounts 2>/dev/null || mount -t tmpfs -o size=4m,mode=0755 ndgnolog /tmp/.ndg_nolog 2>/dev/null
+if ! ndg_stick_in || [ -f /tmp/.ndg_nolog_pref ]; then mkdir -p /tmp/.ndg_nolog; grep -q " /tmp/.ndg_nolog " /proc/mounts 2>/dev/null || mount -t tmpfs -o size=4m,mode=0755 ndgnolog /tmp/.ndg_nolog 2>/dev/null
   LOGROOT=/tmp/.ndg_nolog; fi
 TS=$(date +%Y%m%d-%H%M%S 2>/dev/null); case "$TS" in 19700101*|"") TS="up$(cut -d. -f1 /proc/uptime 2>/dev/null)s";; esac
 MOD="$(basename "$NDG_DIR").$(basename "$0" .sh)"   # e.g. precond.start (the folder name says which module)
