@@ -150,7 +150,7 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        CDOOR,
        /* g: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
        OIL_C, COOL_C, FUEL_C, ATF_C, RPM, BOOST_BAR, BOOST_MAX, TQI_PCT, TQ_REF, ENG_NM, ENG_KW, ENG_PS,
-       THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
+       THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, INJ_MG, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
        TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN, NFLD };
 #define FIRST_NULLKEY BATT_KW
 static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BATW","HEATW","SOC","DTE","DTEC",
@@ -162,7 +162,7 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "U_AMB_DM","U_PDW","U_RVM","U_CLU_WELSND","U_CLU_WIPER","U_CLU_ICY","U_CLU_DM","U_CLU_THEME","U_WASHREC","U_DEHUM","U_DEFOG",
   "CDOOR",
   "OIL_C","COOL_C","FUEL_C","ATF_C","RPM","BOOST_BAR","BOOST_MAX","TQI_PCT","TQ_REF","ENG_NM","ENG_KW","ENG_PS",
-  "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
+  "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","INJ_MG","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
   "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN" };
 static double fv[NFLD]; static long ft[NFLD]; static const char *fsrc[NFLD]; static int fset[NFLD];
 static void put(int f, double v, const char *src){ fv[f]=v; ft[f]=now_ms(); fsrc[f]=src; fset[f]=1; }
@@ -453,8 +453,10 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     if (B(6) < 0xff){ put(THR_PCT, B(6)*0.390625, "can1:329"); F.thr = fv[THR_PCT]; F.ap = B(6)>>1; F.ok_ap = 1; F.ok_ice = 1; }
     if (((B(0)>>6)&3) == 3 && (B(0)&0x3f) > 0) put(TQ_REF, (B(0)&0x3f)*10.0, "can1:329");
     return;
-  case 0x260: NEED(fam < 2); if (len < 6) return;                      /* EMS16: diesel GLOW_STAT */
-    put(GLOW_STAT, B(3)&1, "can1:260"); return;
+  case 0x260: NEED(fam < 2); if (len < 6) return;                      /* EMS16: diesel GLOW_STAT + per-stroke injection (B2*0.25 mg/Hub; 0 in overrun) */
+    put(GLOW_STAT, B(3)&1, "can1:260");
+    if (B(2) < 0xff) put(INJ_MG, B(2)*0.25, "can1:260");
+    return;
   case 0x492: NEED(fam < 2); if (len < 6) return;                      /* EMS19: CR_Ems_EngOilTemp, CR_Ems_BstPre, DPF_LAMP_STAT */
     if (B(4) <= 0xfe) put(OIL_C, B(4)*0.75 - 40.0, "can1:492");
     ice_update_boost((unsigned)((u>>20)&0xfff), "can1:492");

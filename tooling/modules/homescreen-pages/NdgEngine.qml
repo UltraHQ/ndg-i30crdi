@@ -47,6 +47,9 @@ Item {
 
     property int dpfStat: -1
     property int glowStat: -1
+    property real injMg: NaN
+    property real injLh: NaN
+    property real injL100: NaN
     property real vb12: NaN
     property real altDuty: NaN
     property real v12Soc: NaN
@@ -251,6 +254,16 @@ Item {
         var sp = hub.num("SPD"); if (!isNaN(sp)) pg.spd = sp
         var dp = cVal("DPF_STAT"); if (!isNaN(dp)) pg.dpfStat = Math.round(dp)
         var gl = cVal("GLOW_STAT"); if (!isNaN(gl)) pg.glowStat = Math.round(gl)
+        var im = cVal("INJ_MG")
+        if (!isNaN(im)) {
+            pg.injMg = im
+            if (!isNaN(pg.rpm) && pg.rpm > 100) {
+                pg.injLh = (pg.injMg * 2.0 * pg.rpm * 60.0) / 835000.0
+                pg.injL100 = (!isNaN(pg.spd) && pg.spd >= 10) ? Math.min(99.9, pg.injLh / pg.spd * 100.0) : NaN
+            } else {
+                pg.injLh = 0; pg.injL100 = NaN
+            }
+        }
         pg.vb12 = cVal("VB_12V")
         pg.altDuty = cVal("ALT_DUTY")
         var v12 = cVal("V12SOC"); if (!isNaN(v12)) pg.v12Soc = v12
@@ -478,11 +491,24 @@ Item {
         NdgCard {
             x: pg.col3X; y: 322; width: pg.col3W; height: 256; title: "CRDi · 12 V"
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 8
+                x: 0; y: 0; width: parent.width; spacing: 4
                 NdgRow {
                     label: "DPF status"
                     value: pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN / WARN" : "CHECK DPF"))
-                    src: pg.glowStat === 1 ? "GLOW ON" : "0x492"
+                    src: "0x492"
+                }
+                NdgRow {
+                    label: "Glühkerzen"
+                    value: pg.glowStat < 0 ? "--" : (pg.glowStat === 1 ? "AKTIV (Vorglühen)" : "Aus")
+                    src: "0x260"
+                }
+                NdgRow {
+                    label: "Einspritzung"
+                    value: isNaN(pg.injMg) ? "--"
+                           : (pg.injMg <= 0.1
+                              ? "0.0 mg · Schub"
+                              : (pg.injMg.toFixed(1) + " mg · " + (!isNaN(pg.injL100) ? (pg.injL100.toFixed(1) + " L/100") : (pg.injLh.toFixed(1) + " L/h"))))
+                    src: "0x260"
                 }
                 NdgRow { label: "12 V system"; value: pg.f1(pg.vb12, 2) + " V" + (isNaN(pg.v12Soc) ? "" : (" · " + Math.round(pg.v12Soc) + "%")); src: "alt " + pg.f1(pg.altDuty, 0) + "%" }
                 NdgRow { label: "Odometer"; value: isNaN(pg.odoKm) ? "--" : (Math.round(pg.odoKm) + " km"); src: "CAN0 0x56E" }
