@@ -135,23 +135,6 @@ NdgActionPage {
                     }
                 }
             }
-
-            // ==================== ROW 3: HIDDEN SOUND SETTINGS SHORTCUT ====================
-            NdgCard {
-                width: pg.cw; height: 112; title: "Head-Unit EQ & Hidden Sound DSP"
-                note: "Setup -> Sound -> Advanced"
-                Item {
-                    x: 0; y: 2; width: parent.width - 12; height: 48
-                    Text { anchors.verticalCenter: parent.verticalCenter; x: 0; color: "#F4F5F6"; font.family: "HKMC_FONT_R"; font.pixelSize: 20
-                           text: "Show hidden Bass Boost (0x0b) & Live Dynamic (0x1f) in Setup -> Sound" }
-                    NdgToggle {
-                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                        on: pg.setting("SOUND_HIDDEN_UI", 0) === 1
-                        busy: pg.pending === "SOUND_HIDDEN_UI"
-                        onToggled: pg.pick("SOUND_HIDDEN_UI", pg.setting("SOUND_HIDDEN_UI", 0) === 1 ? 0 : 1)
-                    }
-                }
-            }
         }
     }
     NdgScrollHint { flick: fl }

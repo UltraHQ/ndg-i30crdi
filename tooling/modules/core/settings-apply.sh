@@ -131,10 +131,6 @@ if [ "$(get CP_CLUSTER_TBT)" = 1 ] && [ -n "$_cpw" ] && [ -d "/proc/$_cpw" ] && 
   ( sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start ) >/dev/null 2>&1 </dev/null & echo "CarPlay -> cluster: CP_CLUSTER_TBT=1 TRY_UNTESTED=$(get TRY_UNTESTED) (follower ensured)" >>"$L"; fi
 # USB_LOGGING=0: update live RAM-only logging marker immediately for subsequent module runs (full effect from next plug)
 if [ "$(get USB_LOGGING)" = 0 ]; then : > /tmp/.ndg_nolog_pref; else rm -f /tmp/.ndg_nolog_pref; fi
-# SOUND_HIDDEN_UI: RAM-only bind/unbind of Bass Boost & Live Dynamic in AppSetup -> Sound -> Advanced
-if [ -f "$NDG_MODS/core/sound-hidden.sh" ]; then
-  if [ "$(get SOUND_HIDDEN_UI)" = 1 ]; then L="$L" sh "$NDG_MODS/core/sound-hidden.sh" on; else L="$L" sh "$NDG_MODS/core/sound-hidden.sh" off; fi
-fi
 # HARDKEY_REMAP / GEMINI_SHORT_VR: physical MEDIA->Admin, NAV->N-Mode, steering Voice->Gemini
 if [ -f "$NDG_MODS/core/hardkey-remap.sh" ]; then
   L="$L" sh "$NDG_MODS/core/hardkey-remap.sh" apply

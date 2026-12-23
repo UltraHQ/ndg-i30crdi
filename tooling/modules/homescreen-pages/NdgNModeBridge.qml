@@ -21,13 +21,6 @@ Item {
     function hasModel() {
         try { return typeof AppNModeModel !== "undefined" && AppNModeModel !== null } catch (e) { return false }
     }
-    function nModeUnlocked() {
-        try {
-            if (typeof AppHomeModel !== "undefined" && AppHomeModel && AppHomeModel.nModeFlag !== undefined)
-                return !!AppHomeModel.nModeFlag
-        } catch (e) {}
-        return false
-    }
     function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
 
     function applyTrackUi() {
@@ -117,7 +110,7 @@ Item {
     Timer {
         interval: 1000; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: true
         onTriggered: {
-            if (!br.hasModel() || !br.nModeUnlocked()) return
+            if (!br.hasModel()) return
             br.applyTrackUi()
             br.ensureInit()
             br.readText("/tmp/.ndg_can.json", function(t) {
@@ -149,7 +142,7 @@ Item {
     Timer {
         interval: 250; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: false
         onTriggered: {
-            if (!br.hasModel() || !br.nModeUnlocked()) return
+            if (!br.hasModel()) return
             br.ensureInit()
             br.readText("/tmp/.ndg_fast.json", function(t) {
                 if (!t) return
@@ -160,6 +153,11 @@ Item {
                     if (f.fs !== "none" && !isNaN(f.spd)) {
                         AppNModeModel.slotCANSpeedValue(Number(f.spd))
                         AppNModeModel.calculationSpeed()
+                    }
+                    if (f.ice && !isNaN(f.ice.brk) && (f.eok === 1 || f.ice.ok === 1)) {
+                        // calculationBrakePress: bar = raw * 0.1
+                        var brkRaw = br.clamp(Math.round(br.clamp(Number(f.ice.brk), 0.0, 200.0) * 10.0), 0, 8190)
+                        AppNModeModel.slotCylPres(brkRaw)
                     }
                     if (f.ice && f.ice.ok === 1) {
                         var rpm = Number(f.ice.rpm)
@@ -185,11 +183,6 @@ Item {
                             // calculationThrottle: pct = raw * 0.3906
                             var thrRaw = br.clamp(Math.round(br.clamp(Number(f.ice.thr), 0.0, 100.0) / 0.3906), 0, 255)
                             AppNModeModel.slotPV_AV_CAN(thrRaw)
-                        }
-                        if (!isNaN(f.ice.brk)) {
-                            // calculationBrakePress: bar = raw * 0.1
-                            var brkRaw = br.clamp(Math.round(br.clamp(Number(f.ice.brk), 0.0, 200.0) * 10.0), 0, 8190)
-                            AppNModeModel.slotCylPres(brkRaw)
                         }
                         var gr = f.ice.gr !== undefined ? Number(f.ice.gr) : 0
                         var gs = f.ice.gs !== undefined ? Number(f.ice.gs) : -1
