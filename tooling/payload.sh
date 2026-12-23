@@ -391,6 +391,30 @@ if [ "$HUB" = 1 ]; then
           else echo "  WARN: bind of qml_new2.0 main.qml failed - N-Mode bridge inactive" >>"$L"; fi
         else echo "  ABORT: injected main.qml looks wrong (bridge=$NMN lines $NMO->$NML) - left stock" >>"$L"; fi
       fi
+      # Bind CRDi ESP12 G-Force feed into N-Mode G-Force QML views (RAM-only; i30 CRDi lacks YRS11/12)
+      for _gf in \
+        NMode/Q_Nmode_GForce.qml \
+        NMode/Gauges/GForce.qml \
+        NMode/GForce/Q_NMode_GForce.qml \
+        NMode/Component/trackWidgetCommon/Q_GForce_Widget.qml; do
+        _gq="/app/share/AppHomeScreen/qml_new2.0/$_gf"
+        _gc="$HSD/gf_$(basename "$_gf")"
+        if [ -f "$_gq" ] && ! is_mnt "$_gq"; then
+          sed -e 's/AppNModeModel\.currentLatAccelGForce/(AppNModeModel.latAccelCAN\/1000.0)/g' \
+              -e 's/AppNModeModel\.currentLongAccelGForce/(AppNModeModel.longAccelCAN\/1000.0)/g' \
+              "$_gq" > "$_gc"
+          if [ -s "$_gc" ] && mount --bind "$_gc" "$_gq" 2>>"$L"; then
+            echo "$_gq" >> "$MSTATE"
+          fi
+        fi
+      done
+      _gcq=/app/share/AppHomeScreen/qml_new2.0/NMode/GForce/QChartGForce.qml
+      if [ -f "$HSD/NdgGForceChart.qml" ] && [ -f "$_gcq" ] && ! is_mnt "$_gcq"; then
+        if mount --bind "$HSD/NdgGForceChart.qml" "$_gcq" 2>>"$L"; then
+          echo "$_gcq" >> "$MSTATE"
+          echo "  bound CRDi G-Force bridge + history chart into N-Mode QML" >>"$L"
+        fi
+      fi
     fi
     if [ -f "$CODE/modules/core/hardkey-remap.sh" ]; then
       L="$L" sh "$CODE/modules/core/hardkey-remap.sh" apply

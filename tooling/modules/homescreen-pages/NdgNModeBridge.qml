@@ -17,6 +17,7 @@ Item {
     property bool hasBoost: false
     property real lastFastT: -1
     property real lastSlowT: -1
+    property int gTick: 1
 
     function hasModel() {
         try { return typeof AppNModeModel !== "undefined" && AppNModeModel !== null } catch (e) { return false }
@@ -138,9 +139,9 @@ Item {
         }
     }
 
-    // Poll /tmp/.ndg_fast.json every 250 ms (4 Hz) for live RPM, Turbo Boost, Torque, Power, Throttle, Brake, Speed, 7-DCT Gear
+    // Poll /tmp/.ndg_fast.json every 150 ms (~6.7 Hz) for live RPM, Turbo Boost, Torque, Power, Throttle, Brake, Speed, 7-DCT Gear, G-Force
     Timer {
-        interval: 250; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: false
+        interval: 150; running: br.crdiFeed === 1; repeat: true; triggeredOnStart: false
         onTriggered: {
             if (!br.hasModel()) return
             br.ensureInit()
@@ -150,9 +151,24 @@ Item {
                 if (!f || f.T === undefined || f.T === br.lastFastT) return
                 br.lastFastT = f.T
                 try {
+                    var spd = (f.fs !== "none" && !isNaN(f.spd)) ? Number(f.spd) : 0
                     if (f.fs !== "none" && !isNaN(f.spd)) {
-                        AppNModeModel.slotCANSpeedValue(Number(f.spd))
+                        AppNModeModel.slotCANSpeedValue(spd)
                         AppNModeModel.calculationSpeed()
+                    }
+                    if (f.eok === 1 && !isNaN(f.lat) && !isNaN(f.lon)) {
+                        // ESP12 (can1:0x220) reports m/s^2; convert to g and feed writable AppNModeModel G-Force properties
+                        var latG = (spd >= 3) ? br.clamp(Number(f.lat) / 9.80665, -2.0, 2.0) : 0.0
+                        var lonG = (spd >= 3) ? br.clamp(Number(f.lon) / 9.80665, -2.0, 2.0) : 0.0
+                        AppNModeModel.latAccelCAN = Math.round(latG * 1000.0)
+                        AppNModeModel.longAccelCAN = Math.round(lonG * 1000.0)
+                        var gx = Math.round(latG * 111.0)
+                        var gy = Math.round(lonG * 111.0)
+                        var gr = Math.sqrt(gx * gx + gy * gy)
+                        if (gr > 222) { gx = Math.round(gx * 222.0 / gr); gy = Math.round(gy * 222.0 / gr) }
+                        AppNModeModel.curGForceValue = Qt.point(gx, gy)
+                        br.gTick = (br.gTick >= 1000000) ? 1 : (br.gTick + 1)
+                        AppNModeModel.currentIndexGForce = br.gTick
                     }
                     if (f.ice && !isNaN(f.ice.brk) && (f.eok === 1 || f.ice.ok === 1)) {
                         // calculationBrakePress: bar = raw * 0.1
