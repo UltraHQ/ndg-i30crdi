@@ -38,7 +38,7 @@ NdgActionPage {
 
                 NdgCard {
                     width: Math.floor((pg.cw - 12) * 0.56); height: 222; title: "Live Level · Clipping · Dynamics"
-                    note: pg.live ? "16 kHz shared dsnoop · LIVE" : "stopped — tap Start"
+                    note: pg.live ? "16 kHz shared dsnoop · LIVE" : (pg.aud && pg.aud.err ? pg.aud.err : "stopped — tap Start")
 
                     Row {
                         x: 0; y: 4; spacing: 26

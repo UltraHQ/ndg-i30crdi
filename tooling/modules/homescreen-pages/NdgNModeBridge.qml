@@ -79,7 +79,16 @@ Item {
                 if (!s || s === br.lastKeyCmd) return
                 br.lastKeyCmd = s
                 if (s.indexOf("admin ") === 0) {
-                    if (br.adminOverlay) br.adminOverlay.active = !br.adminOverlay.active
+                    if (br.adminOverlay) {
+                        var open = !br.adminOverlay.active
+                        if (open) {
+                            try {
+                                if (typeof QML_Handler !== "undefined" && typeof HMIEVENTS !== "undefined" && HMIEVENTS.EVT_GOTO_HOME_ADVANCED_SCREEN !== undefined)
+                                    QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_GOTO_HOME_ADVANCED_SCREEN)
+                            } catch (e) {}
+                        }
+                        br.adminOverlay.active = open
+                    }
                 } else if (s.indexOf("nmode ") === 0) {
                     if (br.adminOverlay) br.adminOverlay.active = false
                     try {

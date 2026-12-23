@@ -9,6 +9,7 @@
 PIDF=/tmp/.ndg_hardkey.pid
 CMD=/tmp/.ndg_key_cmd
 HKL=/tmp/.ndg_hardkey.log
+LAST=/tmp/.ndg_hardkey.last
 L="${L:-/dev/null}"
 
 stop_hk() {
@@ -31,7 +32,9 @@ fg_homescreen() {
   [ -n "$_hp" ] || return 0
   _sb=$(get_sbus)
   _id=$(tr '\0' '\n' < "/proc/$_hp/environ" 2>/dev/null | sed -n 's/^APPID=\([0-9]*\)$/\1/p' | head -n 1)
-  [ -n "$_sb" ] && [ -n "$_id" ] && DBUS_SESSION_BUS_ADDRESS="$_sb" dbus-send --session --dest=com.lge.avn.appmanager /transition com.lge.avn.appmanager.screentransition.request int32:1 int32:"$_id" int32:0 int32:0 int32:0 >/dev/null 2>&1
+  if [ -n "$_sb" ] && [ -n "$_id" ]; then
+    DBUS_SESSION_BUS_ADDRESS="$_sb" dbus-send --session --dest=com.lge.avn.appmanager /transition com.lge.avn.appmanager.screentransition.request int32:0 int32:"$_id" >/dev/null 2>&1
+  fi
 }
 
 trigger_gemini() {
@@ -52,10 +55,12 @@ run_loop() {
   _kind=""
   _b0=""
   _b1=""
-  dbus-monitor --system "type='signal',interface='com.lge.car.micom.can',member='NotifyKeyFrontPannelEvent'" "type='signal',interface='com.lge.car.micom.can',member='NotifyKeySWRCEvent'" 2>/dev/null | while IFS= read -r _line; do
+  dbus-monitor --system \
+    "type='signal',interface='com.lge.car.micom.can',member='NotifyKeyFrontPannelEvent',eavesdrop='true'" \
+    "type='signal',interface='com.lge.car.micom.can',member='NotifyKeySWRCEvent',eavesdrop='true'" 2>/dev/null | while IFS= read -r _line; do
     case "$_line" in
-      *"member=NotifyKeyFrontPannelEvent"*) _kind="fp" ;;
-      *"member=NotifyKeySWRCEvent"*)        _kind="swrc" ;;
+      *"NotifyKeyFrontPannelEvent"*) _kind="fp" ;;
+      *"NotifyKeySWRCEvent"*)        _kind="swrc" ;;
       *"array of bytes ["*)
         _in_arr=1; _b0=""; _b1=""
         for _tok in $_line; do
@@ -86,7 +91,9 @@ run_loop() {
       *"]"*)
         if [ "$_in_arr" = 1 ]; then
           _in_arr=0
-          echo "$(date +%H:%M:%S) $_kind key=$_b0 st=$_b1" >> "$HKL" 2>/dev/null
+          _ts=$(date +%H:%M:%S 2>/dev/null || echo 0)
+          echo "$_ts $_kind $_b0 $_b1" >> "$HKL" 2>/dev/null
+          printf '%s %s %s (%s)\n' "$_kind" "${_b0:-?}" "${_b1:-?}" "$_ts" > "$LAST"
           if [ "$_kind" = "fp" ] && cfg_on HARDKEY_REMAP; then
             if [ "$_b0" = "14" ] && [ "$_b1" = "01" ]; then
               _seq=$((_seq + 1))
@@ -115,6 +122,7 @@ start_hk() {
   stop_hk
   command -v dbus-monitor >/dev/null 2>&1 || { echo "hardkey-remap: dbus-monitor missing" >>"$L"; return 0; }
   : > "$HKL"
+  printf 'listening (press MEDIA / NAV / Voice)\n' > "$LAST"
   ( run_loop ) >/dev/null 2>&1 </dev/null &
   _p=$!
   echo "$_p" > "$PIDF"
@@ -123,7 +131,7 @@ start_hk() {
 
 case "${1:-apply}" in
   start|on|1) start_hk ;;
-  stop|off|0) stop_hk; echo "hardkey-remap: stopped" >>"$L" ;;
+  stop|off|0) stop_hk; printf 'stopped\n' > "$LAST"; echo "hardkey-remap: stopped" >>"$L" ;;
   *)
     if cfg_on HARDKEY_REMAP || cfg_on GEMINI_SHORT_VR; then start_hk; else stop_hk; fi
     ;;
