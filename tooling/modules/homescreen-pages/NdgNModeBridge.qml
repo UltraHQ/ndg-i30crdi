@@ -89,6 +89,8 @@ Item {
                         if (typeof QML_Handler !== "undefined" && typeof HMIEVENTS !== "undefined" && HMIEVENTS.EVT_GOTO_N_MODE !== undefined)
                             QML_Handler.qmlChangeTopMsg(HMIEVENTS.EVT_GOTO_N_MODE)
                     } catch (e) {}
+                } else if (s.indexOf("close ") === 0) {
+                    if (br.adminOverlay) br.adminOverlay.active = false
                 }
             })
         }

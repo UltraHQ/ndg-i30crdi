@@ -422,6 +422,9 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/perf-boost.sh" ] && [ "$(sed -n 's/^PERF_BOOST=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/perf-boost.sh" on
     fi
+    if [ -f "$CODE/modules/core/instant-ui.sh" ] && [ "$(sed -n 's/^INSTANT_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
+      L="$L" sh "$CODE/modules/core/instant-ui.sh" on
+    fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi
   if dbg; then   # developer tool (DEBUG_TOOLS=1)

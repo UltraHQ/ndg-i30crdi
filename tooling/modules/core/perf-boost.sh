@@ -1,57 +1,89 @@
 #!/bin/sh
-# RAM-only Performance Boost for Gen5W (100% watchdog-safe; never kills or deletes anything on /app).
-# Raises UI/AA CPU priority, moves background loggers/scanners to idle CPU+I/O, and tunes VM cache pressure.
+# RAM-only Performance Boost v2 for Gen5W (100% watchdog-safe & Bluelink-safe; never kills processes or modifies /app).
+# - Wayland compositor (weston) -> nice -8 for tear-free 60 FPS UI & Android Auto
+# - UI & Android Auto (AppHomeScreen, AppProjection) -> nice -5
+# - CPU scaling_governor -> schedutil / ondemand / performance (if previously powersave/conservative)
+# - Unused / background bloat (CarPlay iAP2/mdnsd, offline AppSDS 16.8 MB, AppVH, MOFManager, DLT, scanners) -> nice +19 & idle I/O
+# - VM cache tuned (vfs_cache_pressure=50, swappiness=10)
 ORIG=/tmp/.ndg_perf_orig
 L="${L:-/dev/null}"
 
+TOP_PROCS="weston"
 HI_PROCS="AppHomeScreen AppProjection"
-LO_PROCS="dlt-daemon dlt-system dlt-receive TmsVcrmApp AppSDS AppVH MediaBrowser lightmediascanner"
+LO_PROCS="dlt-daemon dlt-system dlt-receive TmsVcrmApp AppSDS AppVH MediaBrowser lightmediascanner carplay_iAP2 carplay_mdnsd iAP2Service-2.0 mdnsd MOFManager NaviUpdateApp AppUpgrade AppDMClient AppScomoDM AppLogExtractor AppAutoKey AppStandbyClock neard auditd"
 
 has_ionice() { command -v ionice >/dev/null 2>&1; }
 
+set_nice() {
+  _lv="$1"; shift
+  for _n in "$@"; do
+    for _p in $(pidof "$_n" 2>/dev/null); do
+      renice -n "$_lv" -p "$_p" >/dev/null 2>&1 || renice "$_lv" "$_p" >/dev/null 2>&1
+      if [ "$_lv" -ge 15 ] && has_ionice; then
+        ionice -c 3 -p "$_p" >/dev/null 2>&1
+      elif [ "$_lv" -le 0 ] && has_ionice; then
+        ionice -c 0 -p "$_p" >/dev/null 2>&1
+      fi
+    done
+  done
+}
+
 apply_once() {
-  for _n in $HI_PROCS; do
-    for _p in $(pidof "$_n" 2>/dev/null); do
-      renice -n -5 -p "$_p" >/dev/null 2>&1 || renice -5 "$_p" >/dev/null 2>&1
-    done
-  done
-  for _n in $LO_PROCS; do
-    for _p in $(pidof "$_n" 2>/dev/null); do
-      renice -n 19 -p "$_p" >/dev/null 2>&1 || renice 19 "$_p" >/dev/null 2>&1
-      has_ionice && ionice -c 3 -p "$_p" >/dev/null 2>&1
-    done
-  done
+  set_nice -8 $TOP_PROCS
+  set_nice -5 $HI_PROCS
+  set_nice 19 $LO_PROCS
+
+  _g0=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+  _ga=/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors
   if [ ! -f "$ORIG" ]; then
     _cp=$(cat /proc/sys/vm/vfs_cache_pressure 2>/dev/null || echo "")
     _sw=$(cat /proc/sys/vm/swappiness 2>/dev/null || echo "")
-    printf 'CP=%s\nSW=%s\n' "$_cp" "$_sw" > "$ORIG"
+    _gv=$(cat "$_g0" 2>/dev/null || echo "")
+    printf 'CP=%s\nSW=%s\nGOV=%s\n' "$_cp" "$_sw" "$_gv" > "$ORIG"
   fi
   [ -w /proc/sys/vm/vfs_cache_pressure ] && echo 50 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
   [ -w /proc/sys/vm/swappiness ] && echo 10 > /proc/sys/vm/swappiness 2>/dev/null
+
+  if [ -r "$_ga" ] && [ -r "$_g0" ]; then
+    _cur=$(cat "$_g0" 2>/dev/null)
+    if [ "$_cur" = "powersave" ] || [ "$_cur" = "conservative" ]; then
+      _avail=$(cat "$_ga" 2>/dev/null)
+      _pick=""
+      for _cand in schedutil ondemand performance; do
+        case " $_avail " in *" $_cand "*) _pick="$_cand"; break ;; esac
+      done
+      if [ -n "$_pick" ]; then
+        for _gf in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+          [ -w "$_gf" ] && echo "$_pick" > "$_gf" 2>/dev/null
+        done
+      fi
+    fi
+  fi
 }
 
 do_on() {
   apply_once
-  # One delayed pass after 25 s to catch late-booting AppSDS / TmsVcrmApp / AppProjection
+  # Delayed pass after 25 s to catch late-booting AppSDS / TmsVcrmApp / AppProjection / MOFManager
   ( sleep 25; apply_once ) >/dev/null 2>&1 </dev/null &
-  echo "perf-boost: ON (UI/AA nice -5, bloat nice +19/idle-IO, vfs_cache_pressure=50, swappiness=10)" >>"$L"
+  echo "perf-boost: ON (weston -8, UI/AA -5, bloat +19/idle-IO, governor+VM tuned)" >>"$L"
 }
 
 do_off() {
-  for _n in $HI_PROCS $LO_PROCS; do
-    for _p in $(pidof "$_n" 2>/dev/null); do
-      renice -n 0 -p "$_p" >/dev/null 2>&1 || renice 0 "$_p" >/dev/null 2>&1
-      has_ionice && ionice -c 0 -p "$_p" >/dev/null 2>&1
-    done
-  done
+  set_nice 0 $TOP_PROCS $HI_PROCS $LO_PROCS
   if [ -f "$ORIG" ]; then
     _cp=$(sed -n 's/^CP=\([0-9]*\)$/\1/p' "$ORIG")
     _sw=$(sed -n 's/^SW=\([0-9]*\)$/\1/p' "$ORIG")
+    _gv=$(sed -n 's/^GOV=\([A-Za-z0-9_-]*\)$/\1/p' "$ORIG")
     [ -n "$_cp" ] && [ -w /proc/sys/vm/vfs_cache_pressure ] && echo "$_cp" > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
     [ -n "$_sw" ] && [ -w /proc/sys/vm/swappiness ] && echo "$_sw" > /proc/sys/vm/swappiness 2>/dev/null
+    if [ -n "$_gv" ]; then
+      for _gf in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        [ -w "$_gf" ] && echo "$_gv" > "$_gf" 2>/dev/null
+      done
+    fi
     rm -f "$ORIG"
   fi
-  echo "perf-boost: OFF (restored default process priorities and VM settings)" >>"$L"
+  echo "perf-boost: OFF (restored default priorities, governor, and VM settings)" >>"$L"
 }
 
 case "${1:-apply}" in

@@ -150,7 +150,7 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        CDOOR,
        /* g: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
        OIL_C, COOL_C, FUEL_C, ATF_C, RPM, BOOST_BAR, BOOST_MAX, TQI_PCT, TQ_REF, ENG_NM, ENG_KW, ENG_PS,
-       THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, INJ_MG, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
+       THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, INJ_MG, RAIL_BAR, RAIL_TGT, IBS_A, IBS_W, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
        TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN, NFLD };
 #define FIRST_NULLKEY BATT_KW
 static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BATW","HEATW","SOC","DTE","DTEC",
@@ -162,7 +162,7 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "U_AMB_DM","U_PDW","U_RVM","U_CLU_WELSND","U_CLU_WIPER","U_CLU_ICY","U_CLU_DM","U_CLU_THEME","U_WASHREC","U_DEHUM","U_DEFOG",
   "CDOOR",
   "OIL_C","COOL_C","FUEL_C","ATF_C","RPM","BOOST_BAR","BOOST_MAX","TQI_PCT","TQ_REF","ENG_NM","ENG_KW","ENG_PS",
-  "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","INJ_MG","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
+  "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","INJ_MG","RAIL_BAR","RAIL_TGT","IBS_A","IBS_W","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
   "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN" };
 static double fv[NFLD]; static long ft[NFLD]; static const char *fsrc[NFLD]; static int fset[NFLD];
 static void put(int f, double v, const char *src){ fv[f]=v; ft[f]=now_ms(); fsrc[f]=src; fset[f]=1; }
@@ -493,9 +493,29 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   case 0x50C: NEED(fam < 2); v = (unsigned)((u>>24)&0x3ff); put(DTE1, v, "can1:50C");
               if (v > 0 && v < 0x3fe && !fresh(GAS_DTE)) put(GAS_DTE, v, "can1:50C");
               v = (unsigned)((u>>18)&0x1f); if (v > 0) put(FUEL_LVL, v, "can1:50C"); return;  /* CLU13 CF_Clu_DTE + CF_Clu_FuelDispLvl */
-  case 0x549: NEED(fam < 2); if (len >= 3 && B(2) > 0 && B(2) <= 100) put(V12SOC, B(2), "can1:549"); return; /* BAT11 IBS BAT_SOC */
+  case 0x549: NEED(fam < 2);
+    if (len >= 3 && B(2) > 0 && B(2) <= 100) put(V12SOC, B(2), "can1:549");
+    if (len >= 2){
+      unsigned ir = B(0) | (B(1)<<8);
+      if (ir > 0 && ir < 0xffff){
+        double ia = ((int)ir - 32768) * 0.1;
+        if (ia >= -300.0 && ia <= 300.0){
+          put(IBS_A, ((long)(ia * 10.0 + (ia >= 0 ? 0.5 : -0.5))) / 10.0, "can1:549");
+          double vb = ok(VB_12V) ? fv[VB_12V] : 14.0;
+          double pw = vb * fv[IBS_A];
+          put(IBS_W, (double)((long)(pw + (pw >= 0 ? 0.5 : -0.5))), "can1:549");
+        }
+      }
+    }
+    return; /* BAT11 IBS BAT_SOC + BAT_SNSR_I (0.1 A, +charge/-discharge) + 12V charging power (W) */
   case 0x557: NEED(fam < 2); if (len >= 5 && B(4) >= 60 && B(4) < 0xff) ice_update_boost_hpa(B(4) * 10.0, "can1:557"); return; /* CRDi 1 kPa/LSB MAP */
   case 0x5CE: NEED(fam < 2); if (len >= 3 && B(2) >= 30 && B(2) < 0xff && (!fresh(BOOST_BAR) || B(2) >= 127)) ice_update_boost_hpa(B(2) * 20.0, "can1:5CE"); return; /* CRDi 2 kPa/LSB MAP (>1.55 bar) */
+  case 0x5CF: NEED(fam < 2);
+    if (len >= 2 && B(1) >= 5 && B(1) < 0xff){
+      put(RAIL_BAR, B(1) * 20.0, "can1:5CF");
+      if (B(0) >= 5 && B(0) < 0xff) put(RAIL_TGT, B(0) * 20.0, "can1:5CF");
+    }
+    return; /* CRDi Common-Rail pressure (B0=target, B1=actual, 20 bar/LSB: ~360 bar idle .. ~2080 bar full load) */
   case 0x5B0: NEED(fam < 2); v = u & 0xffffff; if (v != 0xffffff) put(ODO1, v*0.1, "can1:5B0"); return;  /* CLU12 odometer */
   case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
   /* preconditioning (on-car, one full cycle; PRECONDITIONING.md s4.1). 10 Hz, unlike the can0 0x55E/0x57E. */

@@ -33,7 +33,7 @@ fg_homescreen() {
   _sb=$(get_sbus)
   _id=$(tr '\0' '\n' < "/proc/$_hp/environ" 2>/dev/null | sed -n 's/^APPID=\([0-9]*\)$/\1/p' | head -n 1)
   if [ -n "$_sb" ] && [ -n "$_id" ]; then
-    DBUS_SESSION_BUS_ADDRESS="$_sb" dbus-send --session --dest=com.lge.avn.appmanager /transition com.lge.avn.appmanager.screentransition.request int32:0 int32:"$_id" >/dev/null 2>&1
+    DBUS_SESSION_BUS_ADDRESS="$_sb" dbus-send --session --dest=com.lge.hyundai.avn.appmanager /transition com.lge.avn.appmanager.screentransition.request int32:0 int32:"$_id" >/dev/null 2>&1
   fi
 }
 

@@ -135,9 +135,13 @@ if [ "$(get USB_LOGGING)" = 0 ]; then : > /tmp/.ndg_nolog_pref; else rm -f /tmp/
 if [ -f "$NDG_MODS/core/hardkey-remap.sh" ]; then
   L="$L" sh "$NDG_MODS/core/hardkey-remap.sh" apply
 fi
-# PERF_BOOST: RAM-only CPU/IO priority & VM cache optimization
+# PERF_BOOST: RAM-only CPU/IO priority, governor & VM cache optimization
 if [ -f "$NDG_MODS/core/perf-boost.sh" ]; then
   if [ "$(get PERF_BOOST)" = 0 ]; then L="$L" sh "$NDG_MODS/core/perf-boost.sh" off; else L="$L" sh "$NDG_MODS/core/perf-boost.sh" on; fi
+fi
+# INSTANT_UI: 0 ms screen/popup transitions & zero touch-lock
+if [ -f "$NDG_MODS/core/instant-ui.sh" ]; then
+  if [ "$(get INSTANT_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/instant-ui.sh" off; else L="$L" sh "$NDG_MODS/core/instant-ui.sh" on; fi
 fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0

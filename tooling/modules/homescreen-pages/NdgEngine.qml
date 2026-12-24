@@ -50,6 +50,11 @@ Item {
     property real injMg: NaN
     property real injLh: NaN
     property real injL100: NaN
+    property real railBar: NaN
+    property real railTgt: NaN
+    property real railPeak: 0
+    property real ibsA: NaN
+    property real ibsW: NaN
     property real vb12: NaN
     property real altDuty: NaN
     property real v12Soc: NaN
@@ -264,6 +269,10 @@ Item {
                 pg.injLh = 0; pg.injL100 = NaN
             }
         }
+        var rb = cVal("RAIL_BAR"); if (!isNaN(rb)) { pg.railBar = rb; if (rb > pg.railPeak) pg.railPeak = rb }
+        var rt = cVal("RAIL_TGT"); if (!isNaN(rt)) pg.railTgt = rt
+        pg.ibsA = cVal("IBS_A")
+        pg.ibsW = cVal("IBS_W")
         pg.vb12 = cVal("VB_12V")
         pg.altDuty = cVal("ALT_DUTY")
         var v12 = cVal("V12SOC"); if (!isNaN(v12)) pg.v12Soc = v12
@@ -307,7 +316,7 @@ Item {
 
     Flickable {
         id: fl; x: 0; y: 0; width: pg.width; height: pg.height - 26
-        contentWidth: pg.width; contentHeight: 578; clip: true
+        contentWidth: pg.width; contentHeight: 594; clip: true
         flickableDirection: Flickable.VerticalFlick; boundsBehavior: Flickable.StopAtBounds
 
         Text { id: ttl; x: 0; y: 0; text: "Engine · Oil Temp"; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 32 }
@@ -447,9 +456,9 @@ Item {
             }
         }
 
-        // ==================== ROW 2: POWER/TORQUE/PEDALS | SPEED & G-FORCE | CRDi / 12V / TPMS ====================
+        // ==================== ROW 2: POWER/TORQUE/PEDALS | SPEED & G-FORCE | CRDi / 12V ====================
         NdgCard {
-            x: 0; y: 322; width: pg.col1W; height: 256; title: "Power · torque · pedals"
+            x: 0; y: 322; width: pg.col1W; height: 272; title: "Power · torque · pedals"
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 5
                 Row {
@@ -477,9 +486,9 @@ Item {
         }
 
         NdgCard {
-            x: pg.col2X; y: 322; width: pg.col2W; height: 256; title: "Speed · G-Force"
+            x: pg.col2X; y: 322; width: pg.col2W; height: 272; title: "Speed · G-Force"
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 3
+                x: 0; y: 0; width: parent.width; spacing: 4
                 NdgRow { label: "Speed"; value: pg.f1(pg.spd, 0) + " km/h"; src: "0x4F1 / 0x56E" }
                 NdgRow { label: "Lateral G"; value: pg.f1(pg.latG, 2) + " g"; src: "CAN1 0x220" }
                 NdgRow { label: "Longitudinal G"; value: pg.f1(pg.lonG, 2) + " g"; src: "peak " + pg.peakG.toFixed(2) + " g" }
@@ -489,18 +498,21 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 322; width: pg.col3W; height: 256; title: "CRDi · 12 V"
+            x: pg.col3X; y: 322; width: pg.col3W; height: 272; title: "CRDi · 12 V"
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 4
+                x: 0; y: 0; width: parent.width; spacing: 3
                 NdgRow {
-                    label: "DPF status"
-                    value: pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN / WARN" : "CHECK DPF"))
-                    src: "0x492"
+                    label: "DPF · Glühen"
+                    value: (pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN" : "CHECK")))
+                           + " · " + (pg.glowStat < 0 ? "--" : (pg.glowStat === 1 ? "Vorglühen" : "Aus"))
+                    valueColor: (pg.dpfStat > 0 || pg.glowStat === 1) ? "#D9A441" : "#F0F1F2"
+                    src: "0x492 / 0x260"
                 }
                 NdgRow {
-                    label: "Glühkerzen"
-                    value: pg.glowStat < 0 ? "--" : (pg.glowStat === 1 ? "AKTIV (Vorglühen)" : "Aus")
-                    src: "0x260"
+                    label: "Common-Rail"
+                    value: isNaN(pg.railBar) ? "--"
+                           : (Math.round(pg.railBar) + " bar" + (!isNaN(pg.railTgt) ? (" (Soll " + Math.round(pg.railTgt) + ")") : ""))
+                    src: "0x5CF"
                 }
                 NdgRow {
                     label: "Einspritzung"
@@ -510,8 +522,19 @@ Item {
                               : (pg.injMg.toFixed(1) + " mg · " + (!isNaN(pg.injL100) ? (pg.injL100.toFixed(1) + " L/100") : (pg.injLh.toFixed(1) + " L/h"))))
                     src: "0x260"
                 }
-                NdgRow { label: "12 V system"; value: pg.f1(pg.vb12, 2) + " V" + (isNaN(pg.v12Soc) ? "" : (" · " + Math.round(pg.v12Soc) + "%")); src: "alt " + pg.f1(pg.altDuty, 0) + "%" }
-                NdgRow { label: "Odometer"; value: isNaN(pg.odoKm) ? "--" : (Math.round(pg.odoKm) + " km"); src: "CAN0 0x56E" }
+                NdgRow {
+                    label: "12 V Batterie"
+                    value: pg.f1(pg.vb12, 2) + " V" + (isNaN(pg.v12Soc) ? "" : (" · " + Math.round(pg.v12Soc) + "%"))
+                    src: "alt " + pg.f1(pg.altDuty, 0) + "%"
+                }
+                NdgRow {
+                    label: "12 V IBS · Leistung"
+                    value: isNaN(pg.ibsA) ? "--"
+                           : ((pg.ibsA >= 0 ? "+" : "") + pg.ibsA.toFixed(1) + " A · "
+                              + (isNaN(pg.ibsW) ? "--" : ((pg.ibsW >= 0 ? "+" : "") + Math.round(pg.ibsW) + " W")))
+                    valueColor: isNaN(pg.ibsA) ? "#F0F1F2" : (pg.ibsA >= 0 ? "#5BD17A" : "#D9A441")
+                    src: "0x549"
+                }
             }
         }
     }

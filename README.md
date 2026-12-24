@@ -21,12 +21,12 @@
   - Engine oil temperature with 4-minute warm-up graph and **90 °C Ready** status.
   - Coolant & fuel temperatures, VGT turbo boost (bar + session peak), RPM, net torque (Nm) and power (PS / kW).
   - Throttle pedal, brake cylinder pressure (bar), 7-DCT gear (`P/R/N/D1–7/S1–7`), speed, and G-force.
-  - Diesel & electrical telemetry: **DPF status**, **glow plugs**, **fuel injection** (`mg/Hub` + `L/h` or `L/100 km`), 12 V battery & alternator load.
+  - Diesel & electrical telemetry: **DPF status**, **glow plugs**, **Common-Rail diesel pressure** (actual/target bar), **fuel injection** (`mg/Hub` + `L/h` or `L/100 km`), 12 V battery, **12 V IBS live current (`A`) & charging power (`W`)**, and alternator load.
   - Smart **Turbo Cool-Down Timer** based on live oil temperature and recent boost load.
 - **Factory Hyundai N-Mode Unlock + Live CRDi Bridge (`DRIVE → N Mode`):**
   - RAM-only unlock of Hyundai's built-in N-Mode UI (gauges, lap & 0–100 timer).
   - **2024 Facelift Track / Racing UI** toggle (`NMODE_TRACK_UI`).
-  - **Live 1.6 CRDi Bridge** (`NMODE_CRDI_FEED`): feeds real C-CAN turbo boost, oil & coolant temp, PS/Nm, throttle, brake pressure, RPM, speed, and 7-DCT gear (`D1–7` / `S1–7`) directly into Hyundai's native N-Mode gauges and graphs.
+  - **Live 1.6 CRDi Bridge** (`NMODE_CRDI_FEED`): feeds real C-CAN turbo boost, oil & coolant temp, PS/Nm, throttle, brake pressure, RPM, speed, **live G-force + colored history trail**, and 7-DCT gear (`D1–7` / `S1–7`) directly into Hyundai's native N-Mode gauges and graphs.
 - **ADAS Live Monitor (`DRIVE → ADAS`):** Live receive-only status for Smart Cruise (SCC), Lane Keeping / Following (LKAS / LFA), steering torque/angle, and wheel speeds.
 - **N Sound (`DRIVE → N Sound`):** Virtual engine sound (8 profiles) driven by live CAN speed, torque, pedal, and brake over media audio.
 
@@ -45,7 +45,9 @@
   - Includes a live keycode diagnostic (`last key: fp/swrc XX YY`) on the Tweaks card.
 - **Short-Press Voice → Gemini (`GEMINI_SHORT_VR`):** Maps a single short press of the steering-wheel Voice button to Android Auto / Gemini instead of the factory voice assistant.
 - **Start-up Safety Notice Auto-Confirm (`STARTUP_CONFIRM`):** Automatically dismisses the boot disclaimer as soon as Confirm becomes active.
-- **RAM Performance Boost (`PERF_BOOST`):** Raises CPU priority for `AppHomeScreen` and `AppProjection`, lowers background loggers/daemons (`nice +19` / idle I/O), and tunes VM cache pressure. Watchdog-safe; Bluelink stays working.
+- **Instant UI (`INSTANT_UI`):** Removes Hyundai's 150–400 ms slide/fade menu transitions and touch-input lock during animations.
+- **RAM Performance Boost & Safe Debloat (`PERF_BOOST`):** Prioritizes `weston` (`nice -8`), `AppHomeScreen` and `AppProjection` (`nice -5`), upgrades `powersave` CPU governor, keeps QML/icons in RAM cache, and throttles unused background services (CarPlay, offline `AppSDS`, `AppVH`, `MOFManager`, DLT, media scanners) to `nice +19` / idle I/O. Watchdog- and Bluelink-safe.
+- **1-Tap Engineering & Dealer Mode (`TOOLS → Hidden system menus`):** Opens **Full Engineering Mode** or **Dealer Mode** without the 8-digit rotating PIN and unlocks hidden non-SOP developer pages (Mic/ECNR dB gains, DTC fault codes, SoC temperature, Wi-Fi debug).
 - **Zero-USB-Write Logging (`USB_LOGGING=0`):** Routes all logs (including `CANTX_*.log`) into a 4 MB RAM tmpfs so the USB stick never fills up. CAN recording is off by default on `i30` and can be started on demand in **CAN Explorer**.
 - **User Payloads (`TOOLS → Payloads`):** Run custom shell scripts from `payloads/` on the USB stick on demand.
 
@@ -58,7 +60,8 @@
 | `NMODE_CRDI_FEED` | `1` | `1` = feed live 1.6 CRDi C-CAN data into Factory N-Mode |
 | `HARDKEY_REMAP` | `1` | `1` = `MEDIA` → Admin menu, `NAV` → Factory N-Mode |
 | `GEMINI_SHORT_VR` | `1` | `1` = short-press steering Voice button → Android Auto / Gemini |
-| `PERF_BOOST` | `1` | `1` = RAM-only CPU / I/O priority & VM cache optimization |
+| `INSTANT_UI` | `1` | `1` = 0 ms menu/popup transitions & no touch lock during animations |
+| `PERF_BOOST` | `1` | `1` = compositor/UI boost, CPU governor & safe background debloat |
 | `STARTUP_CONFIRM` | `1` | `1` = auto-press boot safety notice Confirm |
 | `USB_LOGGING` | `1` | `0` = RAM-only logging (no log files written to USB) |
 | `CAN_RECORD` | `0` | `1` = record all CAN frames to USB from plug (off by default on `i30`) |
