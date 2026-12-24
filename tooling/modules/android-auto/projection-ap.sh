@@ -123,7 +123,9 @@ EOF
     sleep 0.25; n=$((n+1))
   done
   grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null || { echo "wpa_supplicant did not report AP-ENABLED within 10 s: $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
-  echo "ap: AP-ENABLED (+$(el)s)"
+  command -v wl >/dev/null 2>&1 && tmo 3 wl -i "$WLAN" PM 0 >/dev/null 2>&1
+  command -v iw >/dev/null 2>&1 && tmo 3 iw dev "$WLAN" set power_save off >/dev/null 2>&1
+  echo "ap: AP-ENABLED (+$(el)s, country=$(ap_country), PM=0)"
   printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file %s/leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$WLAN" "$ROOT" "$IP" "$IP" > "$ROOT/udhcpd.conf"
   # udhcpd exits at once when $IP is missing from wlan0, and the car's own Wi-Fi client can flush it between
   # AP-ENABLED and here: the phone then joins the AP but never gets an address (WifiConnectStatus -11).

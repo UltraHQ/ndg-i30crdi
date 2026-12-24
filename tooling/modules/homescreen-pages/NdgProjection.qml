@@ -9,7 +9,7 @@ import QtQuick 2.3
 Item {
     id: pg
     property var hub: null
-    property var set: ({ PROJ_AP_CH: 149, AA_AP_HIDDEN: 0 })
+    property var set: ({ PROJ_AP_CH: 48, AA_AP_HIDDEN: 0 })
     property string ssid: "InsterAA"     // this boot's shared hotspot name (android-auto/projection-config.sh: <car>AA)
     property var nf: ({})                // /tmp/.ndg_navfocus.json (the helper's navigation-priority state; absent = stock)
     property real cw: width - 14         // a full-width card (the moved navigation-priority card sizes its chips from it)
@@ -29,7 +29,7 @@ Item {
             if (t === "") return
             var s = {}, l = t.split("\n")
             for (var i = 0; i < l.length; i++) { var m = l[i].match(/^([A-Z][A-Z0-9_]+)=(\d+)/); if (m) s[m[1]] = Number(m[2]) }
-            if (s.PROJ_AP_CH === undefined) s.PROJ_AP_CH = 149
+            if (s.PROJ_AP_CH === undefined) s.PROJ_AP_CH = 48
             if (s.AA_AP_HIDDEN === undefined) s.AA_AP_HIDDEN = 0
             pg.set = pg.unheld(s)
         })
