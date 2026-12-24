@@ -11,7 +11,7 @@
 1. **Jailbreak required:** Needs a USB launcher on the head unit (**ERIS**, **SINON**, **SCOURGE**, or **usb2root**).
 2. **Build or download** `NDG-i30-<version>.zip` (see [Building from Source](#building-from-source)).
 3. **Extract** the zip contents directly to the root of a FAT32 USB stick (`payload.sh` in the root).
-4. **Plug in** while the head unit is running (or at boot). Open **Settings → Admin ▶** (or press the physical **MEDIA** button).
+4. **Plug in** while the head unit is running (or at boot). Open **Settings → Admin ▶**.
 5. **Uninstall:** Unplug the USB stick and reboot the head unit.
 
 ## Features (`i30` Build)
@@ -39,10 +39,6 @@
   - Custom DPI / display scaling, navigation audio focus priority, and automatic projection reconnect.
 
 ### Controls, Tweaks & Tools
-- **Physical Button Remap (`HARDKEY_REMAP`):**
-  - `MEDIA` → toggles the **Admin** menu (NDG Hub) from any screen.
-  - `NAV` → opens **Factory N-Mode** directly.
-  - Includes a live keycode diagnostic (`last key: fp/swrc XX YY`) on the Tweaks card.
 - **Short-Press Voice → Gemini (`GEMINI_SHORT_VR`):** Maps a single short press of the steering-wheel Voice button to Android Auto / Gemini instead of the factory voice assistant.
 - **Start-up Safety Notice Auto-Confirm (`STARTUP_CONFIRM`):** Automatically dismisses the boot disclaimer as soon as Confirm becomes active.
 - **Instant UI (`INSTANT_UI`):** Removes Hyundai's 150–400 ms slide/fade menu transitions and touch-input lock during animations.
@@ -58,7 +54,6 @@
 | `NMODE_AUTO` | `0` | `1` = unlock Factory N-Mode automatically at boot/plug |
 | `NMODE_TRACK_UI` | `0` | `1` = enable 2024 Facelift Track / Racing N-Mode layout |
 | `NMODE_CRDI_FEED` | `1` | `1` = feed live 1.6 CRDi C-CAN data into Factory N-Mode |
-| `HARDKEY_REMAP` | `1` | `1` = `MEDIA` → Admin menu, `NAV` → Factory N-Mode |
 | `GEMINI_SHORT_VR` | `1` | `1` = short-press steering Voice button → Android Auto / Gemini |
 | `INSTANT_UI` | `1` | `1` = 0 ms menu/popup transitions & no touch lock during animations |
 | `PERF_BOOST` | `1` | `1` = compositor/UI boost, CPU governor & safe background debloat |

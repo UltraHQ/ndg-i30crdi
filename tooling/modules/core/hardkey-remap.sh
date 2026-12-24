@@ -1,15 +1,10 @@
 #!/bin/sh
-# RAM-only physical button remapper for Gen5W (i30 PDe):
-#   HARDKEY_REMAP=1:
-#     MEDIA (NotifyKeyFrontPannelEvent 0x14 release 0x01) -> bring AppHomeScreen FG + toggle Admin (NDG Hub)
-#     NAV   (NotifyKeyFrontPannelEvent 0x17 release 0x01) -> bring AppHomeScreen FG + open Factory N-Mode
+# RAM-only steering-wheel Voice PTT -> Android Auto / Gemini helper for Gen5W:
 #   GEMINI_SHORT_VR=1:
 #     Steering Voice PTT (NotifyKeySWRCEvent 0x41 short release 0x01) -> send Long-Press VR (0x198, 2) to AppProjection (Gemini)
 # Zero /app or /rw_data writes.
 PIDF=/tmp/.ndg_hardkey.pid
-CMD=/tmp/.ndg_key_cmd
 HKL=/tmp/.ndg_hardkey.log
-LAST=/tmp/.ndg_hardkey.last
 L="${L:-/dev/null}"
 
 stop_hk() {
@@ -27,16 +22,6 @@ get_sbus() {
   printf '%s' "$_sb"
 }
 
-fg_homescreen() {
-  _hp=$(pidof AppHomeScreen 2>/dev/null | cut -d' ' -f1)
-  [ -n "$_hp" ] || return 0
-  _sb=$(get_sbus)
-  _id=$(tr '\0' '\n' < "/proc/$_hp/environ" 2>/dev/null | sed -n 's/^APPID=\([0-9]*\)$/\1/p' | head -n 1)
-  if [ -n "$_sb" ] && [ -n "$_id" ]; then
-    DBUS_SESSION_BUS_ADDRESS="$_sb" dbus-send --session --dest=com.lge.hyundai.avn.appmanager /transition com.lge.avn.appmanager.screentransition.request int32:0 int32:"$_id" >/dev/null 2>&1
-  fi
-}
-
 trigger_gemini() {
   _sb=$(get_sbus)
   [ -n "$_sb" ] || return 0
@@ -50,17 +35,12 @@ cfg_on() {
 }
 
 run_loop() {
-  _seq=0
   _in_arr=0
-  _kind=""
   _b0=""
   _b1=""
   dbus-monitor --system \
-    "type='signal',interface='com.lge.car.micom.can',member='NotifyKeyFrontPannelEvent',eavesdrop='true'" \
     "type='signal',interface='com.lge.car.micom.can',member='NotifyKeySWRCEvent',eavesdrop='true'" 2>/dev/null | while IFS= read -r _line; do
     case "$_line" in
-      *"NotifyKeyFrontPannelEvent"*) _kind="fp" ;;
-      *"NotifyKeySWRCEvent"*)        _kind="swrc" ;;
       *"array of bytes ["*)
         _in_arr=1; _b0=""; _b1=""
         for _tok in $_line; do
@@ -92,25 +72,10 @@ run_loop() {
         if [ "$_in_arr" = 1 ]; then
           _in_arr=0
           _ts=$(date +%H:%M:%S 2>/dev/null || echo 0)
-          echo "$_ts $_kind $_b0 $_b1" >> "$HKL" 2>/dev/null
-          printf '%s %s %s (%s)\n' "$_kind" "${_b0:-?}" "${_b1:-?}" "$_ts" > "$LAST"
-          if [ "$_kind" = "fp" ] && cfg_on HARDKEY_REMAP; then
-            if [ "$_b0" = "14" ] && [ "$_b1" = "01" ]; then
-              _seq=$((_seq + 1))
-              sleep 0.15 2>/dev/null || usleep 150000 2>/dev/null || true
-              fg_homescreen
-              printf 'admin %d\n' "$_seq" > "$CMD.tmp" && mv -f "$CMD.tmp" "$CMD"
-            elif [ "$_b0" = "17" ] && [ "$_b1" = "01" ]; then
-              _seq=$((_seq + 1))
-              sleep 0.15 2>/dev/null || usleep 150000 2>/dev/null || true
-              fg_homescreen
-              printf 'nmode %d\n' "$_seq" > "$CMD.tmp" && mv -f "$CMD.tmp" "$CMD"
-            fi
-          elif [ "$_kind" = "swrc" ] && cfg_on GEMINI_SHORT_VR; then
-            if [ "$_b0" = "41" ] && [ "$_b1" = "01" ]; then
-              sleep 0.08 2>/dev/null || usleep 80000 2>/dev/null || true
-              trigger_gemini
-            fi
+          echo "$_ts swrc $_b0 $_b1" >> "$HKL" 2>/dev/null
+          if cfg_on GEMINI_SHORT_VR && [ "$_b0" = "41" ] && [ "$_b1" = "01" ]; then
+            sleep 0.08 2>/dev/null || usleep 80000 2>/dev/null || true
+            trigger_gemini
           fi
         fi
         ;;
@@ -122,17 +87,16 @@ start_hk() {
   stop_hk
   command -v dbus-monitor >/dev/null 2>&1 || { echo "hardkey-remap: dbus-monitor missing" >>"$L"; return 0; }
   : > "$HKL"
-  printf 'listening (press MEDIA / NAV / Voice)\n' > "$LAST"
   ( run_loop ) >/dev/null 2>&1 </dev/null &
   _p=$!
   echo "$_p" > "$PIDF"
-  echo "hardkey-remap: started (pid=$_p; MEDIA->Admin, NAV->N-Mode, SWRC PTT->Gemini)" >>"$L"
+  echo "hardkey-remap: started (pid=$_p; SWRC PTT->Gemini)" >>"$L"
 }
 
 case "${1:-apply}" in
   start|on|1) start_hk ;;
-  stop|off|0) stop_hk; printf 'stopped\n' > "$LAST"; echo "hardkey-remap: stopped" >>"$L" ;;
+  stop|off|0) stop_hk; echo "hardkey-remap: stopped" >>"$L" ;;
   *)
-    if cfg_on HARDKEY_REMAP || cfg_on GEMINI_SHORT_VR; then start_hk; else stop_hk; fi
+    if cfg_on GEMINI_SHORT_VR; then start_hk; else stop_hk; fi
     ;;
 esac
