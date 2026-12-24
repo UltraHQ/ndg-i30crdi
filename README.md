@@ -39,7 +39,6 @@
   - Custom DPI / display scaling, navigation audio focus priority, and automatic projection reconnect.
 
 ### Controls, Tweaks & Tools
-- **Short-Press Voice → Gemini (`GEMINI_SHORT_VR`):** Maps a single short press of the steering-wheel Voice button to Android Auto / Gemini instead of the factory voice assistant.
 - **Start-up Safety Notice Auto-Confirm (`STARTUP_CONFIRM`):** Automatically dismisses the boot disclaimer as soon as Confirm becomes active.
 - **Instant UI (`INSTANT_UI`):** Removes Hyundai's 150–400 ms slide/fade menu transitions and touch-input lock during animations.
 - **RAM Performance Boost & Safe Debloat (`PERF_BOOST`):** Prioritizes `weston` (`nice -8`), `AppHomeScreen` and `AppProjection` (`nice -5`), upgrades `powersave` CPU governor, keeps QML/icons in RAM cache, and throttles unused background services (CarPlay, offline `AppSDS`, `AppVH`, `MOFManager`, DLT, media scanners) to `nice +19` / idle I/O. Watchdog- and Bluelink-safe.
@@ -54,7 +53,6 @@
 | `NMODE_AUTO` | `0` | `1` = unlock Factory N-Mode automatically at boot/plug |
 | `NMODE_TRACK_UI` | `0` | `1` = enable 2024 Facelift Track / Racing N-Mode layout |
 | `NMODE_CRDI_FEED` | `1` | `1` = feed live 1.6 CRDi C-CAN data into Factory N-Mode |
-| `GEMINI_SHORT_VR` | `1` | `1` = short-press steering Voice button → Android Auto / Gemini |
 | `INSTANT_UI` | `1` | `1` = 0 ms menu/popup transitions & no touch lock during animations |
 | `PERF_BOOST` | `1` | `1` = compositor/UI boost, CPU governor & safe background debloat |
 | `STARTUP_CONFIRM` | `1` | `1` = auto-press boot safety notice Confirm |

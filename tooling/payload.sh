@@ -416,9 +416,6 @@ if [ "$HUB" = 1 ]; then
         fi
       fi
     fi
-    if [ -f "$CODE/modules/core/hardkey-remap.sh" ]; then
-      L="$L" sh "$CODE/modules/core/hardkey-remap.sh" apply
-    fi
     if [ -f "$CODE/modules/core/perf-boost.sh" ] && [ "$(sed -n 's/^PERF_BOOST=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/perf-boost.sh" on
     fi
