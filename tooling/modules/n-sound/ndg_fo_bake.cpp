@@ -1,13 +1,14 @@
 // ndg_fo_bake: HOST build tool. Bakes engines from Firing Order (https://github.com/Meenic/firing-order, MIT, by Meenic)
-// into the table file bin/ndg_nsound_fo.bin that bin/ndg_nsound plays on the car.
+// into the table file bin/ndg_nsound_fo.bin that bin/ndg_nsound reads on the car.
 //
-// WHY BAKED: Firing Order simulates every cylinder, valve and pipe 96,000 times a second. That takes 12-24 % of one
-// 3.5 GHz desktop core. The head unit has two slow cores (the built-in N Sound synth already takes about 10 % of one),
-// so the live simulation would need one to two whole cores there. Instead the simulation runs here, at build time: each
-// engine is held at a grid of speeds and throttle positions (Engine::hold(), the hook Firing Order has for a program with
-// its own car) and a short loop of whole engine cycles is recorded at each point. The loops are lined up with each
-// other within the engine cycle (see align()), so the car-side player can blend neighbouring loops in step, at the cost
-// of four table reads per sample.
+// WHAT THE TABLES ARE FOR: Firing Order simulates every cylinder, valve and pipe 96,000 times a second, which takes
+// 12-24 % of one 3.5 GHz desktop core: one to two whole cores of the head unit. ndg_nsound can run the same simulation
+// at a third of that rate (ndg_fo_live.cpp), and does so by default. The tables are what plays when that is switched
+// off or still too heavy: the full-rate simulation runs here, at build time; each engine is held at a grid of speeds and
+// throttle positions (Engine::hold(), the hook Firing Order has for a program with its own car) and a short loop of
+// whole engine cycles is recorded at each point. The loops are lined up with each other within the engine cycle (see
+// align()), so the car-side player can blend neighbouring loops in step, at the cost of four table reads per sample.
+// The live simulation also takes each engine's rev range, gears and reference level from this file.
 //
 // Not in the tables (they come from N Sound's own code, as for its built-in engines): the gearbox, shift cuts, the rev
 // limiter, lift-off crackle and bangs, the blow-off valve, the starter, reverb and loudness shaping.
@@ -31,7 +32,7 @@ const int DEFAULT_SET[] = {1, 3, 4, 25, 6, 7, 8, 9, 11, 22, 24, 20};
 
 struct Table { uint32_t n = 0, cycles = 0; float gain = 0; std::vector<int16_t> pcm; };
 struct Baked {
-    int number = 0; EngineSpec spec; double cycleRevs = 2;
+    int number = 0; EngineSpec spec; double cycleRevs = 2, ref = 0;   // ref: the simulation's level at the reference point
     std::vector<double> rpm; std::vector<Table> tab;       // tab[load * rpm.size() + speed]
     double fit = 0, worst = 0;                             // how alike neighbouring loops are once in step (1 = the same)
 };
@@ -160,6 +161,7 @@ Baked bake(const EngineSpec& spec, int number) {
     size_t ref = 0;
     for (size_t i = 0; i < nr; ++i) if (std::fabs(out.rpm[i] - spec.redline * 0.7) < std::fabs(out.rpm[ref] - spec.redline * 0.7)) ref = i;
     const double refRms = std::max(1e-9, static_cast<double>(out.tab[(NLOAD - 1) * nr + ref].gain));
+    out.ref = refRms;
     for (Table& t : out.tab) {
         double peak = 1e-9, sq = 0;
         for (int16_t v : t.pcm) { peak = std::max(peak, std::fabs(v / 32767.0)); sq += (v / 32767.0) * (v / 32767.0); }
@@ -190,7 +192,8 @@ void puts_fixed(FILE* f, const std::string& s, size_t n) {
 //   "NDGFO1\0\0", u32 engines, u32 rate, char source[64]
 //   per engine, 192 bytes: u32 id (100 + the Firing Order number), char name[24], char desc[64], f32 idle, redline,
 //     u32 gears, f32 top[8] (km/h at the redline per gear), f32 crackle, u32 blowoff, f32 cycle_revs, u32 speeds, loads,
-//     u32 offset, bytes (the engine's block), u32 firings per cycle, u32 pad[6]
+//     u32 offset, bytes (the engine's block), u32 firings per cycle, f32 the simulation's level at full throttle and
+//     70 % of the redline (what the live simulation in ndg_nsound sets its own level by), u32 pad[5]
 //   block: f32 rpm[speeds], f32 gas[loads], then per loop (load-major) u32 samples, cycles, f32 gain, u32 first sample;
 //     then the samples, s16 mono
 int main(int argc, char** argv) {
@@ -235,8 +238,8 @@ int main(int argc, char** argv) {
         for (int g = 0; g < 8; ++g) putf(f, g < gears ? top / std::pow(spread, 1.0 - static_cast<double>(g) / (gears - 1)) : 0);
         putf(f, s.diesel ? 0 : s.crackle); put32(f, s.bov == Valve::None ? 0 : 1); putf(f, b.cycleRevs);
         put32(f, static_cast<uint32_t>(b.rpm.size())); put32(f, NLOAD); put32(f, off); put32(f, bytes);
-        put32(f, static_cast<uint32_t>(s.cyl.size()));
-        for (int i = 0; i < 6; ++i) put32(f, 0);
+        put32(f, static_cast<uint32_t>(s.cyl.size())); putf(f, b.ref);
+        for (int i = 0; i < 5; ++i) put32(f, 0);
         off += bytes; len.push_back(bytes);
     }
     for (const Baked& b : baked) {

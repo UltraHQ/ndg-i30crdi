@@ -7,7 +7,8 @@
 # main_mixer (the media dmix on hw:0,2, below the head unit's media volume step), 1 = media_mixer (through the vendor
 # lge_sv media software volume; untested whether it is open when no source plays). The synth re-reads the settings every
 # 1 s (profile, volume, pops, gearbox, paddles), so hub changes apply live. The Firing Order engines (profiles 101+, untested,
-# TRY_UNTESTED=1) are read from bin/ndg_nsound_fo.bin on the stick (NS_FO), one engine at a time, when one is picked.
+# TRY_UNTESTED=1) are simulated inside ndg_nsound (NSOUND_FO_LIVE=1) or played from their recorded loops; either way the synth
+# reads the engine from bin/ndg_nsound_fo.bin on the stick (NS_FO), one engine at a time, when one is picked.
 # Files: /tmp/.ndg_nsound.pid (supervisor), /tmp/.ndg_nsound_status (one line for the hub), /tmp/.ndg_nsound.json (the
 # synth's live state, 5 Hz), log logs/<time>/nsound/nsound_<time>.log on the stick. Nothing persistent.
 NS_PIDF=/tmp/.ndg_nsound.pid; NS_STF=/tmp/.ndg_nsound_status; NS_STOPF=/tmp/.ndg_nsound_stop; NS_STG=/tmp/.ndg_nsound_bin

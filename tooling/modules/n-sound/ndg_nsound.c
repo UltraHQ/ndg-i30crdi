@@ -17,11 +17,15 @@
  *   ndg_nsound render <trace.tsv|demo> <out.wav> [profile]   offline, same engine (host tests / listening)
  *   ndg_nsound list                        the profile library
  * FIRING ORDER ENGINES (profiles 101-199; untested, only with TRY_UNTESTED=1): engines from Firing Order
- * (https://github.com/Meenic/firing-order, MIT, by Meenic), a physical engine simulation. The simulation is far too heavy
- * for the head unit, so the build bakes it (ndg_fo_bake.cpp) into bin/ndg_nsound_fo.bin: short loops of whole engine
- * cycles on a grid of speeds and throttle positions, all starting at the same crank angle. Here four loops are blended
- * per sample. The gearbox, crackle, limiter, reverb and loudness are this file's own, as for the built-in engines.
- * Table file: env NS_FO, else ndg_nsound_fo.bin next to this binary.
+ * (https://github.com/Meenic/firing-order, MIT, by Meenic), a physical engine simulation. Two ways to play one:
+ *  - live (NSOUND_FO_LIVE=1, the default; needs a build with ndg_fo_live.cpp linked in, `ndg_nsound live` says): the
+ *    simulation itself runs here at 32 kHz, a third of its usual rate, driven by this file's speed, load and spark cut.
+ *    Too heavy for the head unit? It steps down to 24 kHz, then to the loops (see "simulated live" below).
+ *  - loops: the build records the full-rate simulation (ndg_fo_bake.cpp) into bin/ndg_nsound_fo.bin: short loops of
+ *    whole engine cycles on a grid of speeds and throttle positions, lined up within the cycle. Four are blended per
+ *    sample, at the cost of a built-in engine.
+ * The gearbox, crackle, limiter, reverb and loudness are this file's own, as for the built-in engines. Each engine's rev
+ * range, gears and level come from the table file either way: env NS_FO, else ndg_nsound_fo.bin next to this binary.
  * Inputs (env, for tests): NS_FAST (feed path), NS_STATUS (status JSON path, "-" = none), NS_SETTINGS (settings path).
  * Settings (ndg-settings.conf -> /tmp/.ndg_settings.conf, KEY=digits): NSOUND_PROFILE (0-7), NSOUND_VOL (10-100 %),
  * NSOUND_POPS (0 off, 1 mild, 2 wild), NSOUND_SHIFTS (1 virtual gearbox, 0 one long gear), NSOUND_PADDLE (1 regen
@@ -72,7 +76,7 @@ typedef struct {
      rough  cycle-to-cycle amplitude scatter + combustion noise, pw = blowdown pulse width (fraction of the firing gap) */
   double pipe, fb, muff, bright, sub, half, rough, pw, turbo, intake, crackle, whine, jitter;
   int synth;                                                  /* 1 = not an engine: electric "sci-fi" voice */
-  int fo;                                                     /* 1 = a Firing Order engine, played from its baked loops */
+  int fo;                                                     /* 1 = a Firing Order engine: simulated live, or its recorded loops */
 } prof_t;
 
 static const prof_t P[NPROF] = {
@@ -102,11 +106,11 @@ static double pnorm[NPROF + 1];                               /* [NPROF] = the l
 typedef struct { const int16_t *s; int n, cyc; double spc, g; } fo_loop_t;   /* spc = samples per engine cycle */
 static struct {
   int id; prof_t prof; char name[24], desc[64], why[96];
-  int nr, nl; const float *rpm, *gas; fo_loop_t *loop; void *blk; double cycrev;
+  int nr, nl; const float *rpm, *gas; fo_loop_t *loop; void *blk; double cycrev, ref;   /* ref: the simulation's own level at full throttle, 70 % of the redline */
 } FO;
 static const char *p_fo; static char p_fo_buf[PATH_MAX];
 typedef struct { uint32_t id; char name[24], desc[64]; float idle, redline; uint32_t gears; float top[8], crackle; uint32_t bov; float cycrev;
-                 uint32_t nr, nl, off, len, fires, pad[6]; } fo_ent_t;                 /* 192 bytes, as ndg_fo_bake writes it */
+                 uint32_t nr, nl, off, len, fires; float ref; uint32_t pad[5]; } fo_ent_t;                 /* 192 bytes, as ndg_fo_bake writes it */
 /* the file's engine list; returns the count (0 = no file), *src = what it was baked from */
 static int fo_dir(fo_ent_t *ent, int max, char *src){
   FILE *f = p_fo ? fopen(p_fo, "rb") : NULL; if (!f) return 0;
@@ -135,7 +139,7 @@ static int fo_load(int id){
   const float *gas = rpm + (ok ? e->nr : 0); for (uint32_t i = 1; ok && i < e->nl; i++) if (!(gas[i] > gas[i-1])) ok = 0;
   if (!ok){ free(blk); free(lp); snprintf(FO.why, sizeof FO.why, "engine %d: table not readable", id); return 0; }
   free(FO.blk); free(FO.loop); memset(&FO, 0, sizeof FO);
-  FO.id = id; FO.blk = blk; FO.loop = lp; FO.nr = (int)e->nr; FO.nl = (int)e->nl; FO.rpm = rpm; FO.gas = gas; FO.cycrev = e->cycrev;
+  FO.id = id; FO.blk = blk; FO.loop = lp; FO.nr = (int)e->nr; FO.nl = (int)e->nl; FO.rpm = rpm; FO.gas = gas; FO.cycrev = e->cycrev; FO.ref = e->ref > 1e-6 && e->ref < 1e6 ? e->ref : 0;
   memcpy(FO.name, e->name, 24); FO.name[23] = 0; memcpy(FO.desc, e->desc, 64); FO.desc[63] = 0;
   prof_t *p = &FO.prof; p->name = FO.name; p->desc = FO.desc; p->fo = 1; p->ncyl = (int)clampd(e->fires, 1, 16); p->cycle = 720;   /* ncyl = firings per cycle: the crackle's chances */
   p->idle = e->idle; p->redline = e->redline; p->limiter = e->redline * 1.02; p->ngear = (int)e->gears;
@@ -183,10 +187,10 @@ static inline double bq(bq_t *f, double x){                 /* transposed direct
 /* ------------------------------------------------------------------ inputs + settings */
 typedef struct { double spd, tq, mkw, lon; int rgl, ap, brk, prnd, fresh; } in_t;      /* ap/brk/prnd -1 = not in the feed */
 typedef struct { int prof, vol, pops, shifts, paddle, idle_s, maxkmh, fly, reverb, start, prnd, lift, popvol;
-                 int headroom, punch, cr_s, cr_pct, cr_tol, bright, untested; } set_t;
+                 int headroom, punch, cr_s, cr_pct, cr_tol, bright, untested, fo_live, fo_cpu; } set_t;
 /* v3.3 (2026-12-17): headroom (re-added: the stick's last build had it, its source was lost), punch (presence for small car
    speakers), cruise (quieter at a steady speed) */
-static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0, 0 };
+static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0, 0, 1, 45 };
 static const char *p_choices = "/tmp/.ndg_tap/aa";   /* the hub's choice files (NSOUND_<KEY>_<v>, newest atime = the latest pick) */
 
 static int g_render;                             /* offline render on a host: Firing Order engines need no switch */
@@ -201,6 +205,8 @@ static void read_settings(void){
   char b[4096] = ""; FILE *f = fopen(p_set, "r"); if (f){ size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; }
   S.prof = geti(b, "NSOUND_PROFILE", S.prof); if (!prof_ok(S.prof)) S.prof = 0;
   if (!g_render) S.untested = geti(b, "TRY_UNTESTED", 0) == 1;   /* Firing Order engines: untested, only with the Untested features switch */
+  S.fo_live = geti(b, "NSOUND_FO_LIVE", S.fo_live) ? 1 : 0;     /* Firing Order engines: simulated live (1) or the recorded loops (0) */
+  S.fo_cpu = (int)clampd(geti(b, "NSOUND_FO_CPU", S.fo_cpu), 10, 95);   /* ... and how much of a core the synth may use while it does */
   S.vol = (int)clampd(geti(b, "NSOUND_VOL", S.vol), 0, 100);
   S.pops = (int)clampd(geti(b, "NSOUND_POPS", S.pops), 0, 3);
   S.shifts = geti(b, "NSOUND_SHIFTS", S.shifts) ? 1 : 0;
@@ -224,7 +230,7 @@ static void read_settings(void){
   struct stat ss; time_t smt = stat(p_set, &ss) == 0 ? ss.st_mtime : 0;
   DIR *d = p_choices ? opendir(p_choices) : NULL; if (!d) return;
   static const char *K[] = { "PROFILE", "VOL", "POPS", "SHIFTS", "PADDLE", "FLY", "REVERB", "START", "PRND", "LIFT", "IDLE_S", "POPVOL",
-                              "HEADROOM", "PUNCH", "CRUISE_S", "CRUISE_PCT", "CRUISE_TOL", "BRIGHT" }; enum { NK = 18 };
+                              "HEADROOM", "PUNCH", "CRUISE_S", "CRUISE_PCT", "CRUISE_TOL", "BRIGHT", "FO_LIVE" }; enum { NK = 19 };
   time_t best[NK] = {0}; int val[NK] = {0};
   struct dirent *e; char path[512];
   while ((e = readdir(d))){
@@ -242,7 +248,68 @@ static void read_settings(void){
       case 10: S.idle_s = (int)clampd(val[k], 0, 3600); break; case 11: S.popvol = (int)clampd(val[k], 0, 100); break;
       case 12: S.headroom = (int)clampd(val[k], 0, 12); break; case 13: S.punch = (int)clampd(val[k], 0, 4); break;
       case 14: S.cr_s = (int)clampd(val[k], 0, 60); break; case 15: S.cr_pct = (int)clampd(val[k], 0, 90); break;
-      case 16: S.cr_tol = (int)clampd(val[k], 1, 20); break; case 17: S.bright = (int)clampd(val[k], 0, 3); break; } } }
+      case 16: S.cr_tol = (int)clampd(val[k], 1, 20); break; case 17: S.bright = (int)clampd(val[k], 0, 3); break; case 18: S.fo_live = val[k] ? 1 : 0; break; } } }
+
+/* ------------------------------------------------------------------ Firing Order engines, simulated live
+   ndg_fo_live.cpp is Firing Order itself, built at 32 kHz and at 24 kHz (upstream runs at 96 kHz: too much for the head
+   unit). With NSOUND_FO_LIVE=1 (the default) a Firing Order engine is simulated as it is driven: N Sound's speed, load
+   and spark cut go in, the simulation's exhaust, intake and mechanical sound come out. It starts at 32 kHz; when the
+   synth then uses more than NSOUND_FO_CPU % (45) of a core for three seconds it steps down to 24 kHz, and from there to
+   the loops recorded at build time, for the rest of this run. Env NS_FO_LIVE=0 / 24 / 32 sets where it starts. A build without
+   the upstream source (no -DNS_FO_LIVE) plays the loops. */
+#ifdef NS_FO_LIVE
+void *ndg_fo32_open(int number, char *name, int cap); void ndg_fo32_close(void *h); double ndg_fo32_step(void *h, double rpm, double gas, int cut, int on, int idle, int *bad);
+void *ndg_fo24_open(int number, char *name, int cap); void ndg_fo24_close(void *h); double ndg_fo24_step(void *h, double rpm, double gas, int cut, int on, int idle, int *bad);
+#endif
+#define FL_TAPS 16
+static struct { void *h; int khz, id, cap, inc, ph, bad, hot; double hist[FL_TAPS], e2, dc, fade, cpu; } FL = { .cap = 32 };
+static double fl_fir[6][FL_TAPS];                /* the simulation's rate to 48 kHz: 16-tap windowed sinc, phases in sixths of a sample */
+static void fl_close(void){
+#ifdef NS_FO_LIVE
+  if (FL.h){ if (FL.khz == 32) ndg_fo32_close(FL.h); else ndg_fo24_close(FL.h); }
+#endif
+  FL.h = NULL; FL.khz = 0; FL.hot = 0; }
+/* the loaded Firing Order engine (FO): start, keep or stop its live simulation, as the setting and the CPU allow */
+static void fl_open(void){
+  int w = S.fo_live ? FL.cap : 0;
+  if (FL.h && FL.khz == w && FL.id == FO.id) return;
+  fl_close(); if (!w) return;
+#ifdef NS_FO_LIVE
+  char nm[24] = ""; void *h = NULL;
+  if (FO.ref > 0) h = w == 32 ? ndg_fo32_open(FO.id - FO_BASE, nm, sizeof nm) : ndg_fo24_open(FO.id - FO_BASE, nm, sizeof nm);
+  if (h && strncmp(nm, FO.name, 23)){ if (w == 32) ndg_fo32_close(h); else ndg_fo24_close(h); h = NULL; }   /* the table is from another Firing Order */
+  if (!h){ fprintf(stderr, "Firing Order live: no simulation for engine %d (%s): its recorded loops play\n", FO.id, FO.name); return; }
+  if (fl_fir[0][7] == 0) for (int j = 0; j < 6; j++){ double sum = 0;
+    for (int k = 0; k < FL_TAPS; k++){ double d = k - 7 - j / 6.0, u = (d + 8) / 16.0, c = 0.90;
+      double v = (fabs(d) < 1e-9 ? c : sin(M_PI * c * d) / (M_PI * d)) * (0.42 - 0.5 * cos(2 * M_PI * u) + 0.08 * cos(4 * M_PI * u));
+      fl_fir[j][k] = v; sum += v; }
+    for (int k = 0; k < FL_TAPS; k++) fl_fir[j][k] /= sum; }
+  FL.h = h; FL.khz = w; FL.id = FO.id; FL.inc = w == 32 ? 4 : 3; FL.ph = 0; FL.bad = 0; FL.fade = 0; FL.hot = 0;
+  memset(FL.hist, 0, sizeof FL.hist); FL.dc = 0; FL.e2 = (FO.ref * 0.05) * (FO.ref * 0.05);
+  fprintf(stderr, "Firing Order live: %s simulated at %d kHz\n", FO.name, w);
+#endif
+}
+/* one 48 kHz sample of the live engine. The level follows the law the loops were recorded with (out = level ^ 0.45, full
+   throttle at 70 % of the redline = 1), here from the signal's own level over the last ~0.1 s. */
+static double fl_out(double rpm, double gas, int cut, int on, int idle){
+#ifdef NS_FO_LIVE
+  FL.ph += FL.inc;
+  while (FL.ph >= 6){ FL.ph -= 6; int bad = 0;
+    double x = FL.khz == 32 ? ndg_fo32_step(FL.h, rpm, gas, cut, on, idle, &bad) : ndg_fo24_step(FL.h, rpm, gas, cut, on, idle, &bad);
+    if (bad){ FL.bad = 1; x = 0; }
+    FL.dc += (x - FL.dc) * (2 * M_PI * 12.0 / (1000 * FL.khz)); x -= FL.dc;          /* the pipes' standing pressure is not sound */
+    FL.e2 += (x * x - FL.e2) * (1.0 / (0.12 * 1000 * FL.khz));
+    double env = fmax(sqrt(FL.e2), FO.ref * 0.004);
+    x *= pow(env / FO.ref, 0.45) / env;
+    memmove(FL.hist, FL.hist + 1, (FL_TAPS - 1) * sizeof FL.hist[0]); FL.hist[FL_TAPS - 1] = x; }
+  const double *c = fl_fir[FL.ph]; double y = 0; for (int k = 0; k < FL_TAPS; k++) y += c[k] * FL.hist[k];
+  if (FL.fade < 1){ FL.fade += 1.0 / (0.15 * SR); if (FL.fade > 1) FL.fade = 1; }
+  return y * FL.fade;
+#else
+  (void)rpm; (void)gas; (void)cut; (void)on; (void)idle; return 0;
+#endif
+}
+static double cpu_s(void){ struct timespec t; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 
 static int jnum(const char *b, const char *key, double *v){        /* "key":<number> (first match) */
   char k[32]; snprintf(k, sizeof k, "\"%s\":", key); const char *p = strstr(b, k); if (!p) return 0;
@@ -302,7 +369,7 @@ static void engine_init(int pi){
   if (pi > FO_BASE){                              /* a Firing Order engine: needs the Untested features switch and its table */
     if (!S.untested) snprintf(FO.why, sizeof FO.why, "Firing Order engines are untested: turn on Untested features");
     if (!S.untested || (FO.id != pi && !fo_load(pi))){ fprintf(stderr, "profile %d not played: %s -> %s\n", pi, FO.why, P[FO_DEFAULT].name); pi = FO_DEFAULT; } }
-  if (pi > FO_BASE){ E.p = &FO.prof; E.fo_r = E.fo_l = 0; E.fo_i = 0; } else E.p = &P[pi];
+  if (pi > FO_BASE){ E.p = &FO.prof; E.fo_r = E.fo_l = 0; E.fo_i = 0; fl_open(); } else { E.p = &P[pi]; fl_close(); }
   E.pi = pi;
   for (int g = 0; g < E.p->ngear; g++) E.gk[g] = E.p->redline / E.p->top[g];
   memset(E.dlL, 0, sizeof E.dlL); memset(E.dlR, 0, sizeof E.dlR); E.wgL = E.wgR = 0; E.pw_k = E.pw_n = 0;
@@ -601,7 +668,10 @@ static void sample(double *oL, double *oR){
     int j = 0; while (j < FO.nl - 2 && E.fo_l >= FO.gas[j+1]) j++;
     double tl = clampd((E.fo_l - FO.gas[j]) / (FO.gas[j+1] - FO.gas[j]), 0, 1);
     double v = 0;
-    for (int q = 0; q < 4; q++){
+    if (FL.h && FL.bad){ fprintf(stderr, "Firing Order live: the simulation of %s went wrong: its recorded loops play\n", FO.name); fl_close(); FL.cap = 0; }
+    if (FL.h) v = fl_out(E.fo_r, clampd(E.fo_l, 0, 1), E.cut > 0, E.engine_on,    /* simulated live; at rest it idles by itself */
+                         E.fo_r < p->idle * 1.12 && E.fo_l < 0.03 && E.cut <= 0 && !(E.st_mode == 2 && E.startup > 0.45));
+    else for (int q = 0; q < 4; q++){
       double w = (q & 1 ? tr : 1 - tr) * (q & 2 ? tl : 1 - tl); if (w < 1e-4) continue;
       const fo_loop_t *t = &FO.loop[(j + (q >> 1)) * FO.nr + i + (q & 1)];
       double x = (E.fo_c % (unsigned)t->cyc + E.fo_f) * t->spc; int n = t->n, a = (int)x; double u = x - a; if (a >= n) a -= n;
@@ -788,10 +858,10 @@ static void write_status(const in_t *in, const char *st, double in_age){
   struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
   fprintf(o, "{\"T\":%ld,\"st\":\"%s\",\"pf\":\"%s\",\"pi\":%d,\"rpm\":%.0f,\"g\":%d,\"ng\":%d,\"red\":%.0f,\"ld\":%.2f,\"ov\":%.2f,\"thr\":%.2f,"
              "\"spd\":%.1f,\"tq\":%.1f,\"ap\":%d,\"brk\":%d,\"rgl\":%d,\"hold\":%.1f,\"vol\":%d,\"fly\":%d,\"rv\":%d,\"pops\":%d,\"pk\":%.2f,\"nshift\":%ld,\"npop\":%ld,"
-             "\"in_age\":%.1f,\"on\":%d,\"prnd\":%d,\"start\":%d,\"lift\":%d,\"cr\":%.2f,\"ev\":\"%s\"}\n",
+             "\"in_age\":%.1f,\"on\":%d,\"prnd\":%d,\"start\":%d,\"lift\":%d,\"cr\":%.2f,\"fo\":%d,\"live\":%d,\"cpu\":%.0f,\"ev\":\"%s\"}\n",
           (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, st, E.p->name, E.pi, E.rpm, E.p->synth ? 0 : (E.neutral ? 0 : E.gear), E.p->ngear, E.p->redline,
           E.load, E.ovr, E.thr, E.spd, E.tq, in->ap, E.brk, in->rgl, E.hold > 0 ? E.hold : 0, S.vol, S.fly, S.reverb, S.pops, E.pk, E.nshift, E.npop,
-          in_age, E.engine_on, E.prnd, S.start, S.lift, E.cr_g > 0 ? E.cr_g : 1, E.ev);
+          in_age, E.engine_on, E.prnd, S.start, S.lift, E.cr_g > 0 ? E.cr_g : 1, E.p->fo, FL.h ? FL.khz : 0, FL.cpu * 100, E.ev);
   fclose(o); rename(tmp, p_status); E.pk = 0; }
 
 /* real-time loop: live feed / demo / tone */
@@ -810,6 +880,7 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
           S.headroom, S.punch, S.bright, S.cr_s, S.cr_pct, S.cr_tol);
   int16_t buf[BLK * 2]; in_t in = { .ap = -1, .brk = -1, .rgl = -1, .prnd = -1 }; double T = -1, lastT = -1, lastTchg = now_s(), t0 = now_s();
   double nset = 0, nstat = 0, nin = 0; long nblk = 0; double fade_out = -1; int last = 0;   /* fade_out >= 0: stopping */
+  double nwd = 1, wd_c = cpu_s(), wd_w = now_s(); int cpu_env = getenv("NS_FO_CPU") ? atoi(getenv("NS_FO_CPU")) : 0, cpu_max = 45;   /* NS_FO_CPU: tests */
   for (;;){
     double t = (double)nblk * BLK / SR;
     if (t >= nset){ int ou = S.untested; read_settings();   /* a new engine, or the Untested features switch changed under a Firing Order pick */
@@ -818,7 +889,13 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
         if ((o->fo || E.p->fo) && !o->synth && !E.p->synth) r = E.p->idle + clampd((r - o->idle) / (o->limiter - o->idle), 0, 1) * (E.p->limiter - E.p->idle);   /* a Firing Order engine: the same place on the new rev range */
         E.rpm = r;
         E.gear = g; if (E.gear > E.p->ngear) E.gear = E.p->ngear; ev(E.pi == S.prof ? "profile" : "profile: engine not available, see the log"); }
+      else if (E.p->fo) fl_open();                                        /* live simulation switched on or off */
       nset = t + 0.5; }
+    if (t >= nwd){ double c = cpu_s(), w = now_s(); cpu_max = cpu_env > 0 ? cpu_env : S.fo_cpu; FL.cpu = w > wd_w ? (c - wd_c) / (w - wd_w) : 0; wd_c = c; wd_w = w; nwd = t + 1;
+      FL.hot = FL.h && FL.cpu * 100 > cpu_max ? FL.hot + 1 : 0;
+      if (FL.hot >= 3){ int was = FL.khz; FL.cap = was == 32 ? 24 : 0;       /* too heavy for this head unit: a lighter way, for the rest of this run */
+        fprintf(stderr, "Firing Order live: %d kHz takes %.0f %% of a core (limit %d): %s\n", was, FL.cpu * 100, cpu_max, FL.cap ? "down to 24 kHz" : "the recorded loops play");
+        fl_open(); ev(FL.cap ? "live engine: lighter simulation" : "live engine too heavy: recorded loops"); } }
     if (mode == 0 && t >= nin){ in_t x = in; if (read_fast(&x, &T)){ in = x; if (T != lastT){ lastT = T; lastTchg = now_s(); } } nin = t + 0.02;
       in.fresh = now_s() - lastTchg < 1.5; }
     if (mode == 1) demo_input(t, &in);
@@ -839,9 +916,9 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
     if (put_block(buf, BLK) < 0) return 3;                 /* aplay gone */
     nblk++;
     if (t >= nsum){ nsum = t + 10; time_t tt = time(NULL); struct tm tm; localtime_r(&tt, &tm);
-      fprintf(stderr, "%02d:%02d:%02d sum: lag %.2f blk %ld/%.1fs | st %s fresh %d in_age %.1f | spd %.1f ap %d brk %d rgl %d tq %.1f | rpm %.0f gear %d load %.2f ovr %.2f on %d | prof %d vol %d fly %d | pops %ld shifts %ld\n",
+      fprintf(stderr, "%02d:%02d:%02d sum: lag %.2f blk %ld/%.1fs | st %s fresh %d in_age %.1f | spd %.1f ap %d brk %d rgl %d tq %.1f | rpm %.0f gear %d load %.2f ovr %.2f on %d | prof %d vol %d fly %d | pops %ld shifts %ld | cpu %.0f%% live %d\n",
               tm.tm_hour, tm.tm_min, tm.tm_sec, (now_s() - t0) - t, g_nblocked, g_blocked_s, mode ? "demo/tone" : (!in.fresh ? "no-data" : (E.engine_on ? "run" : "auto-stop")), in.fresh, now_s() - lastTchg,
-              in.spd, in.ap, in.brk, in.rgl, in.tq, E.rpm, E.gear, E.load, E.ovr, E.engine_on, S.prof, S.vol, S.fly, E.npop, E.nshift); }
+              in.spd, in.ap, in.brk, in.rgl, in.tq, E.rpm, E.gear, E.load, E.ovr, E.engine_on, S.prof, S.vol, S.fly, E.npop, E.nshift, FL.cpu * 100, FL.h ? FL.khz : 0); }
     if (t >= nstat){ write_status(&in, mode == 1 ? "demo" : (mode == 2 ? "tone" : (!in.fresh ? "no-data" : (E.engine_on ? "run" : "auto-stop"))), now_s() - lastTchg); nstat = t + 0.2; }
     if (last) break;
     double ahead = t - (now_s() - t0); if (ahead > ahead_max) usleep((useconds_t)((ahead - (ahead_max - 0.05)) * 1e6));   /* /dev/null etc. */
@@ -904,6 +981,7 @@ int main(int argc, char **argv){
   if (getenv("NS_CHOICES")) p_choices = getenv("NS_CHOICES");
   else if (argc >= 2 && !strcmp(argv[1], "render")) p_choices = NULL;     /* offline renders never read the host's tap dir */
   if (!(argc >= 2 && !strcmp(argv[1], "render"))) rs ^= (uint32_t)getpid() * 2654435761u;   /* renders are reproducible */
+  if (getenv("NS_FO_LIVE")){ int w = atoi(getenv("NS_FO_LIVE")); FL.cap = w == 24 ? 24 : (w == 32 || w == 1 ? 32 : 0); }
   if (getenv("NS_FO")) p_fo = getenv("NS_FO");
   else { ssize_t n = readlink("/proc/self/exe", p_fo_buf, sizeof p_fo_buf - 32); char *sl = n > 0 ? (p_fo_buf[n] = 0, strrchr(p_fo_buf, '/')) : NULL;
     if (sl){ strcpy(sl + 1, "ndg_nsound_fo.bin"); p_fo = p_fo_buf; } }
@@ -911,9 +989,16 @@ int main(int argc, char **argv){
     static fo_ent_t ent[64]; char src[64] = ""; int n = fo_dir(ent, 64, src);        /* Firing Order engines, if their table file is here */
     for (int i = 0; i < n; i++){ ent[i].name[23] = 0; ent[i].desc[63] = 0; printf("%d\t%s\t%s (%s)\n", (int)ent[i].id, ent[i].name, ent[i].desc, src); }
     return 0; }
+  if (argc >= 2 && !strcmp(argv[1], "live")){                               /* can this build simulate Firing Order engines live? */
+#ifdef NS_FO_LIVE
+    puts("live 32 24"); return 0;
+#else
+    puts("loops only"); return 1;
+#endif
+  }
   if (argc >= 2 && !strcmp(argv[1], "run")) return realtime(0, 0);
   if (argc >= 2 && !strcmp(argv[1], "demo")) return realtime(1, argc >= 3 ? atof(argv[2]) : demo_len());
   if (argc >= 2 && !strcmp(argv[1], "tone")) return realtime(2, argc >= 3 ? atof(argv[2]) : 4);
   if (argc >= 4 && !strcmp(argv[1], "render")) return render(argv[2], argv[3], argc >= 5 ? atoi(argv[4]) : -1);
-  fprintf(stderr, "usage: %s run | demo [secs] | tone [secs] | render <trace.tsv|demo> <out.wav> [profile] | list\n", argv[0]);
+  fprintf(stderr, "usage: %s run | demo [secs] | tone [secs] | render <trace.tsv|demo> <out.wav> [profile] | list | live\n", argv[0]);
   return 2; }

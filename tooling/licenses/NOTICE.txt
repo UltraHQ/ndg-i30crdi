@@ -20,6 +20,10 @@ Bundled third-party programs keep their own licences:
   same ioniq5-mods / addioCable sources. It contains Opus 1.6.1 (https://opus-codec.org/, BSD 3-clause; copyright
   Xiph.Org Foundation, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark
   Borgerding, Erik de Castro Lopo and others; see COPYING in the opus-1.6.1 release tarball).
+- Firing Order (inside bin/ndg_nsound, when bin/ndg_nsound_fo.LICENSE.txt is present; bin/ndg_nsound_fo.bin holds
+  recordings of it) - MIT licence, by Meenic, https://github.com/Meenic/firing-order. The licence text with its
+  copyright notice is bin/ndg_nsound_fo.LICENSE.txt. Built from the upstream source at a pinned commit, with only its
+  simulation rate changed (modules/n-sound/fetch_firing_order.sh and build_nsound.sh in the NDG repository).
 
 To get the exact source of any GPL binary on this stick, see the repository above, or ask the maintainer through
 its issue tracker.
