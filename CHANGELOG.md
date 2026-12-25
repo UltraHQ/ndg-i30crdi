@@ -22,9 +22,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
 - **Less tied to one firmware build.** The Bluetooth bridge now finds what it needs by symbol instead of fixed addresses
   (one build covers 260128 / 260319 / 260820), and the new **260820** image — shared by the Inster, Ioniq 5, Sportage and
-  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). And when a build isn't in the
-  table at all, the Android Auto helper and the cluster muting now fall back on their own to a path that derives what they
-  need at run time — automatic, no switch; it can only improve the chances of connecting, never make them worse.
+  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). And the Android Auto helper now
+  works out everything it needs at run time on every build — the wireless start and the first-use-notice skip, auto-open
+  and navigation priority too — and the cluster muting does the same, with the tested per-build table kept only as a
+  safety net. Automatic, no switch; recognised cars match the table exactly, and on a firmware we've never seen the
+  run-time start-up controls are new (not yet car-tested).
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
@@ -150,7 +152,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   recognise the `AppProjection` build, it now falls back on its own — it finds what the wireless start needs at run time
   (the controller from its type information, the start slot by name, the structure layout checked against the head-unit
   library's own symbols) and refuses by itself if anything does not match. This only helps: a build in the table is driven
-  exactly as before. The first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth
+  exactly as before. The first-use notice, auto-open and navigation priority are now resolved at run time as well (see
+  Changed below; new and not yet car-tested on a firmware the table does not know). The Bluetooth
   bridge is tried on an unlisted `vbtd-51` behind "Untested features": it finds what it needs by symbol name, byte-checks
   the receive handler and stops unless that validates. It does not check the layout of vbtd's connection table, which is
   the same on the three builds compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply
@@ -229,12 +232,16 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **A new firmware now says so clearly.** When a build's `libreceiver-lib` / `liblinux-head-unit` is not one of the
   validated set, the Android Auto EV model and cluster turn-by-turn already refuse to touch it — the hub now says this is
   a *new firmware build* and shows its hash to report, instead of a bare "differs" line.
-- **The Android Auto native helper's generic mode is now an automatic fallback.** The helper normally patches
-  `AppProjection` from a per-build address table; when the build is not in the table, it now derives what it needs from
-  the app's own C++ type information at run time (wireless start only; `native.log` shows "GENERIC mode") instead of
-  giving up. No switch — a recognised build is still driven from the table exactly as before, so this can only improve
-  the chances of connecting. `AA_NATIVE_GENERIC=1` is now a developer knob that forces the generic path on a recognised
-  build too, to exercise it on a known car.
+- **The Android Auto native helper now works everything out at run time, on every build.** It derives the controller from
+  `AppProjection`'s own C++ type information, invokes the start slot by name, and now resolves the three start-up controls
+  too — the first-use-notice skip, auto-open and navigation priority — by anchoring on the app's own strings
+  (`APP_PROJECTION_AA_INITPOPUP_SHOW` and the two `CAAPCtrlBase` function-info strings) and walking their code references,
+  the same work our disassembler does, in-process. The per-build address table is kept only as a per-control safety net:
+  on a recognised build the run-time result is checked against it and the tested table wins any disagreement, so those
+  cars behave exactly as before. On a firmware the table does not know, the start-up controls are new and **not yet
+  car-tested** (auto-open's state gating needs a known build; without it auto-open fires shortly after the phone
+  connects). `native.log` shows "generic" and the resolved addresses. `AA_NATIVE_GENERIC=1` is no longer needed for full
+  function — it is only a developer knob that ignores the table entirely to exercise the pure run-time path.
 - **navi_mute's firmware-agnostic path is now an automatic fallback too.** navi_mute normally finds the car's navigation
   D-Bus call through a per-firmware address table (one entry per build). When the AppNavi build has no table entry, it now
   falls back to an A/B path that finds the Qt D-Bus `call` GOT slot from its resolved address and hooks it, then drops

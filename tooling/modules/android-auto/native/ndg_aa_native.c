@@ -129,13 +129,19 @@ static const appfw_t APPFW[] = {
       0x436958 },
 };
 #define NAPPFW ((int)(sizeof APPFW / sizeof APPFW[0]))
-/* Generic mode (an AppProjection no entry matches): the wireless start needs only the CAAPCtrl vtable (derived from its
-   typeinfo, then every instance's Qt className is checked), Qt's invokeMethod by slot NAME (returns false if the slot does not
-   exist) and liblinux-head-unit's exported symbols. DeviceManager / CAndroidAutoInterface have no vtables, so the member
-   offsets it reads / writes (DeviceManager +0x70/+0x74/+0x79, CAndroidAutoMain +0x80160) are checked in the library's
-   own exported code instead; CAAPCtrl+0x70 is only read (NULL = start needed). The notice patch,
-   auto-open and navigation priority need per-firmware code addresses and are refused. UNTESTED on a car. */
-static const appfw_t FW_GENERIC = { "generic", 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0,  NULL,  0 };
+/* Generic mode is the PRIMARY path for every build (recognised or not): the CAAPCtrl vtable is derived from its typeinfo
+   (then every instance's Qt className is checked), Qt's invokeMethod is by slot NAME, and liblinux-head-unit's symbols are
+   resolved at run time. DeviceManager / CAndroidAutoInterface have no vtables, so the member offsets it reads / writes
+   (DeviceManager +0x70/+0x74/+0x79, CAndroidAutoMain +0x80160) are checked in the library's own exported code; CAAPCtrl+0x70
+   is only read (NULL = start needed). The three start-up controls are now resolved generically too (gen_resolve_notice /
+   gen_resolve_navfocus): each anchors on a .rodata string the shim finds (APP_PROJECTION_AA_INITPOPUP_SHOW and the two
+   CAAPCtrlBase Q_FUNC_INFO strings), walks its RIP-relative code xrefs and disambiguates by the local instruction shape -
+   the same work rootfs_disasm does, in-process. The auto-open STATE singleton has no string anchor, so it comes from the
+   table when the build is recognised, else auto-open degrades to fire-on-session. FW_GENERIC is filled per build in pick_fw;
+   where a generic resolver fails (or, on a recognised build, disagrees with the car-validated table) the table value for that
+   control is used instead (per-control "pinned auto-fallback"). AA_NATIVE_GENERIC is no longer needed for full function - it
+   is only a debug knob that ignores the table entirely. The generic start-up controls are UNTESTED on a car. */
+static appfw_t FW_GENERIC = { "generic", 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0,  NULL,  0 };
 #define FW_IS_GENERIC (FW == &FW_GENERIC)
 static const appfw_t *FW;                 /* the matched entry (NULL = unknown AppProjection: only 'status') */
 static uintptr_t CAAP_VT_RVA, LHU_VT_RVA; /* resolved (table or derived) */
@@ -261,9 +267,84 @@ static uintptr_t derive_vt(const char *nm, const seg *S, int N) {   /* absolute 
    unique. On 260128 this gives 0x432AD8 (checked against the table). Returns the RVA, 0 = refused. */
 static uintptr_t derive_caap_vt(void) { uintptr_t v = derive_vt("8CAAPCtrl", APPSEG, NAPPSEG); return v ? v - BASE_APP : 0; }
 
-/* AA_NATIVE_GENERIC (default 0): force the firmware-agnostic GENERIC mode even on a recognised build (developer
-   knob, to exercise the path on a known car). The automatic fallback to generic on an UNRECOGNISED build is not
-   gated on this - a build the table does not list drops to generic on its own (see pick_fw). Read from
+/* ---------- generic start-up-control resolution (no per-firmware table) ----------
+ * Each control anchors on a .rodata string the shim finds, walks its RIP-relative code xrefs and disambiguates by the
+ * local instruction shape. Fills FW_GENERIC so generic mode gains notice / nav-focus on any build. The auto-open state
+ * singleton has no string anchor, so it is left to the table (pick_fw) and auto-open degrades without it. */
+static uintptr_t call_got(uintptr_t call_rva);      /* defined with the navfocus code below */
+static int gen_resolve_navfocus(void);              /* defined after the NF_* prologues below */
+
+static uintptr_t gen_find_str(const char *s) {      /* unique NUL-preceded read-only occurrence; RVA, 0 = not unique.
+                                                       .rodata may share the R-X PT_LOAD, so skip only WRITABLE segs (as derive_vt). */
+    size_t nl = strlen(s) + 1; uintptr_t hit = 0; int n = 0;
+    for (int i = 0; i < NAPPSEG; i++) {
+        if (APPSEG[i].w) continue;
+        const char *lo = (const char *)APPSEG[i].lo, *hi = (const char *)APPSEG[i].hi, *p = lo;
+        while ((p = memmem(p, hi - p, s, nl)) != NULL) { if (p > lo && p[-1] == 0) { hit = (uintptr_t)p; n++; } p++; }
+    }
+    return n == 1 ? hit - BASE_APP : 0;
+}
+/* code RVAs of `48 8d <modrm> <rel32>` (lea rdi=0x3d, rsi=0x35) whose rip target == str_rva; returns count seen */
+static int gen_lea_xrefs(uintptr_t str_rva, uint8_t modrm, uintptr_t *out, int max) {
+    int n = 0;
+    for (int i = 0; i < NAPPSEG; i++) {
+        if (!APPSEG[i].x) continue;
+        const uint8_t *lo = (const uint8_t *)APPSEG[i].lo, *hi = (const uint8_t *)APPSEG[i].hi;
+        for (const uint8_t *p = lo; p + 7 <= hi; p++) {
+            if (p[0] != 0x48 || p[1] != 0x8d || p[2] != modrm) continue;
+            int32_t d; memcpy(&d, p + 3, 4);
+            if (((uintptr_t)p - BASE_APP) + 7 + (intptr_t)d == str_rva) { if (n < max) out[n] = (uintptr_t)p - BASE_APP; n++; }
+        }
+    }
+    return n;
+}
+/* nearest function prologue (pro[0..pn)) at or before rva, within `back` bytes; 0 = none */
+static uintptr_t gen_fn_start(uintptr_t rva, const uint8_t *pro, size_t pn, uintptr_t back) {
+    uint8_t b[16]; if (pn > sizeof b) return 0;
+    for (uintptr_t off = 0; off <= back && off <= rva; off++) {
+        if (sread(BASE_APP + rva - off, b, pn)) continue;
+        if (!memcmp(b, pro, pn)) return rva - off;
+    }
+    return 0;
+}
+/* call sites (e8) in [fn,end) whose PLT->GOT slot currently holds `want`; sets *got to that slot RVA. Returns count. */
+static int gen_scan_snfc(uintptr_t fn, uintptr_t end, uintptr_t want, uintptr_t *got, uintptr_t *sites, int max) {
+    int n = 0;
+    for (uintptr_t a = fn; a + 5 <= end; a++) {
+        uint8_t op; if (sread(BASE_APP + a, &op, 1) || op != 0xe8) continue;
+        uintptr_t g = call_got(a); if (!g || rq(BASE_APP + g) != want) continue;
+        if (got) *got = g; if (sites && n < max) sites[n] = a; n++;
+    }
+    return n;
+}
+/* notice: lea rdi -> APP_PROJECTION_AA_INITPOPUP_SHOW, then (uniquely) call; mov r12d,eax; ...; cmp r12d,imm8(1|7f); jne near */
+static int gen_resolve_notice(void) {
+    uintptr_t key = gen_find_str("APP_PROJECTION_AA_INITPOPUP_SHOW");
+    if (!key) return -1;
+    uintptr_t cand[16]; int nc = gen_lea_xrefs(key, 0x3d, cand, 16); if (nc > 16) nc = 16;
+    uintptr_t lea = 0, ncall = 0, ncmp = 0; int hits = 0;
+    for (int i = 0; i < nc; i++) {
+        uintptr_t L = cand[i], c = 0, m = 0; uint8_t b[8];
+        for (uintptr_t a = L; a + 8 <= L + 0x60; a++) {       /* call (e8) then mov r12d,eax (41 89 c4) */
+            if (sread(BASE_APP + a, b, 8)) continue;
+            if (b[0] == 0xe8 && b[5] == 0x41 && b[6] == 0x89 && b[7] == 0xc4) { c = a; break; }
+        }
+        if (!c) continue;
+        for (uintptr_t a = c + 8; a + 6 <= c + 0x40; a++) {   /* cmp r12d,imm8 (41 83 fc imm) ; jne near (0f 85) */
+            if (sread(BASE_APP + a, b, 6)) continue;
+            if (b[0] == 0x41 && b[1] == 0x83 && b[2] == 0xfc && (b[3] == 0x01 || b[3] == 0x7f) && b[4] == 0x0f && b[5] == 0x85) { m = a; break; }
+        }
+        if (!m) continue;
+        lea = L; ncall = c; ncmp = m; hits++;
+    }
+    if (hits != 1) { lg("generic notice: %d of %d INITPOPUP lea sites fit the read/cmp shape (need 1)", hits, nc); return -2; }
+    FW_GENERIC.n_key = key; FW_GENERIC.n_lea = lea; FW_GENERIC.n_call = ncall; FW_GENERIC.n_cmp = ncmp;
+    return 0;
+}
+
+/* AA_NATIVE_GENERIC (default 0): DEBUG knob only. Generic is already the primary path for every build and resolves the
+   start-up controls on its own, so this is NOT needed for full function. When set, pick_fw ignores the firmware table
+   entirely (no per-control fallback), to exercise the pure-generic resolution on a known car. Read from
    /tmp/.ndg_settings.conf; env AA_NATIVE_GENERIC overrides for host tests. */
 static int force_generic(void) {
     static int v = -1; if (v >= 0) return v;
@@ -275,39 +356,64 @@ static int force_generic(void) {
     return v = gen;
 }
 
-/* pick the table entry and resolve the vtable; 0 = OK */
+/* resolve the vtable and fill FW_GENERIC (the primary path for every build); the table is a per-control safety net. 0 = OK */
 static int pick_fw(void) {
     static const uint8_t PRO[] = { 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x89, 0xfb };   /* onStartAAPInterface */
-    int forced = force_generic();
-    if (forced) lg("AA_NATIVE_GENERIC=1: forcing GENERIC mode on this build for testing - the firmware table is ignored");
-#ifdef NDG_FORCE_GENERIC   /* test builds only: exercise the generic mode on a known firmware */
-    for (int f = NAPPFW; f < NAPPFW && !FW; f++) {
-#else
-    for (int f = 0; !forced && f < NAPPFW && !FW; f++) {
-#endif
+    int forced = force_generic();   /* debug: ignore the table entirely (pure generic); never required for full function */
+    const appfw_t *tbl = NULL;
+#ifndef NDG_FORCE_GENERIC
+    for (int f = 0; !forced && f < NAPPFW && !tbl; f++) {
         uint8_t b[sizeof PRO];
         if (sread(BASE_APP + APPFW[f].onstart, b, sizeof b) || memcmp(b, PRO, sizeof b)) continue;
         if (str_at(APPFW[f].onstart_str, "void CAAPCtrl::onStartAAPInterface()")) continue;
-        FW = &APPFW[f];
+        tbl = &APPFW[f];
     }
+#endif
     uintptr_t d = derive_caap_vt();
-    if (!FW) {
-        static const char qfi[] = "void CAAPCtrl::onStartAAPInterface()"; int have = 0;
-        for (int i = 0; i < NAPPSEG && !have; i++)
-            if (!APPSEG[i].w && memmem((const void *)APPSEG[i].lo, APPSEG[i].hi - APPSEG[i].lo, qfi, sizeof qfi)) have = 1;
-        if (!d || !have) { lg("LANDMARK FAIL: %s and the generic mode could not resolve (CAAPCtrl vtable %s, slot string %s) -> only 'status'",
-                              forced ? "AA_NATIVE_GENERIC forced generic" : "AppProjection matches no known firmware",
-                              d ? "derived" : "NOT derived", have ? "present" : "ABSENT"); return -1; }
-        FW = &FW_GENERIC; CAAP_VT_RVA = d;
-        lg("%s -> GENERIC mode: CAAPCtrl vtable %#lx derived from its typeinfo; wireless start only (notice / auto-open / navigation priority refused)",
-           forced ? "AA_NATIVE_GENERIC=1 forced" : "AppProjection firmware not in the table (automatic fallback)", (unsigned long)d);
-        return 0;
+    static const char qfi[] = "void CAAPCtrl::onStartAAPInterface()"; int have = 0;
+    for (int i = 0; i < NAPPSEG && !have; i++)
+        if (!APPSEG[i].w && memmem((const void *)APPSEG[i].lo, APPSEG[i].hi - APPSEG[i].lo, qfi, sizeof qfi)) have = 1;
+    uintptr_t vt = d;
+    if (tbl && tbl->caap_vt) {
+        if (!d) vt = tbl->caap_vt;
+        else if (d != tbl->caap_vt) { lg("generic: derived CAAPCtrl vtable %#lx != table %s %#lx -> using the table", (unsigned long)d, tbl->name, (unsigned long)tbl->caap_vt); vt = tbl->caap_vt; }
     }
-    if (FW->caap_vt && d && d != FW->caap_vt) { lg("LANDMARK FAIL: derived CAAPCtrl vtable %#lx != table %#lx", (unsigned long)d, (unsigned long)FW->caap_vt); return -2; }
-    CAAP_VT_RVA = FW->caap_vt ? FW->caap_vt : d;
-    if (!CAAP_VT_RVA) return -2;
-    lg("AppProjection firmware %s: onStartAAPInterface %#lx, CAAPCtrl vtable %#lx (%s)", FW->name, (unsigned long)FW->onstart,
-       (unsigned long)CAAP_VT_RVA, FW->caap_vt ? (d ? "table, derived agrees" : "table; derivation refused") : "derived");
+    if (!vt || !have) { lg("LANDMARK FAIL: CAAPCtrl vtable %s, onStart string %s -> only 'status'", vt ? "resolved" : "NOT resolved", have ? "present" : "ABSENT"); return -1; }
+
+    memset(&FW_GENERIC, 0, sizeof FW_GENERIC);
+    FW_GENERIC.name = tbl ? "generic (table fallback available)" : "generic";
+    FW = &FW_GENERIC; CAAP_VT_RVA = vt;
+    FW_GENERIC.caap_vt = (tbl && tbl->caap_vt) ? tbl->caap_vt : 0;
+    if (tbl) { FW_GENERIC.onstart = tbl->onstart; FW_GENERIC.onstart_str = tbl->onstart_str; FW_GENERIC.lhu_vt = tbl->lhu_vt;
+               FW_GENERIC.g_ptr = tbl->g_ptr; FW_GENERIC.g_ldr = tbl->g_ldr; }   /* auto-open state singleton: table-only (no string anchor) */
+
+    /* notice: resolve generically; on a recognised build, if generic fails or disagrees, fall back to the car-validated table */
+    int rn = gen_resolve_notice(), notice_tbl = 0;
+    if (tbl && (rn || FW_GENERIC.n_lea != tbl->n_lea || FW_GENERIC.n_cmp != tbl->n_cmp)) {
+        if (!rn) lg("generic notice %#lx/%#lx != table %s %#lx/%#lx -> using the table", (unsigned long)FW_GENERIC.n_lea, (unsigned long)FW_GENERIC.n_cmp, tbl->name, (unsigned long)tbl->n_lea, (unsigned long)tbl->n_cmp);
+        FW_GENERIC.n_lea = tbl->n_lea; FW_GENERIC.n_call = tbl->n_call; FW_GENERIC.n_cmp = tbl->n_cmp; FW_GENERIC.n_key = tbl->n_key;
+        FW_GENERIC.n_call_pat = tbl->n_call_pat; FW_GENERIC.n_cmp_pat = tbl->n_cmp_pat; notice_tbl = 1;
+    }
+    /* nav-focus: same posture */
+    int rf = gen_resolve_navfocus(), nf_tbl = 0;
+    if (tbl && (rf || FW_GENERIC.r_fn != tbl->r_fn || FW_GENERIC.f_fn != tbl->f_fn || FW_GENERIC.snfc_got != tbl->snfc_got)) {
+        if (!rf) lg("generic navfocus r_fn %#lx f_fn %#lx snfc %#lx != table %s -> using the table", (unsigned long)FW_GENERIC.r_fn, (unsigned long)FW_GENERIC.f_fn, (unsigned long)FW_GENERIC.snfc_got, tbl->name);
+        FW_GENERIC.r_fn = tbl->r_fn; FW_GENERIC.r_body = tbl->r_body; FW_GENERIC.r_proj = tbl->r_proj; FW_GENERIC.r_str = tbl->r_str;
+        FW_GENERIC.r_body_pat = tbl->r_body_pat; FW_GENERIC.r_proj_pat = tbl->r_proj_pat;
+        FW_GENERIC.f_fn = tbl->f_fn; FW_GENERIC.f_body = tbl->f_body; FW_GENERIC.f_str = tbl->f_str; FW_GENERIC.f_body_pat = tbl->f_body_pat;
+        FW_GENERIC.snfc_got = tbl->snfc_got; nf_tbl = 1;
+    }
+    if (tbl)
+        lg("generic vs table %s: notice %s (n_lea %#lx cmp %#lx), navfocus %s (r_fn %#lx f_fn %#lx snfc %#lx)",
+           tbl->name, rn ? "generic FAILED->table" : (notice_tbl ? "DIFFER->table" : "AGREE"),
+           (unsigned long)FW_GENERIC.n_lea, (unsigned long)FW_GENERIC.n_cmp,
+           rf ? "generic FAILED->table" : (nf_tbl ? "DIFFER->table" : "AGREE"),
+           (unsigned long)FW_GENERIC.r_fn, (unsigned long)FW_GENERIC.f_fn, (unsigned long)FW_GENERIC.snfc_got);
+    lg("AppProjection %s: CAAPCtrl vtable %#lx (%s); notice %s, navfocus %s, auto-open state %s%s",
+       FW_GENERIC.name, (unsigned long)vt, (tbl && tbl->caap_vt) ? (d == tbl->caap_vt ? "derived=table" : "table") : "derived",
+       FW_GENERIC.n_cmp ? (notice_tbl ? "table" : "generic") : "unavailable",
+       FW_GENERIC.r_fn ? (nf_tbl ? "table" : "generic") : "unavailable",
+       FW_GENERIC.g_ptr ? "table" : "degraded (fire-on-session)", forced ? " [AA_NATIVE_GENERIC debug: table ignored]" : "");
     return 0;
 }
 
@@ -1072,12 +1178,16 @@ static void cmd_density(int want) {
    @0x7D910 cmp r12d,imm8 ; jne ; (context). Both rip-relative operands must land on the table's singleton / key. */
 static int aa_landmarks(void) {
     uint8_t v = 0;
-    if (FW_IS_GENERIC) return -10;   /* no per-firmware addresses */
-    if (pat(FW->g_ldr, "48 8b 1d ?? ?? ?? ??") || rip_target(FW->g_ldr, 3, 7) != FW->g_ptr) return -1;
+    if (!FW->n_cmp || !FW->n_key) return -10;   /* notice not resolved (generic failed and no table) */
     if (pat(FW->n_lea, "48 8d 3d ?? ?? ?? ??") || rip_target(FW->n_lea, 3, 7) != FW->n_key) return -2;
-    if (pat(FW->n_call, FW->n_call_pat)) return -3;
-    if (pat(FW->n_cmp, FW->n_cmp_pat) || sread(BASE_APP + FW->n_cmp + 3, &v, 1) || !(v == 0x01 || v == 0x7f)) return -4;
+    if (FW->n_call_pat && pat(FW->n_call, FW->n_call_pat)) return -3;   /* strict call pattern only for a table build */
+    if (pat(FW->n_cmp, FW->n_cmp_pat ? FW->n_cmp_pat : "41 83 fc ?? 0f 85") || sread(BASE_APP + FW->n_cmp + 3, &v, 1) || !(v == 0x01 || v == 0x7f)) return -4;
     if (str_at(FW->n_key, "APP_PROJECTION_AA_INITPOPUP_SHOW")) return -5;
+    /* auto-open state singleton is optional: validate when present (table), but never refuse the notice for it */
+    if (FW->g_ldr && FW->g_ptr && (pat(FW->g_ldr, "48 8b 1d ?? ?? ?? ??") || rip_target(FW->g_ldr, 3, 7) != FW->g_ptr)) {
+        lg("notice: state singleton landmark mismatch -> auto-open state disabled (notice/navfocus unaffected)");
+        FW_GENERIC.g_ldr = 0; FW_GENERIC.g_ptr = 0;
+    }
     return 0;
 }
 static uint8_t *aa_global(void) {   /* the singleton is created once and never freed while AppProjection runs */
@@ -1164,6 +1274,16 @@ static void *watch_thread(void *u) {
         if (!e && e0) lg("aawatch: phone session down%s", fired ? "" : " (auto-open never fired in this session)");
         e0 = e;
         if (e && !fired && AUTOOPEN) {
+            int have_state = aa_global() != NULL;   /* no state singleton (generic, no table) -> degrade to fire-on-session */
+            if (!have_state) {
+                if (now - t_sess >= OPEN_DELAY + 2) {
+                    lg("autoopen: no state singleton on this build -> asking the factory to show AA %lds after session up (no state gating)", (long)(now - t_sess));
+                    invoke_videochange(); fired = 1;
+                }
+                if (!AUTOOPEN && !WATCH_ON) break;
+                usleep(500000);
+                continue;
+            }
             if (s.en == 1 && !t_en) t_en = now;
             int grace = t_en && now - t_en >= OPEN_DELAY;
             if (s.fg == 1 && !fg_at_start) { lg("autoopen: AA came to the front by itself (factory path) - nothing to do"); fired = 1; }
@@ -1228,6 +1348,32 @@ static uintptr_t call_got(uintptr_t call_rva) {   /* call rel32 -> PLT `jmp *[ri
     if (!plt || pat(plt, "ff 25 ?? ?? ?? ??")) return 0;
     return rip_target(plt, 2, 6);
 }
+/* nav-focus (generic): the two CAAPCtrlBase Q_FUNC_INFO strings anchor the route / focus functions (nearest preceding
+ * prologue); the GOT slot is the one their bodies call that currently holds CAndroidAutoInterface::sendNaviFocusChange
+ * (dlsym). Fills FW_GENERIC r_fn/r_str/f_fn/f_str/snfc_got; r_body/r_proj/f_body stay 0 (nf_landmarks scans the bodies). */
+static int gen_resolve_navfocus(void) {
+    void *lh = dlopen("liblinux-head-unit.so", RTLD_NOW | RTLD_NOLOAD);
+    uintptr_t snfc = lh ? (uintptr_t)dlsym(lh, "_ZN21CAndroidAutoInterface19sendNaviFocusChangeEi") : 0;
+    if (!snfc) { lg("generic navfocus: sendNaviFocusChange symbol absent"); return -1; }
+    uintptr_t rstr = gen_find_str("void CAAPCtrlBase::onNaviRouteGuideApplication(int)");
+    uintptr_t fstr = gen_find_str("void CAAPCtrlBase::onCBNaviFocusChange(bool)");
+    if (!rstr || !fstr) { lg("generic navfocus: Q_FUNC_INFO string not unique (r=%#lx f=%#lx)", (unsigned long)rstr, (unsigned long)fstr); return -2; }
+    uintptr_t rx[16], fx[16];
+    int nrx = gen_lea_xrefs(rstr, 0x35, rx, 16), nfx = gen_lea_xrefs(fstr, 0x35, fx, 16);
+    if (nrx > 16) nrx = 16; if (nfx > 16) nfx = 16;
+    uintptr_t rfn = 0, ffn = 0, got = 0, g2 = 0, s[8];
+    for (int i = 0; i < nrx && !rfn; i++) {
+        uintptr_t fn = gen_fn_start(rx[i], NF_ROUTE_PRO, sizeof NF_ROUTE_PRO, 0x400);
+        if (fn && gen_scan_snfc(fn, fn + 0x200, snfc, &got, s, 8) >= 2) rfn = fn;
+    }
+    for (int i = 0; i < nfx && !ffn; i++) {
+        uintptr_t fn = gen_fn_start(fx[i], NF_FOCUS_PRO, sizeof NF_FOCUS_PRO, 0x400);
+        if (fn && gen_scan_snfc(fn, fn + 0x200, snfc, &g2, s, 8) >= 1) ffn = fn;
+    }
+    if (!rfn || !ffn || !got || got != g2) { lg("generic navfocus: route fn %#lx focus fn %#lx got %#lx/%#lx (incomplete)", (unsigned long)rfn, (unsigned long)ffn, (unsigned long)got, (unsigned long)g2); return -3; }
+    FW_GENERIC.r_fn = rfn; FW_GENERIC.r_str = rstr; FW_GENERIC.f_fn = ffn; FW_GENERIC.f_str = fstr; FW_GENERIC.snfc_got = got;
+    return 0;
+}
 typedef void (*nf_route_fn)(void *ctrl, int owner);
 typedef void (*nf_focus_fn)(void *ctrl, char focus);
 typedef void (*nf_snfc_fn)(void *iface, int focus);
@@ -1239,17 +1385,23 @@ static pthread_mutex_t NF_LK = PTHREAD_MUTEX_INITIALIZER;
 
 static int nf_landmarks(void) {
     uint8_t b[64];
-    if (FW_IS_GENERIC) return -10;
+    if (!FW->r_fn || !FW->f_fn || !FW->snfc_got) return -10;   /* navfocus not resolved (generic failed and no table) */
     if (sread(BASE_APP + RVA_NF_ROUTE, b, sizeof NF_ROUTE_PRO) || memcmp(b, NF_ROUTE_PRO, sizeof NF_ROUTE_PRO)) return -1;
-    if (pat(FW->r_body, FW->r_body_pat) || call_got(FW->r_body + 19) != FW->snfc_got) return -2;
-    if (pat(FW->r_proj, FW->r_proj_pat) || call_got(FW->r_proj + 5) != FW->snfc_got) return -3;
     if (sread(BASE_APP + RVA_NF_FOCUS, b, sizeof NF_FOCUS_PRO) || memcmp(b, NF_FOCUS_PRO, sizeof NF_FOCUS_PRO)) return -4;
-    if (pat(FW->f_body, FW->f_body_pat) || call_got(FW->f_body + 21) != FW->snfc_got) return -5;
     if (str_at(FW->r_str, "void CAAPCtrlBase::onNaviRouteGuideApplication(int)")) return -6;
     if (str_at(FW->f_str, "void CAAPCtrlBase::onCBNaviFocusChange(bool)")) return -7;
     void *lh = dlopen("liblinux-head-unit.so", RTLD_NOW | RTLD_NOLOAD);
     NF_SNFC = lh ? (nf_snfc_fn)dlsym(lh, "_ZN21CAndroidAutoInterface19sendNaviFocusChangeEi") : NULL;
     if (!NF_SNFC || (uintptr_t)NF_SNFC != rq(BASE_APP + RVA_NF_SNFC_GOT)) return -8;
+    if (FW->r_body) {   /* table build: exact call-site offsets + body byte patterns */
+        if (pat(FW->r_body, FW->r_body_pat) || call_got(FW->r_body + 19) != FW->snfc_got) return -2;
+        if (pat(FW->r_proj, FW->r_proj_pat) || call_got(FW->r_proj + 5) != FW->snfc_got) return -3;
+        if (pat(FW->f_body, FW->f_body_pat) || call_got(FW->f_body + 21) != FW->snfc_got) return -5;
+    } else {            /* generic: the function bodies must call the sendNaviFocusChange GOT slot (route >=2, focus >=1) */
+        uintptr_t g = 0, s[8];
+        if (gen_scan_snfc(FW->r_fn, FW->r_fn + 0x200, (uintptr_t)NF_SNFC, &g, s, 8) < 2 || g != FW->snfc_got) return -2;
+        if (gen_scan_snfc(FW->f_fn, FW->f_fn + 0x200, (uintptr_t)NF_SNFC, &g, s, 8) < 1 || g != FW->snfc_got) return -5;
+    }
     return 0;
 }
 static const char *nf_mode_name(int m) {
