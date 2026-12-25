@@ -16,6 +16,12 @@
  *   ndg_nsound tone [secs]                 test chime (-20 dBFS) -> stdout
  *   ndg_nsound render <trace.tsv|demo> <out.wav> [profile]   offline, same engine (host tests / listening)
  *   ndg_nsound list                        the profile library
+ * FIRING ORDER ENGINES (profiles 101-199; untested, only with TRY_UNTESTED=1): engines from Firing Order
+ * (https://github.com/Meenic/firing-order, MIT, by Meenic), a physical engine simulation. The simulation is far too heavy
+ * for the head unit, so the build bakes it (ndg_fo_bake.cpp) into bin/ndg_nsound_fo.bin: short loops of whole engine
+ * cycles on a grid of speeds and throttle positions, all starting at the same crank angle. Here four loops are blended
+ * per sample. The gearbox, crackle, limiter, reverb and loudness are this file's own, as for the built-in engines.
+ * Table file: env NS_FO, else ndg_nsound_fo.bin next to this binary.
  * Inputs (env, for tests): NS_FAST (feed path), NS_STATUS (status JSON path, "-" = none), NS_SETTINGS (settings path).
  * Settings (ndg-settings.conf -> /tmp/.ndg_settings.conf, KEY=digits): NSOUND_PROFILE (0-7), NSOUND_VOL (10-100 %),
  * NSOUND_POPS (0 off, 1 mild, 2 wild), NSOUND_SHIFTS (1 virtual gearbox, 0 one long gear), NSOUND_PADDLE (1 regen
@@ -39,6 +45,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <limits.h>
 
 #define SR 48000
 #define BLK 240                 /* 5 ms control block */
@@ -65,27 +72,84 @@ typedef struct {
      rough  cycle-to-cycle amplitude scatter + combustion noise, pw = blowdown pulse width (fraction of the firing gap) */
   double pipe, fb, muff, bright, sub, half, rough, pw, turbo, intake, crackle, whine, jitter;
   int synth;                                                  /* 1 = not an engine: electric "sci-fi" voice */
+  int fo;                                                     /* 1 = a Firing Order engine, played from its baked loops */
 } prof_t;
 
 static const prof_t P[NPROF] = {
   { "N 2.0T", "inline-4 turbo hot hatch: crisp, turbo whoosh, crackle on lift", 4, 720, {0,180,360,540}, {1,.94,1.04,.92}, {-.1,.1,-.05,.05},
-    850, 6750, 6900, 7, {38,52,68,88,112,142,180},  2.2,.55,380,.9, .6,.06, .28,.38, .25,.25,1.2,0,.012, 0 },
+    850, 6750, 6900, 7, {38,52,68,88,112,142,180},  2.2,.55,380,.9, .6,.06, .28,.38, .25,.25,1.2,0,.012, 0, 0 },
   { "V8", "crossplane V8: deep burble, supercharger whine", 8, 720, {0,98,180,262,360,448,540,622}, {1,.82,.86,1,.8,1,.94,.78}, {-.35,.35,.35,-.35,.35,-.35,-.35,.35},
-    700, 6800, 6950, 6, {45,68,95,125,160,205},      2.8,.6,200,.6, 1.2,.4, .32,.42, 0,.2,1.3,.12,.02, 0 },
+    700, 6800, 6950, 6, {45,68,95,125,160,205},      2.8,.6,200,.6, 1.2,.4, .32,.42, 0,.2,1.3,.12,.02, 0, 0 },
   { "Flat-6", "boxer six: high-revving howl", 6, 720, {0,120,240,360,480,600}, {1,.97,1,.98,1,.96}, {-.2,.2,-.2,.2,-.2,.2},
-    900, 9000, 9200, 7, {45,62,82,105,132,165,205},  1.9,.5,260,.7, .9,.05, .18,.32, 0,.3,.9,0,.008, 0 },
+    900, 9000, 9200, 7, {45,62,82,105,132,165,205},  1.9,.5,260,.7, .9,.05, .18,.32, 0,.3,.9,0,.008, 0, 0 },
   { "I5 turbo", "inline-5 turbo: off-beat warble, big turbo", 5, 720, {0,144,288,432,576}, {1,.9,1.05,.95,.88}, {-.1,.05,.1,-.05,0},
-    850, 7000, 7150, 7, {40,55,72,93,118,150,190},   2.4,.55,360,.9, .6,.22, .28,.38, .3,.25,1.1,0,.015, 0 },
+    850, 7000, 7150, 7, {40,55,72,93,118,150,190},   2.4,.55,360,.9, .6,.22, .28,.38, .3,.25,1.1,0,.015, 0, 0 },
   { "V12", "V12: smooth, silky scream", 12, 720, {0,60,120,180,240,300,360,420,480,540,600,660}, {1,.98,1,.97,1,.99,1,.98,1,.97,1,.99},
-    {-.25,.25,-.25,.25,-.25,.25,-.25,.25,-.25,.25,-.25,.25}, 750, 8500, 8700, 7, {55,75,98,125,155,190,235}, 1.8,.45,240,.6, 1.1,.0, .12,.3, 0,.3,.8,0,.005, 0 },
+    {-.25,.25,-.25,.25,-.25,.25,-.25,.25,-.25,.25,-.25,.25}, 750, 8500, 8700, 7, {55,75,98,125,155,190,235}, 1.8,.45,240,.6, 1.1,.0, .12,.3, 0,.3,.8,0,.005, 0, 0 },
   { "Rotary", "2-rotor: buzzy brap, wild overrun", 2, 360, {0,180}, {1,.95}, {-.05,.05},
-    900, 9000, 9200, 6, {45,65,88,115,148,190},      1.6,.5,380,.9, .7,.1, .45,.25, 0,.2,1.6,0,.03, 0 },
+    900, 9000, 9200, 6, {45,65,88,115,148,190},      1.6,.5,380,.9, .7,.1, .45,.25, 0,.2,1.6,0,.03, 0, 0 },
   { "V-twin", "90-degree V-twin: lumpy, loud pulses", 2, 720, {0,270}, {1,.92}, {-.15,.15},
-    1000, 10000, 10300, 6, {40,58,78,100,125,155},   2.0,.55,300,.9, .8,.3, .35,.45, 0,.2,1.3,0,.03, 0 },
+    1000, 10000, 10300, 6, {40,58,78,100,125,155},   2.0,.55,300,.9, .8,.3, .35,.45, 0,.2,1.3,0,.03, 0, 0 },
   { "Electric+", "not an engine: a synth voice on motor speed, no gears", 0, 720, {0}, {0}, {0},
-    0, 12000, 12000, 1, {150},                        0,0,0,1.0, 0,0, 0,0, 0,0,0,0,0, 1 },
+    0, 12000, 12000, 1, {150},                        0,0,0,1.0, 0,0, 0,0, 0,0,0,0,0, 1, 0 },
 };
-static double pnorm[NPROF];
+static double pnorm[NPROF + 1];                               /* [NPROF] = the loaded Firing Order engine */
+
+/* ------------------------------------------------------------------ Firing Order engines (baked loops, see the top) */
+#define FO_BASE 100                                           /* profile = 100 + the engine's number in Firing Order's list */
+#define FO_DEFAULT 3                                          /* the built-in engine played when a Firing Order one cannot be */
+#define FO_LEVEL 0.24                                         /* output level against the built-in engines (their demo loudness) */
+typedef struct { const int16_t *s; int n, cyc; double spc, g; } fo_loop_t;   /* spc = samples per engine cycle */
+static struct {
+  int id; prof_t prof; char name[24], desc[64], why[96];
+  int nr, nl; const float *rpm, *gas; fo_loop_t *loop; void *blk; double cycrev;
+} FO;
+static const char *p_fo; static char p_fo_buf[PATH_MAX];
+typedef struct { uint32_t id; char name[24], desc[64]; float idle, redline; uint32_t gears; float top[8], crackle; uint32_t bov; float cycrev;
+                 uint32_t nr, nl, off, len, fires, pad[6]; } fo_ent_t;                 /* 192 bytes, as ndg_fo_bake writes it */
+/* the file's engine list; returns the count (0 = no file), *src = what it was baked from */
+static int fo_dir(fo_ent_t *ent, int max, char *src){
+  FILE *f = p_fo ? fopen(p_fo, "rb") : NULL; if (!f) return 0;
+  char h[80]; uint32_t n = 0, rate = 0;
+  if (fread(h, 1, 80, f) == 80 && !memcmp(h, "NDGFO1\0\0", 8)){ memcpy(&n, h + 8, 4); memcpy(&rate, h + 12, 4); }
+  if (rate != 24000 || n > (uint32_t)max) n = 0;
+  if (n && fread(ent, sizeof *ent, n, f) != n) n = 0;
+  if (src){ memcpy(src, h + 16, 64); src[63] = 0; }
+  fclose(f); return (int)n; }
+/* load one engine's loops (replacing the one in memory); 0 + FO.why when it cannot */
+static int fo_load(int id){
+  static fo_ent_t ent[64];
+  if (sizeof(fo_ent_t) != 192){ snprintf(FO.why, sizeof FO.why, "table layout"); return 0; }
+  int n = fo_dir(ent, 64, NULL), k = -1; for (int i = 0; i < n; i++) if ((int)ent[i].id == id) k = i;
+  if (k < 0){ snprintf(FO.why, sizeof FO.why, n ? "engine %d is not in the table file" : "no engine table file (bin/ndg_nsound_fo.bin)", id); return 0; }
+  const fo_ent_t *e = &ent[k]; uint32_t nt = e->nr * e->nl, hd = 4 * e->nr + 4 * e->nl + 16 * nt;
+  if (e->nr < 2 || e->nr > 64 || e->nl < 2 || e->nl > 8 || e->gears < 1 || e->gears > 8 || e->len < hd || e->len > (16u << 20) || !(e->cycrev > 0)
+      || !(e->idle > 100) || !(e->redline > e->idle)){ snprintf(FO.why, sizeof FO.why, "engine %d: bad table header", id); return 0; }
+  void *blk = malloc(e->len); fo_loop_t *lp = malloc(nt * sizeof *lp); FILE *f = fopen(p_fo, "rb"); int ok = blk && lp && f;
+  ok = ok && fseek(f, (long)e->off, SEEK_SET) == 0 && fread(blk, 1, e->len, f) == e->len; if (f) fclose(f);
+  uint32_t ns = ok ? (e->len - hd) / 2 : 0; const int16_t *pcm = (const int16_t *)((const char *)blk + hd);
+  for (uint32_t t = 0; ok && t < nt; t++){ uint32_t v[4]; float g; memcpy(v, (const char *)blk + 4 * e->nr + 4 * e->nl + 16 * t, 16); memcpy(&g, &v[2], 4);
+    if (v[0] < 8 || v[1] < 1 || v[1] > v[0] || v[3] > ns || v[0] > ns - v[3] || !(g >= 0 && g < 1e4)) ok = 0;
+    else { lp[t].s = pcm + v[3]; lp[t].n = (int)v[0]; lp[t].cyc = (int)v[1]; lp[t].spc = (double)v[0] / v[1]; lp[t].g = g / 32767.0; } }
+  const float *rpm = blk; for (uint32_t i = 1; ok && i < e->nr; i++) if (!(rpm[i] > rpm[i-1])) ok = 0;
+  const float *gas = rpm + (ok ? e->nr : 0); for (uint32_t i = 1; ok && i < e->nl; i++) if (!(gas[i] > gas[i-1])) ok = 0;
+  if (!ok){ free(blk); free(lp); snprintf(FO.why, sizeof FO.why, "engine %d: table not readable", id); return 0; }
+  free(FO.blk); free(FO.loop); memset(&FO, 0, sizeof FO);
+  FO.id = id; FO.blk = blk; FO.loop = lp; FO.nr = (int)e->nr; FO.nl = (int)e->nl; FO.rpm = rpm; FO.gas = gas; FO.cycrev = e->cycrev;
+  memcpy(FO.name, e->name, 24); FO.name[23] = 0; memcpy(FO.desc, e->desc, 64); FO.desc[63] = 0;
+  prof_t *p = &FO.prof; p->name = FO.name; p->desc = FO.desc; p->fo = 1; p->ncyl = (int)clampd(e->fires, 1, 16); p->cycle = 720;   /* ncyl = firings per cycle: the crackle's chances */
+  p->idle = e->idle; p->redline = e->redline; p->limiter = e->redline * 1.02; p->ngear = (int)e->gears;
+  for (int g = 0; g < 8; g++) p->top[g] = g < p->ngear && e->top[g] > 1 ? e->top[g] : 200;
+  p->muff = 300; p->bright = 0.8; p->crackle = e->crackle > 0 ? 0.8 + 0.7 * e->crackle : 0; p->turbo = e->bov ? 0.25 : 0;
+  double hi = 0; int nh = 0;                      /* loudness: the mean level of the two upper throttle rows, so every engine plays about as loud */
+  for (int t = (FO.nl - 2) * FO.nr; t < FO.nl * FO.nr; t++){ double q = 0; for (int k = 0; k < lp[t].n; k++) q += (double)lp[t].s[k] * lp[t].s[k];
+    hi += lp[t].g * sqrt(q / lp[t].n); nh++; }
+  pnorm[NPROF] = FO_LEVEL / fmax(hi / nh, 1e-3);
+  return 1; }
+/* engine speeds in the gearbox and crackle rules below are written for an 850-6900 rpm engine. A Firing Order engine can
+   idle at 4,000 and rev to 18,500, so for those the same numbers are placed on its own idle-to-limiter range. */
+static double rpm_at(const prof_t *p, double x){ return p->fo ? p->idle + (x - 850.0) * (p->limiter - p->idle) / (6900.0 - 850.0) : x; }
+static int prof_ok(int v){ return (v >= 0 && v < NPROF) || (v > FO_BASE && v < FO_BASE + 100); }
 /* v3.5 brightness (NSOUND_BRIGHT 0-3, default 0 = the sound as it was; engines only). On-car 2026-12-22: at the ceiling, with
    punch, the engine was still no louder than music. Measured on the demo (N 2.0T / I5, punch 2, the old 100 %): 80-400 Hz
    at -9 dBFS, 9 dB hotter than music, but 1.5-5 kHz at -32 dBFS, 13 dB under it: the level is where door speakers and road
@@ -119,12 +183,13 @@ static inline double bq(bq_t *f, double x){                 /* transposed direct
 /* ------------------------------------------------------------------ inputs + settings */
 typedef struct { double spd, tq, mkw, lon; int rgl, ap, brk, prnd, fresh; } in_t;      /* ap/brk/prnd -1 = not in the feed */
 typedef struct { int prof, vol, pops, shifts, paddle, idle_s, maxkmh, fly, reverb, start, prnd, lift, popvol;
-                 int headroom, punch, cr_s, cr_pct, cr_tol, bright; } set_t;
+                 int headroom, punch, cr_s, cr_pct, cr_tol, bright, untested; } set_t;
 /* v3.3 (2026-12-17): headroom (re-added: the stick's last build had it, its source was lost), punch (presence for small car
    speakers), cruise (quieter at a steady speed) */
-static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0 };
+static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0, 0 };
 static const char *p_choices = "/tmp/.ndg_tap/aa";   /* the hub's choice files (NSOUND_<KEY>_<v>, newest atime = the latest pick) */
 
+static int g_render;                             /* offline render on a host: Firing Order engines need no switch */
 static const char *p_fast = "/tmp/.ndg_fast.json", *p_status = "/tmp/.ndg_nsound.json", *p_set = "/tmp/.ndg_settings.conf";
 
 static int geti(const char *buf, const char *key, int dflt){        /* KEY=digits at a line start */
@@ -134,7 +199,8 @@ static int geti(const char *buf, const char *key, int dflt){        /* KEY=digit
   return dflt; }
 static void read_settings(void){
   char b[4096] = ""; FILE *f = fopen(p_set, "r"); if (f){ size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; }
-  S.prof = geti(b, "NSOUND_PROFILE", S.prof); if (S.prof < 0 || S.prof >= NPROF) S.prof = 0;
+  S.prof = geti(b, "NSOUND_PROFILE", S.prof); if (!prof_ok(S.prof)) S.prof = 0;
+  if (!g_render) S.untested = geti(b, "TRY_UNTESTED", 0) == 1;   /* Firing Order engines: untested, only with the Untested features switch */
   S.vol = (int)clampd(geti(b, "NSOUND_VOL", S.vol), 0, 100);
   S.pops = (int)clampd(geti(b, "NSOUND_POPS", S.pops), 0, 3);
   S.shifts = geti(b, "NSOUND_SHIFTS", S.shifts) ? 1 : 0;
@@ -169,7 +235,7 @@ static void read_settings(void){
       if (stat(path, &ss) == 0 && ss.st_atime > best[k]){ best[k] = ss.st_atime; val[k] = atoi(q + l + 1); } } }
   closedir(d);
   for (int k = 0; k < NK; k++){ if (!best[k] || best[k] <= smt) continue;
-    switch (k){ case 0: if (val[k] >= 0 && val[k] < NPROF) S.prof = val[k]; break; case 1: S.vol = (int)clampd(val[k], 0, 100); break;
+    switch (k){ case 0: if (prof_ok(val[k])) S.prof = val[k]; break; case 1: S.vol = (int)clampd(val[k], 0, 100); break;
       case 2: S.pops = (int)clampd(val[k], 0, 3); break; case 3: S.shifts = val[k] ? 1 : 0; break; case 4: S.paddle = val[k] ? 1 : 0; break;
       case 5: S.fly = (int)clampd(val[k], 1, 3); break; case 6: S.reverb = (int)clampd(val[k], 0, 3); break;
       case 7: S.start = (int)clampd(val[k], 0, 2); break; case 8: S.prnd = val[k] ? 1 : 0; break; case 9: S.lift = (int)clampd(val[k], 0, 2); break;
@@ -212,6 +278,7 @@ static struct {
   double pop, pop_ph, pop_f; bq_t crL, crR;                         /* v3 bangs: snap (band-passed) + body + thump */
   double evf, evph[16], evlfo[8]; bq_t ewL, ewR;                    /* v3 Electric+: glide pitch, pad partials, LFOs, warp */
   double lim;                                                       /* v3 output limiter gain */
+  int req; unsigned fo_c; double fo_f, fo_r, fo_l; int fo_i;        /* the profile asked for; Firing Order player: cycle count + fraction, smoothed speed / load, speed index */
   bq_t puHL, puHR, puSL, puSR; int pu_set;                          /* v3.3 punch: high-pass + presence shelf (pu_set = level built) */
   bq_t brL, brR; int br_set;                                        /* v3.5 brightness: lows trim in front of the limiter (br_set = level built) */
   bq_t sbL, sbR; int sb_set;                                        /* v3.4 sub cut: what no car speaker plays (sb_set = voice built) */
@@ -231,7 +298,12 @@ static void ev(const char *s){ snprintf(E.ev, sizeof E.ev, "%s", s); E.ev_t = E.
     fprintf(stderr, "%02d:%02d:%02d ev: %s (rpm %.0f gear %d spd %.1f)\n", tm.tm_hour, tm.tm_min, tm.tm_sec, s, E.rpm, E.gear, E.spd); } }
 
 static void engine_init(int pi){
-  E.p = &P[pi]; E.pi = pi;
+  E.req = pi;
+  if (pi > FO_BASE){                              /* a Firing Order engine: needs the Untested features switch and its table */
+    if (!S.untested) snprintf(FO.why, sizeof FO.why, "Firing Order engines are untested: turn on Untested features");
+    if (!S.untested || (FO.id != pi && !fo_load(pi))){ fprintf(stderr, "profile %d not played: %s -> %s\n", pi, FO.why, P[FO_DEFAULT].name); pi = FO_DEFAULT; } }
+  if (pi > FO_BASE){ E.p = &FO.prof; E.fo_r = E.fo_l = 0; E.fo_i = 0; } else E.p = &P[pi];
+  E.pi = pi;
   for (int g = 0; g < E.p->ngear; g++) E.gk[g] = E.p->redline / E.p->top[g];
   memset(E.dlL, 0, sizeof E.dlL); memset(E.dlR, 0, sizeof E.dlR); E.wgL = E.wgR = 0; E.pw_k = E.pw_n = 0;
   if (E.p->pipe > 0){ E.dL = (int)(2 * E.p->pipe / 343.0 * SR); E.dR = (int)(2 * E.p->pipe * 1.07 / 343.0 * SR);   /* L/R pipes differ a little */
@@ -245,7 +317,7 @@ static void engine_init(int pi){
 
 /* one bang: broadband crack + low thump */
 static void bang(double a){
-  if (S.pops == 0 || E.p->synth) return;
+  if (S.pops == 0 || E.p->synth || E.p->crackle <= 0) return;   /* crackle 0: a Firing Order engine that does not pop (a diesel, a catalyst) */
   static const double PS[4] = { 0, 0.6, 1.0, 1.3 };
   a *= PS[S.pops] * E.p->crackle;
   /* v3 (on-car: "crackle doesn't seem to happen"; the drive replay had 167 pops in 260 s, all inaudible): v2's bang was a 12 ms
@@ -300,7 +372,7 @@ static void control(const in_t *in, double dt){
      Seeded on the first speed above 3 km/h, or after 2 s (standing still: nothing to do). */
   if (!E.seeded && (in->spd > 3 || E.clock > 2.0)){ E.seeded = 1;
     if (in->spd > 3){ E.spd = in->spd;
-      if (!p->synth && S.shifts){ int g = 1; double up = lerp(2300, p->redline - 250, pow(clampd(E.thr, 0, 1), 0.8));
+      if (!p->synth && S.shifts){ int g = 1; double up = lerp(rpm_at(p, 2300), p->redline - 250, pow(clampd(E.thr, 0, 1), 0.8));
         while (g < p->ngear && E.spd * E.gk[g-1] > up) g++;
         E.gear = g; E.rpm = fmax(p->idle, E.spd * E.gk[g-1]); E.since_shift = 0; }
       ev("joined at speed"); } }
@@ -323,7 +395,7 @@ static void control(const in_t *in, double dt){
   double mx = E.thr; for (int k = 0; k < 8; k++) if (E.load_hist[k] > mx) mx = E.load_hist[k];
   static double lift_guard; lift_guard -= dt;
   static const double LIFT_MX[3] = { 0.45, 0.25, 0.12 }, LIFT_RPM[3] = { 2300, 1700, 1300 };
-  if (mx > LIFT_MX[S.lift] && E.thr < 0.08 && lift_guard <= 0 && E.rpm > LIFT_RPM[S.lift]){ static const double CT[4] = { 0, 0.45, 0.8, 1.1 }; E.crackle_t = CT[S.pops]; bang(0.9 + 0.3*rnd()); lift_guard = 1.0; ev("lift-off crackle");
+  if (mx > LIFT_MX[S.lift] && E.thr < 0.08 && lift_guard <= 0 && E.rpm > rpm_at(p, LIFT_RPM[S.lift])){ static const double CT[4] = { 0, 0.45, 0.8, 1.1 }; E.crackle_t = CT[S.pops]; bang(0.9 + 0.3*rnd()); lift_guard = 1.0; ev("lift-off crackle");
     if (E.spool > 0.5 && p->turbo > 0) E.bov = E.spool * p->turbo; }
 
   /* engine auto-stop / start */
@@ -368,19 +440,19 @@ static void control(const in_t *in, double dt){
   else if (!S.shifts){ tgt = p->idle + E.spd * (p->redline * 0.92 - p->idle) / 160.0; }
   else {
     double wr = E.spd * E.gk[E.gear-1];
-    double up = lerp(2300, p->redline - 250, pow(clampd(E.thr, 0, 1), 0.8));
-    double dn = braking ? fmin(3400, p->redline * 0.5) : lerp(1300, 3600, E.thr);
+    double up = lerp(rpm_at(p, 2300), p->redline - 250, pow(clampd(E.thr, 0, 1), 0.8));
+    double dn = braking ? fmin(rpm_at(p, 3400), p->redline * 0.5) : lerp(rpm_at(p, 1300), rpm_at(p, 3600), E.thr);
     /* upshift: on load at the load-dependent point; off load (overrun) the gear is HELD (engine braking + crackle, like
        N mode) unless it would hit the limiter. A paddle "hold" (manual, 6 s) blocks auto upshifts: the limiter bounces. */
     int ovr_hold = E.thr < 0.1 && E.spd > 4;
     if (E.hold <= 0 && E.gear < p->ngear && E.since_shift > 0.5 && ((!ovr_hold && wr > up) || wr > p->redline - 150)) shift_to(E.gear + 1, 1, "auto");
     /* downshift: braking (rev-matched blips) always; lugging always; otherwise only in auto */
     else if (E.gear > 1 && E.since_shift > (braking ? 0.35 : 0.5) && E.spd * E.gk[E.gear-2] < p->redline - 600 &&
-             ((braking && wr < dn) || wr < 1050 || (E.hold <= 0 && (wr < dn || (E.thr > 0.85 && wr < p->redline * 0.55)))))
+             ((braking && wr < dn) || wr < rpm_at(p, 1050) || (E.hold <= 0 && (wr < dn || (E.thr > 0.85 && wr < p->redline * 0.55)))))
       shift_to(E.gear - 1, 0, braking ? "braking" : (E.thr > 0.85 ? "kickdown" : "auto"));
     wr = E.spd * E.gk[E.gear-1];
     tgt = wr;
-    if (E.gear == 1 && E.spd < 20) tgt = fmax(wr, p->idle + E.thr * 1600);   /* clutch slip at launch */
+    if (E.gear == 1 && E.spd < 20) tgt = fmax(wr, p->idle + E.thr * (rpm_at(p, 2450) - rpm_at(p, 850)));   /* clutch slip at launch */
     tgt = fmax(tgt, p->idle * 0.95);
   }
   if (E.blip > 0){ E.blip -= dt; tgt = fmax(tgt, E.blip_rpm); }
@@ -424,7 +496,7 @@ static void control(const in_t *in, double dt){
     double fw = 300 + 2600 * E.load + 18 * E.spd; bq_bp(&E.ewL, fw, 2.2); bq_bp(&E.ewR, fw * 1.07, 2.2); }
 
   /* master: volume, stale input, speed cap, auto stop */
-  double ve = vol_eff(), m = 2.0 * pow(ve / 50.0, ve > 50 ? 2.2 : 1.3) * pnorm[E.pi];  /* v3: 50 % = ~2x the old 100 %; v3.2: steeper above 50 (100 % ~ 9x) - the limiter holds the peaks */
+  double ve = vol_eff(), m = 2.0 * pow(ve / 50.0, ve > 50 ? 2.2 : 1.3) * pnorm[p->fo ? NPROF : E.pi];  /* v3: 50 % = ~2x the old 100 %; v3.2: steeper above 50 (100 % ~ 9x) - the limiter holds the peaks */
   if (!in->fresh) m = 0;
   if (S.maxkmh > 0 && E.spd > S.maxkmh) m = 0;
   m *= cruise(dt);
@@ -477,6 +549,13 @@ static void reverb(double *L, double *R){
 #define TRIM_HZ_SY 450.0
 #define TRIM_DB_SY 12.0
 static double vol_eff(void){ return S.vol <= 50 ? S.vol : 2.0 * S.vol - 50; }
+/* overrun crackle, once per firing: some firings "misfire" into the hot exhaust */
+static void misfire(void){
+  const prof_t *p = E.p; static const double CR_RPM[3] = { 1500, 1300, 1100 };
+  if (S.pops && (E.ovr > 0.08 || E.crackle_t > 0) && E.rpm > rpm_at(p, CR_RPM[S.lift])){
+    double pr = (S.pops == 3 ? 0.35 : (S.pops == 2 ? 0.22 : 0.10)) * p->crackle * (E.crackle_t > 0 ? (S.pops == 1 ? 1.0 : (S.pops == 2 ? 1.6 : 2.0)) : 1.0) * fmax(E.ovr, E.crackle_t > 0 ? (S.pops == 1 ? 0.4 : 0.7) : 0);
+    if (p->fo) pr *= fmin(1, 6.0 / p->ncyl) * fmin(1, 6900.0 / p->limiter);   /* ten cylinders at 18,000 rpm: no more pops a second than a six at 7,000 */
+    if (rnd() < pr) bang(0.4 + 0.6 * rnd()); } }
 /* one stereo sample */
 static void sample(double *oL, double *oR){
   const prof_t *p = E.p; double L = 0, R = 0;
@@ -507,6 +586,31 @@ static void sample(double *oL, double *oR){
     L = bq(&E.syL, vl * a); R = bq(&E.syR, vr * a);
     /* warp: air rushing past, only under thrust */
     if (E.load > 0.05){ double w = 0.10 * E.load; L += w * bq(&E.ewL, nz()); R += w * bq(&E.ewR, nz()); }
+  } else if (p->fo){
+    /* A Firing Order engine: its baked loops, blended between the two nearest speeds and the two nearest throttle
+       positions. All loops start at the same crank angle, so they are read at one shared position (cycle count + fraction)
+       and stay in step. Below the idle loop the engine just turns slower (winding down, the starter). */
+    double lt = E.engine_on ? E.load : 0, k = 1.0 / (0.004 * SR);
+    if (E.fo_r <= 0){ E.fo_r = E.rpm; E.fo_l = lt; }
+    E.fo_r += (E.rpm - E.fo_r) * k; E.fo_l += (lt - E.fo_l) * k;             /* the control block steps them every 5 ms */
+    int f0 = (int)(E.fo_f * p->ncyl);
+    E.fo_f += E.fo_r / 60.0 / FO.cycrev / SR; if (E.fo_f >= 1){ E.fo_f -= 1; E.fo_c++; }
+    if ((int)(E.fo_f * p->ncyl) != f0) misfire();                             /* one chance of a crackle per firing */
+    int i = E.fo_i; while (i < FO.nr - 2 && E.fo_r >= FO.rpm[i+1]) i++; while (i > 0 && E.fo_r < FO.rpm[i]) i--; E.fo_i = i;
+    double tr = clampd((E.fo_r - FO.rpm[i]) / (FO.rpm[i+1] - FO.rpm[i]), 0, 1);
+    int j = 0; while (j < FO.nl - 2 && E.fo_l >= FO.gas[j+1]) j++;
+    double tl = clampd((E.fo_l - FO.gas[j]) / (FO.gas[j+1] - FO.gas[j]), 0, 1);
+    double v = 0;
+    for (int q = 0; q < 4; q++){
+      double w = (q & 1 ? tr : 1 - tr) * (q & 2 ? tl : 1 - tl); if (w < 1e-4) continue;
+      const fo_loop_t *t = &FO.loop[(j + (q >> 1)) * FO.nr + i + (q & 1)];
+      double x = (E.fo_c % (unsigned)t->cyc + E.fo_f) * t->spc; int n = t->n, a = (int)x; double u = x - a; if (a >= n) a -= n;
+      int a0 = a ? a - 1 : n - 1, a2 = a + 1 < n ? a + 1 : 0, a3 = a2 + 1 < n ? a2 + 1 : 0;
+      double y0 = t->s[a0], y1 = t->s[a], y2 = t->s[a2], y3 = t->s[a3];       /* Catmull-Rom between the 24 kHz samples */
+      v += w * t->g * (y1 + 0.5 * u * (y2 - y0 + u * (2*y0 - 5*y1 + 4*y2 - y3 + u * (3 * (y1 - y2) + y3 - y0)))); }
+    if (E.st_mode == 2 && E.startup > 0.45) v *= 0.25;                        /* cranking */
+    if (!E.engine_on) v *= 0.4 + 0.6 * E.shut / 1.3;                          /* winding down */
+    L = R = v;
   } else {
     /* crank: each firing starts a smooth exhaust "blowdown" pulse (raised cosine, ~1/3 of the firing gap wide) with combustion
        noise and cycle-to-cycle scatter; sharp clicks made v1 sound generated and buzzy */
@@ -522,11 +626,7 @@ static void sample(double *oL, double *oR){
       double gap = p->fire[E.cyl] - p->fire[c]; if (gap <= 0) gap += p->cycle;
       double gap_s = gap / 360.0 * 60.0 / fmax(E.rpm, 200);                     /* seconds to the next firing */
       E.pw_n = clampd(p->pw * gap_s * SR, 0.0006 * SR, 0.014 * SR); E.pw_k = 0; E.pa = A; E.pnz = p->rough; E.pulse_pan = p->pan[c];
-      /* overrun crackle: some firings "misfire" into the hot exhaust */
-      static const double CR_RPM[3] = { 1500, 1300, 1100 };
-      if (S.pops && (E.ovr > 0.08 || E.crackle_t > 0) && E.rpm > CR_RPM[S.lift]){
-        double pr = (S.pops == 3 ? 0.35 : (S.pops == 2 ? 0.22 : 0.10)) * p->crackle * (E.crackle_t > 0 ? (S.pops == 1 ? 1.0 : (S.pops == 2 ? 1.6 : 2.0)) : 1.0) * fmax(E.ovr, E.crackle_t > 0 ? (S.pops == 1 ? 0.4 : 0.7) : 0);
-        if (rnd() < pr) bang(0.4 + 0.6 * rnd()); }
+      misfire();
       E.to_next += gap * (1 + p->jitter * nz());
     }
     double ex = 0;
@@ -554,9 +654,11 @@ static void sample(double *oL, double *oR){
     /* intake roar */
     double ia = p->intake * 0.05 * E.load * E.load * clampd(E.rpm / p->redline, 0, 1);   /* v2: only at high load, quieter */
     if (ia > 0.0005){ L += ia * bq(&E.inL, nz()); R += ia * bq(&E.inR, nz()); }
-    /* turbo whistle + blow-off */
+    /* turbo whistle (blow-off: below, shared with the Firing Order engines) */
     if (p->turbo > 0 && E.spool > 0.05){ E.theta_w += (2400 + 6500 * E.spool) / SR; if (E.theta_w >= 1) E.theta_w -= 1;
       double w = p->turbo * 0.004 * E.spool * E.spool * E.spool * sin(2 * M_PI * E.theta_w); L += w; R += w; }   /* v2: a hint */
+  }
+  if (!p->synth){
     if (E.bov > 0.002){ double b = E.bov * 0.25 * bq(&E.bovf, nz()); L += b; R += b; E.bov *= exp(-1.0 / (0.30 * SR)); }
     /* supercharger / gear whine */
     if (p->whine > 0){ E.sph[0] += E.rpm / 60.0 * 3.6 / SR; if (E.sph[0] >= 1) E.sph[0] -= 1;
@@ -704,13 +806,19 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
   read_settings(); calibrate(); memset(&E, 0, sizeof E); engine_init(S.prof); E.engine_on = 1; E.rgl_prev = -1; E.prnd_prev = -1; E.prnd = -1; engine_wake(0);
   g_logev = 1; double nsum = 0;
   fprintf(stderr, "ndg_nsound %s: profile %d %s vol %d pops %d shifts %d paddle %d fly %d idle_s %d maxkmh %d headroom %d punch %d bright %d cruise %d s -%d%% +-%d%%\n",
-          mode == 0 ? "run" : (mode == 1 ? "demo" : "tone"), S.prof, P[S.prof].name, S.vol, S.pops, S.shifts, S.paddle, S.fly, S.idle_s, S.maxkmh,
+          mode == 0 ? "run" : (mode == 1 ? "demo" : "tone"), E.pi, E.p->name, S.vol, S.pops, S.shifts, S.paddle, S.fly, S.idle_s, S.maxkmh,
           S.headroom, S.punch, S.bright, S.cr_s, S.cr_pct, S.cr_tol);
   int16_t buf[BLK * 2]; in_t in = { .ap = -1, .brk = -1, .rgl = -1, .prnd = -1 }; double T = -1, lastT = -1, lastTchg = now_s(), t0 = now_s();
   double nset = 0, nstat = 0, nin = 0; long nblk = 0; double fade_out = -1; int last = 0;   /* fade_out >= 0: stopping */
   for (;;){
     double t = (double)nblk * BLK / SR;
-    if (t >= nset){ int op = S.prof; read_settings(); if (S.prof != op){ double r = E.rpm; int g = E.gear; engine_init(S.prof); E.rpm = r; E.gear = g; if (E.gear > E.p->ngear) E.gear = E.p->ngear; ev("profile"); } nset = t + 0.5; }
+    if (t >= nset){ int ou = S.untested; read_settings();   /* a new engine, or the Untested features switch changed under a Firing Order pick */
+      if (S.prof != E.req || (S.untested != ou && E.req > FO_BASE)){ const prof_t *o = E.p; double r = E.rpm; int g = E.gear;
+        engine_init(S.prof);
+        if ((o->fo || E.p->fo) && !o->synth && !E.p->synth) r = E.p->idle + clampd((r - o->idle) / (o->limiter - o->idle), 0, 1) * (E.p->limiter - E.p->idle);   /* a Firing Order engine: the same place on the new rev range */
+        E.rpm = r;
+        E.gear = g; if (E.gear > E.p->ngear) E.gear = E.p->ngear; ev(E.pi == S.prof ? "profile" : "profile: engine not available, see the log"); }
+      nset = t + 0.5; }
     if (mode == 0 && t >= nin){ in_t x = in; if (read_fast(&x, &T)){ in = x; if (T != lastT){ lastT = T; lastTchg = now_s(); } } nin = t + 0.02;
       in.fresh = now_s() - lastTchg < 1.5; }
     if (mode == 1) demo_input(t, &in);
@@ -749,7 +857,8 @@ static void wav_hdr(FILE *o, uint32_t frames){
   s = 4; fwrite(&s, 2, 1, o); s = 16; fwrite(&s, 2, 1, o); fwrite("data", 1, 4, o); fwrite(&db, 4, 1, o); }
 static int render(const char *src, const char *dst, int prof){
   FILE *o = fopen(dst, "wb"); if (!o){ perror(dst); return 1; }
-  read_settings(); if (prof >= 0) S.prof = prof;
+  g_render = 1; S.untested = 1; read_settings(); if (prof >= 0 && prof_ok(prof)) S.prof = prof;
+  if (getenv("TRY_UNTESTED")) S.untested = atoi(getenv("TRY_UNTESTED")) == 1;
   if (getenv("NSOUND_POPS")) S.pops = atoi(getenv("NSOUND_POPS")); if (getenv("NSOUND_VOL")) S.vol = (int)clampd(atoi(getenv("NSOUND_VOL")), 0, 100);
   if (getenv("NSOUND_SHIFTS")) S.shifts = atoi(getenv("NSOUND_SHIFTS")); if (getenv("NSOUND_IDLE_S")) S.idle_s = atoi(getenv("NSOUND_IDLE_S"));
   if (getenv("NSOUND_START")) S.start = atoi(getenv("NSOUND_START")); if (getenv("NSOUND_PRND")) S.prnd = atoi(getenv("NSOUND_PRND"));
@@ -784,7 +893,7 @@ static int render(const char *src, const char *dst, int prof){
     if (sl && nblk % 20 == 0) fprintf(sl, "%.2f\t%.1f\t%.0f\t%d\t%.2f\t%.2f\t%s\n", t, E.spd, E.rpm, E.gear, E.load, E.ovr, E.ev);
     nblk++; }
   fseek(o, 0, SEEK_SET); wav_hdr(o, frames); fclose(o); if (tr) fclose(tr); if (sl) fclose(sl);
-  fprintf(stderr, "rendered %s: %.1f s, profile %d %s, peak %.3f, rms %.3f, shifts %ld, pops %ld\n", dst, frames / (double)SR, S.prof, P[S.prof].name,
+  fprintf(stderr, "rendered %s: %.1f s, profile %d %s, peak %.3f, rms %.3f, shifts %ld, pops %ld\n", dst, frames / (double)SR, E.pi, E.p->name,
           peak, frames ? sqrt(s2 / frames) : 0, E.nshift, E.npop);
   return 0; }
 
@@ -795,7 +904,13 @@ int main(int argc, char **argv){
   if (getenv("NS_CHOICES")) p_choices = getenv("NS_CHOICES");
   else if (argc >= 2 && !strcmp(argv[1], "render")) p_choices = NULL;     /* offline renders never read the host's tap dir */
   if (!(argc >= 2 && !strcmp(argv[1], "render"))) rs ^= (uint32_t)getpid() * 2654435761u;   /* renders are reproducible */
-  if (argc >= 2 && !strcmp(argv[1], "list")){ for (int i = 0; i < NPROF; i++) printf("%d\t%s\t%s\n", i, P[i].name, P[i].desc); return 0; }
+  if (getenv("NS_FO")) p_fo = getenv("NS_FO");
+  else { ssize_t n = readlink("/proc/self/exe", p_fo_buf, sizeof p_fo_buf - 32); char *sl = n > 0 ? (p_fo_buf[n] = 0, strrchr(p_fo_buf, '/')) : NULL;
+    if (sl){ strcpy(sl + 1, "ndg_nsound_fo.bin"); p_fo = p_fo_buf; } }
+  if (argc >= 2 && !strcmp(argv[1], "list")){ for (int i = 0; i < NPROF; i++) printf("%d\t%s\t%s\n", i, P[i].name, P[i].desc);
+    static fo_ent_t ent[64]; char src[64] = ""; int n = fo_dir(ent, 64, src);        /* Firing Order engines, if their table file is here */
+    for (int i = 0; i < n; i++){ ent[i].name[23] = 0; ent[i].desc[63] = 0; printf("%d\t%s\t%s (%s)\n", (int)ent[i].id, ent[i].name, ent[i].desc, src); }
+    return 0; }
   if (argc >= 2 && !strcmp(argv[1], "run")) return realtime(0, 0);
   if (argc >= 2 && !strcmp(argv[1], "demo")) return realtime(1, argc >= 3 ? atof(argv[2]) : demo_len());
   if (argc >= 2 && !strcmp(argv[1], "tone")) return realtime(2, argc >= 3 ? atof(argv[2]) : 4);

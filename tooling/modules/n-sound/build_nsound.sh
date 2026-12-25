@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build bin/ndg_nsound (static x86-64) + AUDIT: the synth may only write to stdout / its status file / a WAV it is told to
-# render; it must not open sockets, call ioctl or exec anything (no CAN, no D-Bus, no MICOM). Then run the host tests.
+# render; it must not open sockets, call ioctl or exec anything (no CAN, no D-Bus, no MICOM). Then bake the Firing Order
+# engine tables (bin/ndg_nsound_fo.bin; needs g++ and curl) and run the host tests.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"; OUT="$HERE/../../bin/ndg_nsound"
 gcc -O2 -Wall -Wextra -Wno-misleading-indentation -static -o "$OUT" "$HERE/ndg_nsound.c" -lm
@@ -25,4 +26,14 @@ M=$(grep -o 'send_call("[^"]*", "[^"]*", "[^"]*", "[^"]*"' "$HERE/ndg_audioch.c"
 [ "$(echo "$M" | wc -l)" = 2 ] && echo "$M" | grep -q '"com.lge.car.micom", "/com/lge/car/micom", "com.lge.car.micom.audio", "SetAudioMixingCHChange"' && echo "$M" | grep -q '"Hello"' \
   && echo "  PASS: only Hello + com.lge.car.micom.audio.SetAudioMixingCHChange" || { echo "  FAIL: unexpected D-Bus call sites: $M"; exit 1; }
 sha256sum "$OA"
+# Firing Order engines (untested feature, profiles 101+): the pinned upstream source (MIT, Meenic/firing-order) is fetched
+# and its engines are baked on this host into bin/ndg_nsound_fo.bin (ndg_fo_bake.cpp says why). The simulation itself never
+# runs on the car. About 3 CPU-minutes; skipped when the table is newer than its sources (FO_REBAKE=1 forces it).
+OB="$HERE/../../bin/ndg_nsound_fo.bin"
+if [ "${FO_REBAKE:-0}" = 1 ] || [ ! -s "$OB" ] || [ "$HERE/ndg_fo_bake.cpp" -nt "$OB" ] || [ "$HERE/fetch_firing_order.sh" -nt "$OB" ]; then
+  FO=$(mktemp -d); sh "$HERE/fetch_firing_order.sh" "$FO/src"
+  g++ -O2 -std=c++17 -Wall -Wextra -I "$FO/src" -DFO_SOURCE="\"firing-order $(cat "$FO/src/COMMIT")\"" -o "$FO/ndg_fo_bake" "$HERE/ndg_fo_bake.cpp" -pthread
+  "$FO/ndg_fo_bake" "$FO/fo.bin" && mv -f "$FO/fo.bin" "$OB"; rm -rf "$FO"
+else echo "bin/ndg_nsound_fo.bin is up to date (FO_REBAKE=1 bakes it again)"; fi
+echo "built $OB ($(stat -c %s "$OB") bytes)"; sha256sum "$OB"
 bash "$HERE/test_nsound.sh"

@@ -27,6 +27,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   and navigation priority too — and the cluster muting does the same, with the tested per-build table kept only as a
   safety net. Automatic, no switch; recognised cars match the table exactly, and on a firmware we've never seen the
   run-time start-up controls are new (not yet car-tested).
+- **N Sound: 12 engines from Firing Order** (**Meenic**'s engine simulator): Muscle V8, Cosworth V12, Grand Prix V10 at
+  18,500 rpm, Rally Five, 1.9 TDI and more. Untested, off by default: turn on Untested features, then pick one on the
+  N Sound page
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
@@ -58,6 +61,20 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   applies from the next connection. If Android Auto will not start or misbehaves on your car/phone, drop back to 1.6 or
   Stock; Latest also adds some load while video plays. `AA_NAV_VER=M.m` (developer) pins a specific version above 1.7 at
   Latest, to find which step a phone breaks on.
+- **N Sound: engines from Firing Order** (untested, off by default: they show and play only with Untested features on;
+  not yet heard on a car). [Firing Order](https://github.com/Meenic/firing-order) by **Meenic** (MIT licence) simulates
+  an engine's cylinders, valves and exhaust pipes 96,000 times a second, and the sound comes out of that. That costs
+  12-24 % of a 3.5 GHz desktop core, which would be one to two whole cores of the head unit (it has two, and N Sound's
+  own synth already takes about 10 % of one). So the simulation runs when NDG is built, not on the car: each engine is
+  held at 14-22 speeds and four throttle positions, a short loop is recorded at each, and the loops go on the stick
+  (`bin/ndg_nsound_fo.bin`, 12 MB). On the car N Sound blends the four nearest loops, which costs no more than a
+  built-in engine. Twelve engines, on a new **Firing Order engines** card of the N Sound page: Muscle V8, Flat-plane V8,
+  Exotic V10, Cosworth GMA V12, Grand Prix V10, Air-cooled Flat-six, Turbo Straight-six, Rally Five-cylinder, Boxer Four
+  Turbo, 2.0 TSI EA888, 4-Rotor Wankel and 1.9 TDI (`NSOUND_PROFILE` 100 + the engine's number in Firing Order). The
+  gearbox, paddles, limiter, crackle, reverb and loudness settings are N Sound's own, as for the built-in engines;
+  engines that do not pop in Firing Order (the V12, the diesel) do not crackle. What the loops cannot carry: turbo lag,
+  flutter and Firing Order's own start-up and bangs, which happen over time. With Untested features off, or without the
+  table file, the I5 turbo plays and the N Sound log says why. The stick download grows by about 12 MB.
 - **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
   the engine could sit at full level and still be quieter than music, because most of that level was in lows that door
   speakers and road noise hide. Brightness (Low / Medium / High) trims those lows and opens the exhaust so the level goes
@@ -353,7 +370,8 @@ S5W_L cars and the Sportage wireless-AA offsets, #13 / #16), LocalPaperAI (addio
 and video-tuned connection), thewillwilson (usb2root home-screen reload, PR #10; the imperial-unit encoding),
 JaredReabow (projection-hotspot country, PR #17; wireless Android Auto waiting for the phone until stopped, PR #19),
 marcelkantor (IONIQ 5 on 260820: on-car validation and the EV-model profile, #20), konwin (the EV6 USB-adapter report
-and logs, #8), GitUser-25 (Kona reports, #11 / #12), n-oersch (i30 N report, #18).
+and logs, #8), GitUser-25 (Kona reports, #11 / #12), n-oersch (i30 N report, #18), Meenic
+([Firing Order](https://github.com/Meenic/firing-order), the engine simulator N Sound's new engines are baked from).
 
 ## v2026.12.18 (18 December 2026)
 

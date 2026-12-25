@@ -1,13 +1,61 @@
 # N Sound: a virtual engine for the Inster (proof of concept)
 
 Status: 🧪 **built and host-tested, not yet heard on the car.**
-- `test_nsound.sh`: 29/29.
+- `test_nsound.sh`: 74/74 (with the Firing Order engines; they are untested on the car).
 - `ndg_canrx` with the new `ap`/`brk` keys: `test_canrx.sh` 48/48, receive-only audit PASS.
 - The full build assembles clean.
 - The page renders with no QML errors in a Qt 6 offscreen mock (the shared VM was busy).
 - Not tested: the car's audio path (does `main_mixer` mix over radio, Bluetooth and Android Auto?) and the page on the car's Qt 5.4.
 
 Background and the firmware RE (why the head unit can only do *sound*): [`features/n-mode/README.md`](../../../features/n-mode/README.md).
+
+## Firing Order engines (untested, off by default; not yet heard on a car)
+
+Twelve more engines come from [Firing Order](https://github.com/Meenic/firing-order) by Meenic (MIT licence): a program
+that simulates each cylinder, valve and exhaust pipe 96,000 times a second, so the sound is a by-product of the physics.
+
+**Why they are baked, not simulated on the car.** Measured on the build host (Xeon E3-1240 v5, 3.5 GHz), Firing Order
+takes 12-24 % of one core per engine. The built-in synth takes 1.3 % of that core and about 10 % of one head-unit core
+(the car's `sysmon.log`: 5 % of its two CPUs), so the head unit is roughly eight times slower: the live simulation would
+need one to two whole cores of a two-core unit that also runs the cameras and the navigation. So the simulation runs at
+build time, and the car plays its result:
+
+- `fetch_firing_order.sh` fetches `firing-order.cpp` at a pinned commit (SHA-256 checked). Nothing of it is in this
+  repository or on the stick.
+- `ndg_fo_bake.cpp` (host, C++17) includes it with `FIRING_ORDER_NO_APP` and uses `Engine::hold()`, the hook Firing Order
+  has for a program with its own car. Each engine is held at 14-22 speeds (idle to 3 % past the redline, 13 % apart) and
+  four throttle positions (shut, 12 %, 40 %, full). At each point it records a loop of whole engine cycles (at least 3,
+  at least 0.26 s), 24 kHz mono, its end folded into its start so the seam does not click. Loops are then turned within
+  the cycle until neighbours line up: the sound takes a fixed time to come down the exhaust, so against the crank it
+  arrives later at higher revs, and loops blended out of step would cancel part of the firing note. Levels follow
+  Firing Order's own microphone law (level ^ 0.45).
+- Output: `bin/ndg_nsound_fo.bin`, 12 MB, about 1 MB per engine. `ndg_nsound` reads one engine at a time from the stick
+  when it is picked (`NS_FO`), and blends the four loops around the current speed and load, read at one shared position
+  in the engine cycle.
+
+**What is N Sound's own**, exactly as for the built-in engines: the virtual gearbox and paddles, shift cuts, the limiter,
+lift-off and overrun crackle (one chance per firing; engines that do not pop in Firing Order, the V12 and the diesel, stay
+quiet), the blow-off valve on turbo engines, start and wind-down, reverb, punch, brightness and the limiter. Gear speeds
+are set per engine: first gear ends near 40 km/h, top gear at 150-210 km/h. The gearbox rules, written for an
+850-6,900 rpm engine, are placed on each engine's own rev range (the Grand Prix V10 idles at 4,200 and revs to 18,500).
+
+**What the loops cannot carry:** anything that happens over time in Firing Order: turbo lag, flutter, its own bangs, its
+cold start. A steady speed repeats a 0.26-0.6 s loop.
+
+| | |
+|---|---|
+| Pick | N Sound page › **Firing Order engines** (shown with Untested features on), or `NSOUND_PROFILE` = 100 + the engine's number in `firing-order --list`: 101 Muscle V8, 103 Flat-plane V8, 104 Exotic V10, 106 Grand Prix V10, 107 Air-cooled Flat-six, 108 Turbo Straight-six, 109 Rally Five-cylinder, 111 Boxer Four Turbo, 120 1.9 TDI, 122 2.0 TSI EA888, 124 4-Rotor Wankel, 125 Cosworth GMA V12 |
+| Gate | `TRY_UNTESTED=1`. Without it, or without a readable table, the I5 turbo plays and the log says why |
+| Another set | `ndg_fo_bake out.bin 1 5 13 ...` (any engine but the two with a propeller); also add the numbers to `NSOUND_PROFILE` in `MODULES.conf` and to `foEngines` on the page (test 9 checks the three agree) |
+| A newer Firing Order | change the commit and the two SHA-256 values in `fetch_firing_order.sh`, then `FO_REBAKE=1 bash build_nsound.sh` |
+
+Host checks (`test_nsound.sh` section 9, 13 tests): every engine renders the demo at the built-in engines' loudness with
+the gearbox working; renders are reproducible; a cut-off or scrambled table is refused without a crash; the gate; a live
+pick. The built-in engines' output is byte-for-byte what it was before this was added. A 60 s full-throttle sweep through
+the whole rev range shows no blending wobble: the level strays from its trend by 0.1-0.2 dB rms (Muscle V8, 2.0 TSI,
+Cosworth V12), against 0.4 dB for the built-in I5. Rendering 40 s takes 0.46-0.51 s of CPU, against 0.54 s for the I5.
+
+Not tested: how they sound. Nobody has listened to a render yet, in a car or out of it.
 
 ## v3 (late)
 - **Audio over any source (approved by the maintainer; `dev/AGENTS.md`):** `NSOUND_MIX` 1 opens the car's **navigation overlay channel**, the one nav prompts use
@@ -107,6 +155,7 @@ The pedal value only reached the head unit when actually moving off (drive: 84 s
 | `../homescreen-pages/NdgNSound.qml` | hub page DRIVE › **N Sound**: tach + gear (amber while a paddle hold is on), load/overrun, the car's values, last event. Buttons: Start / Stop / Demo / Test tone. Settings: auto-start at plug, 8 engine chips, volume −/+, crackle Off/Mild/Wild, gearbox and paddle toggles |
 | `trace_from_canlog.py` | `can_all.log` → 20 Hz input trace, decoded exactly as ndg_canrx does. Use it to render any recorded drive offline |
 | `build_nsound.sh` | builds + audit (no socket/ioctl/exec/fork/dlopen) + runs `test_nsound.sh` |
+| `ndg_fo_bake.cpp`, `fetch_firing_order.sh` → `bin/ndg_nsound_fo.bin` | the Firing Order engine tables, baked on the build host (see above) |
 | `test/drive_g3_395_465.tsv` | 70 s of the drive, including the held paddle |
 
 Status files: `/tmp/.ndg_nsound.json` (synth, 5 Hz), `/tmp/.ndg_nsound_status` (supervisor line). The log is `logs/<time>/nsound/nsound_<time>.log`.

@@ -3,7 +3,7 @@
 // nothing is sent on CAN, the exterior pedestrian sound (AVAS) is untouched.
 // Actions (runner tap channel): 87 start (follow the car), 88 stop, 89 40 s parked demo, 84 5-min test tone.
 // Settings (stick ndg-settings.conf; a change = READ /tmp/.ndg_tap/aa/<KEY>_<value> + tap 62; the synth re-reads the
-// settings every 1 s, so they apply live): NSOUND_AUTO, NSOUND_PROFILE, NSOUND_VOL, NSOUND_POPS, NSOUND_SHIFTS, NSOUND_PADDLE,
+// settings every 1 s, so they apply live): NSOUND_AUTO, NSOUND_PROFILE (0-7; 101+ = Firing Order engines, card shown with TRY_UNTESTED=1), NSOUND_VOL, NSOUND_POPS, NSOUND_SHIFTS, NSOUND_PADDLE,
 // v3 (right column scrolls): NSOUND_START, NSOUND_IDLE_S, NSOUND_LIFT, NSOUND_PRND.
 // v3.5: NSOUND_BRIGHT (same card). v3.3: NSOUND_PUNCH, NSOUND_CRUISE_S, NSOUND_CRUISE_PCT, NSOUND_CRUISE_TOL (card "Loudness and cruising").
 // Live state: /tmp/.ndg_nsound.json (synth, 5 Hz: rpm, gear, load, overrun, event) + /tmp/.ndg_nsound_status (one line).
@@ -21,6 +21,13 @@ Item {
     property var profiles: [ { t: "N 2.0T", d: "4-cyl turbo hot hatch" }, { t: "V8", d: "crossplane burble" }, { t: "Flat-6", d: "high-rev howl" },
                              { t: "I5 turbo", d: "off-beat warble" }, { t: "V12", d: "smooth scream" }, { t: "Rotary", d: "buzzy brap" },
                              { t: "V-twin", d: "lumpy pulses" }, { t: "Electric+", d: "synth, no gears" } ]
+    // Firing Order engines (github.com/Meenic/firing-order, baked at build time into bin/ndg_nsound_fo.bin): NSOUND_PROFILE 100 + its
+    // engine number. Untested: the card shows, and the synth plays them, only with TRY_UNTESTED=1 (NDG Settings › Untested features).
+    property var foEngines: [ { v: 101, t: "Muscle V8", d: "6.2 L cross-plane" }, { v: 103, t: "Flat-plane V8", d: "4.5 L, 9,000 rpm" }, { v: 104, t: "Exotic V10", d: "5.2 L, even-firing" },
+                              { v: 125, t: "Cosworth V12", d: "4.0 L, 12,100 rpm" }, { v: 106, t: "Grand Prix V10", d: "3.0 L, 18,500 rpm" }, { v: 107, t: "Flat-six", d: "3.6 L air-cooled" },
+                              { v: 108, t: "Turbo Six", d: "3.0 L straight-six" }, { v: 109, t: "Rally Five", d: "2.2 L turbo warble" }, { v: 111, t: "Boxer Turbo", d: "2.5 L off-beat four" },
+                              { v: 122, t: "2.0 TSI", d: "turbo hot hatch" }, { v: 124, t: "4-Rotor", d: "2.6 L Wankel" }, { v: 120, t: "1.9 TDI", d: "diesel clatter" } ]
+    property bool untOn: setting("TRY_UNTESTED", 0) === 1
     function readTo(path, cb) {
         var x = new XMLHttpRequest()
         x.onreadystatechange = function() { if (x.readyState === XMLHttpRequest.DONE) cb(x.responseText || "") }
@@ -92,7 +99,7 @@ Item {
                 c.strokeStyle = tach.rpm >= tach.red && !pg.ev ? "#F07A6A" : "#5BD17A"; c.beginPath(); c.arc(cx, cy, r, a0, ang(tach.rpm), false); c.stroke()
                 c.fillStyle = "#7C8087"; c.font = "16px 'New HD2.1', sans-serif"; c.textAlign = "center"
                 for (var k = 0; k <= tach.scaleTop; k += 1000) {
-                    var a = ang(k), major = pg.ev ? (k % 2000 === 0) : true
+                    var a = ang(k), major = pg.ev || tach.scaleTop > 12000 ? (k % 2000 === 0) : true   // a Firing Order engine can rev to 18,500
                     c.strokeStyle = k >= tach.red && !pg.ev ? "#D25A4E" : "#7C8087"; c.lineWidth = 3
                     c.beginPath(); c.moveTo(cx + Math.cos(a) * (r - 24), cy + Math.sin(a) * (r - 24)); c.lineTo(cx + Math.cos(a) * (r - 12), cy + Math.sin(a) * (r - 12)); c.stroke()
                     if (major) c.fillText(String(k / 1000), cx + Math.cos(a) * (r - 42), cy + Math.sin(a) * (r - 42) + 6)
@@ -157,7 +164,7 @@ Item {
         NdgToggle { x: parent.width - 86; y: 58; on: pg.setting("NSOUND_AUTO", 0) === 1; onToggled: pg.pick("NSOUND_AUTO", on ? 0 : 1) }
     }
     NdgCard {
-        x: 0; y: 156 + 12; width: pg.rw; height: 174; title: "Engine"; note: "applies live"
+        id: engC; x: 0; y: 156 + 12; width: pg.rw; height: 174; title: "Engine"; note: pg.curProf > 100 && !pg.untOn ? "a Firing Order engine is picked but Untested features is off: the I5 turbo plays" : "applies live"
         help: "Each engine is synthesised from scratch: firing pulses in the right order and spacing for that layout, through exhaust resonances, plus intake, turbo whistle and blow-off, supercharger whine or crackle as fits. Electric+ is not an engine: a synth voice on the real motor speed, no gears."
         Grid { x: 0; y: 0; columns: 4; spacing: 8
             Repeater { model: pg.profiles
@@ -167,7 +174,17 @@ Item {
                     MouseArea { anchors.fill: parent; onClicked: pg.pick("NSOUND_PROFILE", index) } } } }
     }
     NdgCard {
-        x: 0; y: 156 + 12 + 174 + 12; width: pg.rw; height: 226; title: "Sound"; note: "75 % = the old 100 %; the car's volume knob scales it too"
+        id: foC; x: 0; y: engC.y + engC.height + 12; width: pg.rw; height: 238; visible: pg.untOn; title: "Firing Order engines"; note: "untested · applies live"
+        help: "Engines from Firing Order by Meenic (github.com/Meenic/firing-order, MIT licence), a program that simulates each cylinder, valve and exhaust pipe. That simulation is far too heavy for the head unit, so NDG's build runs it and stores short loops of each engine at many speeds and throttle positions; the car blends those loops. The gearbox, crackle, limiter and loudness settings are N Sound's own, as for the engines above. Not heard on a car yet. Engines that do not pop in Firing Order (the V12, the diesel) do not crackle here either."
+        Grid { x: 0; y: 0; columns: 4; spacing: 8
+            Repeater { model: pg.foEngines
+                Rectangle { width: (pg.rw - 36 - 24) / 4; height: 56; radius: 12; color: pg.curProf === modelData.v ? "#2E7D3E" : "#2B2D33"; border.color: pg.curProf === modelData.v ? "#4CAF62" : "#43464D"
+                    Text { x: 12; y: 4; width: parent.width - 20; elide: Text.ElideRight; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 20; text: modelData.t }
+                    Text { x: 12; y: 32; width: parent.width - 20; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: modelData.d }
+                    MouseArea { anchors.fill: parent; onClicked: pg.pick("NSOUND_PROFILE", modelData.v) } } } }
+    }
+    NdgCard {
+        id: souC; x: 0; y: (foC.visible ? foC.y + foC.height : engC.y + engC.height) + 12; width: pg.rw; height: 226; title: "Sound"; note: "75 % = the old 100 %; the car's volume knob scales it too"
         help: "Volume scales the engine. 75 % is what 100 % used to be. Above that the output is at its ceiling (a limiter keeps the peaks just under full scale), so it gets louder another way: the deep lows that road noise covers are trimmed, and their level goes to the range you do hear. 100 % is brighter and a little louder. Sub-bass that no car speaker plays is always removed. The car's own volume knob still applies on top. Crackle: the pops and bangs on lift-off, on the overrun and on downshifts (off by default). Crackle volume is the bangs' own level (10-100 %, 40 % default), set separately from the engine; the engine volume still scales both. Flywheel = how quickly the revs rise and fall when you rev it standing still (Light snaps back, Heavy lingers). Reverb = a little room sound around the engine (Cabin is subtle; the car adds its own). Switching off (auto stop / Stop) winds the engine down over about a second. Gearbox off = one long gear (rpm just follows speed). Paddles off = the regen paddles only change regen, as normal."
         // volume
         Text { x: 0; y: 6; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Volume" }
@@ -222,7 +239,7 @@ Item {
                 NdgToggle { x: parent.width - 86; y: 0; on: pg.setting(modelData.k, 1) === 1; onToggled: pg.pick(modelData.k, on ? 0 : 1) } } }
     }
     NdgCard {
-        id: behC; x: 0; y: 156 + 12 + 174 + 12 + 226 + 12; width: pg.rw; height: 250; title: "Behaviour"; note: "applies live"
+        id: behC; x: 0; y: souC.y + souC.height + 12; width: pg.rw; height: 250; title: "Behaviour"; note: "applies live"
         help: "Engine start: how the engine comes back after an auto stop. Instant = it is simply running at the right revs; Quick catch = a short flare from the revs you're at (no starter motor); Starter = cranks first, like a real car. Auto off = how long the engine idles standing still before it goes quiet (it restarts when you press the accelerator, release the brake in D, roll, pull a paddle or move the gear selector). Crackle on = how hard you must lift off for the pops: Hard lifts only, Normal, or Any lift (gentle driving). Gear selector: P and N let the engine rev freely, moving into D or R gives a drivetrain clunk and a small rev dip, and R adds a gear whine. The selector decode is our reading of the car's data (not confirmed for N)."
         property var rowsM: [
             { k: "NSOUND_START", t: "Engine start", d: 1, o: [ { v: 0, t: "Instant" }, { v: 1, t: "Quick catch" }, { v: 2, t: "Starter" } ] },
