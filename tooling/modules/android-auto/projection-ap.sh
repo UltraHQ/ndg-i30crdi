@@ -68,8 +68,9 @@ ap_down(){
   ( tmo 3 connmanctl enable wifi >/dev/null 2>&1 ) & _cm=$!; tmo 6 systemctl start supplicantmanager.path >/dev/null 2>&1; wait "$_cm" 2>/dev/null
   rm -rf "$ROOT"; echo "shared projection AP stopped; wlan0 returned to managed mode"
 }
-# regulatory country: projection-config.sh decides it (PT unless ndg-projection.conf COUNTRY= / AA_AP_COUNTRY)
-ap_country(){ _c=${PROJ_COUNTRY:-$(cat /tmp/.ndg_ap_country 2>/dev/null)}; case "$_c" in [A-Z][A-Z]) echo "$_c";; *) echo PT;; esac; }
+# regulatory country: projection-config.sh decides it (US default: unlocks UNII-1 36-48 without EU NO_IR/indoor-only
+# blocks and runs UNII-3 149-161 at full 200 mW instead of EU 25 mW SRD).
+ap_country(){ _c=${PROJ_COUNTRY:-$(cat /tmp/.ndg_ap_country 2>/dev/null)}; case "$_c" in [A-Z][A-Z]) echo "$_c";; *) echo US;; esac; }
 # a home-Wi-Fi client unit that some installs add (wifi-connect.service; not part of NDG) would take wlan0 back from the
 # AP: stop it while a projection owns the radio (Oldcustard 59baa46 ap_guard). Absent unit = nothing happens.
 # udhcpd for the AP ($bb = the stick's busybox when there is one); pid in $ROOT/udhcpd.pid
@@ -81,17 +82,9 @@ dhcp_up(){
 client_guard(){ command -v systemctl >/dev/null 2>&1 || return 0
   tmo 3 systemctl is-active wifi-connect.service >/dev/null 2>&1 || return 0
   tmo 10 systemctl stop wifi-connect.service >/dev/null 2>&1; echo "ap: stopped wifi-connect.service (a home-Wi-Fi client would take wlan0 back)"; }
-start_ap(){
-  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}; freq=$((5000 + ch * 5))
-  [ -d "/sys/class/net/$WLAN" ] || { grep -qi bcmdhd /proc/modules 2>/dev/null || modprobe bcmdhd 2>/dev/null; n=0; while [ ! -d "/sys/class/net/$WLAN" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done; }
-  [ -d "/sys/class/net/$WLAN" ] || { echo "no wlan0 device"; return 1; }
-  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$(ap_country)" >/dev/null 2>&1; tmo 4 wl -i "$WLAN" chanspec "$ch/20" >/dev/null 2>&1; }
-  tmo 8 systemctl stop supplicantmanager.path supplicantmanager.service >/dev/null 2>&1
-  client_guard
-  _k=$(pidof wpa_supplicant 2>/dev/null); [ -n "$_k" ] && kill -9 $_k 2>/dev/null
-  echo "ap: client Wi-Fi stopped (+$(el)s)"
-  # wait for the killed client to go (was a blind 1 s)
-  _n=0; while [ -n "$(pidof wpa_supplicant 2>/dev/null)" ] && [ "$_n" -lt 8 ]; do sleep 0.25; _n=$((_n+1)); done
+start_ap_try(){
+  _ssid=$1; _psk=$2; _ch=$3; _hidden=$4; _ctry=$5; _freq=$((5000 + _ch * 5))
+  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$_ctry" >/dev/null 2>&1; tmo 4 wl -i "$WLAN" chanspec "$_ch/20" >/dev/null 2>&1; }
   ip link set "$WLAN" down 2>/dev/null
   iw dev "$WLAN" set type __ap 2>/dev/null || { echo "iw could not set wlan0 to AP mode"; return 1; }
   ip link set "$WLAN" up 2>/dev/null
@@ -103,29 +96,56 @@ ctrl_interface=$ROOT/ctrl
 ap_scan=2
 max_num_sta=2
 network={
- ssid="$ssid"
+ ssid="$_ssid"
  mode=2
- frequency=$freq
+ frequency=$_freq
  key_mgmt=WPA-PSK
  proto=RSN
  pairwise=CCMP
  group=CCMP
- psk="$psk"
- ignore_broadcast_ssid=$hidden
+ psk="$_psk"
+ ignore_broadcast_ssid=$_hidden
 }
 EOF
   chmod 600 "$ROOT/wpa.conf"; chmod 700 "$ROOT"
   : > "$ROOT/wpa.log"
   wpa_supplicant -t -Dnl80211 -i"$WLAN" -c"$ROOT/wpa.conf" >>"$ROOT/wpa.log" 2>&1 & echo $! > "$ROOT/wpa.pid"
   n=0; while [ "$n" -lt 40 ]; do   # up to 10 s
-    grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null && break
-    kill -0 "$(cat "$ROOT/wpa.pid")" 2>/dev/null || { echo "wpa_supplicant exited: $(tail -n 8 "$ROOT/wpa.log")"; return 1; }
+    grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null && return 0
+    kill -0 "$(cat "$ROOT/wpa.pid")" 2>/dev/null || { echo "wpa_supplicant exited (ch=$_ch country=$_ctry): $(tail -n 6 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
     sleep 0.25; n=$((n+1))
   done
-  grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null || { echo "wpa_supplicant did not report AP-ENABLED within 10 s: $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
+  echo "wpa_supplicant did not report AP-ENABLED within 10 s (ch=$_ch country=$_ctry): $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"
+  kill "$(cat "$ROOT/wpa.pid" 2>/dev/null)" 2>/dev/null
+  return 1
+}
+start_ap(){
+  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}
+  [ -d "/sys/class/net/$WLAN" ] || { grep -qi bcmdhd /proc/modules 2>/dev/null || modprobe bcmdhd 2>/dev/null; n=0; while [ ! -d "/sys/class/net/$WLAN" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done; }
+  [ -d "/sys/class/net/$WLAN" ] || { echo "no wlan0 device"; return 1; }
+  tmo 8 systemctl stop supplicantmanager.path supplicantmanager.service >/dev/null 2>&1
+  client_guard
+  _k=$(pidof wpa_supplicant 2>/dev/null); [ -n "$_k" ] && kill -9 $_k 2>/dev/null
+  echo "ap: client Wi-Fi stopped (+$(el)s)"
+  # wait for the killed client to go (was a blind 1 s)
+  _n=0; while [ -n "$(pidof wpa_supplicant 2>/dev/null)" ] && [ "$_n" -lt 8 ]; do sleep 0.25; _n=$((_n+1)); done
+  _ctry=$(ap_country)
+  # EU automotive CLM blobs (DE/PT/etc.) mark UNII-1 (36-48) NO_IR / indoor-only; force US when ch < 149.
+  case "$ch" in 36|40|44|48) case "$_ctry" in US|CA|KR|JP|Q2|XZ) ;; *) _ctry=US;; esac;; esac
+  if ! start_ap_try "$ssid" "$psk" "$ch" "$hidden" "$_ctry"; then
+    # If BCM4359 CLM still hard-blocks UNII-1 (36-48) for AP mode, automatically fall back to ch 153 (US, 200 mW).
+    case "$ch" in
+      36|40|44|48)
+        echo "ap: ch $ch rejected by Wi-Fi CLM/driver under $_ctry; falling back to ch 153 (US)"
+        ch=153; _ctry=US
+        start_ap_try "$ssid" "$psk" "$ch" "$hidden" "$_ctry" || return 1
+        ;;
+      *) return 1;;
+    esac
+  fi
   command -v wl >/dev/null 2>&1 && tmo 3 wl -i "$WLAN" PM 0 >/dev/null 2>&1
   command -v iw >/dev/null 2>&1 && tmo 3 iw dev "$WLAN" set power_save off >/dev/null 2>&1
-  echo "ap: AP-ENABLED (+$(el)s, country=$(ap_country), PM=0)"
+  echo "ap: AP-ENABLED (+$(el)s, ch=$ch, country=$_ctry, PM=0)"
   printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file %s/leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$WLAN" "$ROOT" "$IP" "$IP" > "$ROOT/udhcpd.conf"
   # udhcpd exits at once when $IP is missing from wlan0, and the car's own Wi-Fi client can flush it between
   # AP-ENABLED and here: the phone then joins the AP but never gets an address (WifiConnectStatus -11).

@@ -461,6 +461,8 @@ fi
 
 chk_stop S5
 sec "S6 native session armed (WifiInfo = our AP) - waits for the SPP bridge"
+_ach=$(cat /run/ndg_projection_ap/channel 2>/dev/null)
+case "$_ach" in 36|40|44|48|149|153|157|161) CH="$_ach"; FREQ=$((5000 + CH * 5));; esac
 echo "$FREQ" > "$D/chan_mhz" 2>/dev/null; chmod 644 "$D/chan_mhz" 2>/dev/null   # AP channel for the WPP version request (fixes phone status -8)
 # native.log / vbtd.log are APPENDED for the whole boot (helper + bridge open them "a"; neither AppProjection nor vbtd
 # restarts clear them). This session's markers must come from lines written after this point, otherwise a second start

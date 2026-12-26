@@ -50,7 +50,7 @@ Item {
     // FAST feed (ndg_canrx /tmp/.ndg_fast.json, rewritten every 100 ms, ~300 B): steering, wheels, g, ADAS numbers.
     // Polled at 100 ms only while a page that animates them is open (the car's QML JS runs interpreter-only).
     property var f: ({})
-    property bool fastOn: page === "NdgSpeed.qml" || page === "NdgAdas.qml" || page === "NdgBattery.qml" || page === "NdgEngine.qml"
+    property bool fastOn: page === "NdgSpeed.qml" || page === "NdgAdas.qml" || page === "NdgBattery.qml" || page === "NdgEngine.qml" || page === "NdgDiag.qml"
     // the fast (high-rate can1) CAN data was never seen on this car (ndg_canrx FAST_SEEN 0, after 10 s of CAN data): the
     // pages fall back to the slow feed (can0 / vendor values, on change). "" = fine or no CAN data yet. One short line.
     function fastNote() {

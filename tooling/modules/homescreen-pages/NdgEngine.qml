@@ -316,7 +316,8 @@ Item {
 
     Flickable {
         id: fl; x: 0; y: 0; width: pg.width; height: pg.height - 26
-        contentWidth: pg.width; contentHeight: 594; clip: true
+        contentWidth: pg.width; contentHeight: 580; clip: true
+        interactive: contentHeight > height
         flickableDirection: Flickable.VerticalFlick; boundsBehavior: Flickable.StopAtBounds
 
         Text { id: ttl; x: 0; y: 0; text: "Engine · Oil Temp"; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 32 }
@@ -326,7 +327,7 @@ Item {
 
         // ==================== ROW 1: OIL TEMP (HERO) | RPM / BOOST & GEAR | TEMPERATURES ====================
         NdgCard {
-            id: oilCard; x: 0; y: 44; width: pg.col1W; height: 266; title: "Engine oil temperature"
+            id: oilCard; x: 0; y: 42; width: pg.col1W; height: 262; title: "Engine oil temperature"
             note: pg.oilSrc !== "" ? pg.oilSrc : "0x492 / 0x15E"
             accent: pg.clusterState === "oil"
 
@@ -393,7 +394,7 @@ Item {
         }
 
         NdgCard {
-            id: boostCard; x: pg.col2X; y: 44; width: pg.col2W; height: 266
+            id: boostCard; x: pg.col2X; y: 42; width: pg.col2W; height: 262
             title: pg.hasBoost ? "Turbo boost · RPM" : "Engine RPM · Gear"
             note: pg.hasBoost ? pg.boostSrc : "EMS11 / TCU"
 
@@ -429,10 +430,10 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 44; width: pg.col3W; height: 266; title: "Temperatures"
+            x: pg.col3X; y: 42; width: pg.col3W; height: 262; title: "Temperatures"
             accent: pg.coolDownSec > 0
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 6
+                x: 0; y: 0; width: parent.width; spacing: 5
                 NdgRow { label: "Coolant"; value: pg.f1(pg.coolC, 1) + " °C"; src: pg.coolSrc }
                 NdgBarMeter { width: parent.width; value: pg.coolC; max: 130; target: 90; fill: pg.warmColor(pg.coolC) }
                 NdgRow { label: "Diesel fuel"; value: pg.f1(pg.fuelC, 1) + " °C"; src: "CAN1 0x545" }
@@ -458,9 +459,9 @@ Item {
 
         // ==================== ROW 2: POWER/TORQUE/PEDALS | SPEED & G-FORCE | CRDi / 12V ====================
         NdgCard {
-            x: 0; y: 322; width: pg.col1W; height: 272; title: "Power · torque · pedals"
+            x: 0; y: 314; width: pg.col1W; height: 266; title: "Power · torque · pedals"
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 5
+                x: 0; y: 0; width: parent.width; spacing: 4
                 Row {
                     spacing: 24
                     Column {
@@ -486,7 +487,7 @@ Item {
         }
 
         NdgCard {
-            x: pg.col2X; y: 322; width: pg.col2W; height: 272; title: "Speed · G-Force"
+            x: pg.col2X; y: 314; width: pg.col2W; height: 266; title: "Speed · G-Force"
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 4
                 NdgRow { label: "Speed"; value: pg.f1(pg.spd, 0) + " km/h"; src: "0x4F1 / 0x56E" }
@@ -498,7 +499,7 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 322; width: pg.col3W; height: 272; title: "CRDi · 12 V"
+            x: pg.col3X; y: 314; width: pg.col3W; height: 266; title: "CRDi · 12 V"
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 3
                 NdgRow {

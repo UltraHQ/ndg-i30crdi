@@ -29,7 +29,7 @@ if [ -f "$PROJ_FILE" ]; then
     case "$k" in SSID) PROJ_SSID=$v;; CHANNEL) PROJ_CH=$v;; HIDDEN) PROJ_HIDDEN=$v;; NAME) PROJ_NAME=$v;; COUNTRY) [ -n "${AA_AP_COUNTRY:-}" ] || PROJ_COUNTRY=$v;; esac
   done < "$PROJ_FILE"
 fi
-PROJ_COUNTRY=$(printf '%s' "$PROJ_COUNTRY" | tr -cd 'A-Za-z' | tr 'a-z' 'A-Z'); [ "${#PROJ_COUNTRY}" = 2 ] || PROJ_COUNTRY=DE
+PROJ_COUNTRY=$(printf '%s' "$PROJ_COUNTRY" | tr -cd 'A-Za-z' | tr 'a-z' 'A-Z'); [ "${#PROJ_COUNTRY}" = 2 ] || PROJ_COUNTRY=US
 printf '%s\n' "$PROJ_COUNTRY" > /tmp/.ndg_ap_country 2>/dev/null
 case "$PROJ_SSID" in ''|*[!A-Za-z0-9._-]*) PROJ_SSID=InsterAA;; esac
 [ "${#PROJ_SSID}" -le 32 ] || PROJ_SSID=InsterAA
