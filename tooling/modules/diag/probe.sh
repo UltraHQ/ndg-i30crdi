@@ -1,0 +1,13 @@
+#!/bin/sh
+# MENU-TITLE: Export UDS/OBD-II ECU probe to USB
+# MENU-DESC: Dump supported 0x7E0 ECM & 48V BMS UDS DIDs to USB (uds_probe.txt)
+# MENU-HIDE: 1
+. "$(dirname "$0")/../_common.sh"
+
+BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
+TMP="/tmp/.ndg_uds_probe.txt"
+[ -x "$BIN" ] || exit 1
+"$BIN" probe can1 "$TMP"
+if [ -n "${USB_ROOT:-}" ] && [ -d "$USB_ROOT" ]; then
+  cp "$TMP" "$USB_ROOT/uds_probe.txt" 2>/dev/null && sync
+fi
