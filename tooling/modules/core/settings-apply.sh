@@ -139,5 +139,10 @@ fi
 if [ -f "$NDG_MODS/core/instant-ui.sh" ]; then
   if [ "$(get INSTANT_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/instant-ui.sh" off; else L="$L" sh "$NDG_MODS/core/instant-ui.sh" on; fi
 fi
+
+# MATERIAL_VOL: Material 3 volume pill OSD with smooth fade & bar easing
+if [ -f "$NDG_MODS/core/material-vol.sh" ]; then
+  if [ "$(get MATERIAL_VOL)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-vol.sh" off; else L="$L" sh "$NDG_MODS/core/material-vol.sh" on; fi
+fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0
