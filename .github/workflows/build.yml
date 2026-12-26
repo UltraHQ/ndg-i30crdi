@@ -36,6 +36,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ndg-stick, path: out/ndg/ }
       - uses: actions/upload-artifact@v4
+        with: { name: ndg-i30-stick, path: out/i30/ }
+      - uses: actions/upload-artifact@v4
         with: { name: busybox-gpl-source, path: gpl-source/ }
       - name: Release notes (this tag's section of CHANGELOG.md)
         if: startsWith(github.ref, 'refs/tags/v')

@@ -998,25 +998,29 @@ static int do_probe_txt(int s, const char *ifname, const char *out_path) {
             fputc('\n', f);
         }
     }
-    /* 4. 48V MHEV / BMS scan on 0x7E2, 0x7E4, 0x7E5, 0x7E6 */
-    static const uint32_t bms_ecus[][2] = { {0x7E2, 0x7EA}, {0x7E4, 0x7EC}, {0x7E5, 0x7ED}, {0x7E6, 0x7EE} };
-    for (int e = 0; e < 4; e++) {
-        static const uint16_t bdids[] = { 0x0101, 0x0102, 0x0105, 0xF187 };
-        for (int i = 0; i < 4; i++) {
-            uint8_t req[3] = { 0x22, (uint8_t)(bdids[i] >> 8), (uint8_t)(bdids[i] & 0xFF) };
-            int n = isotp_txrx(s, bms_ecus[e][0], bms_ecus[e][1], req, 3, resp, sizeof(resp), 200);
+    /* 4. 7-DCT TCU (0x7E1/0x7E9) & 48V MHEV / BMS scan on 0x7E2, 0x7E4, 0x7E5, 0x7E6 */
+    static const uint32_t extra_ecus[][2] = {
+        {0x7E1, 0x7E9}, {0x7E2, 0x7EA}, {0x7E4, 0x7EC}, {0x7E5, 0x7ED}, {0x7E6, 0x7EE}
+    };
+    for (int e = 0; e < 5; e++) {
+        static const uint16_t edids[] = { 0x0101, 0x0102, 0x0103, 0x0105, 0xF187 };
+        for (int i = 0; i < 5; i++) {
+            uint8_t req[3] = { 0x22, (uint8_t)(edids[i] >> 8), (uint8_t)(edids[i] & 0xFF) };
+            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req, 3, resp, sizeof(resp), 200);
             if (n > 0 && resp[0] == 0x62) {
-                fprintf(f, "%03X UDS 22%04X -> (%dB)", bms_ecus[e][0], bdids[i], n);
+                fprintf(f, "%03X UDS 22%04X -> (%dB)", extra_ecus[e][0], edids[i], n);
                 for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
                 fputc('\n', f);
             }
         }
-        uint8_t req21[2] = { 0x21, 0x01 };
-        int n = isotp_txrx(s, bms_ecus[e][0], bms_ecus[e][1], req21, 2, resp, sizeof(resp), 200);
-        if (n > 0 && resp[0] == 0x61) {
-            fprintf(f, "%03X KWP 2101 -> (%dB)", bms_ecus[e][0], n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
-            fputc('\n', f);
+        for (uint8_t lid = 0x01; lid <= 0x03; lid++) {
+            uint8_t req21[2] = { 0x21, lid };
+            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req21, 2, resp, sizeof(resp), 200);
+            if (n > 0 && resp[0] == 0x61) {
+                fprintf(f, "%03X KWP 21%02X -> (%dB)", extra_ecus[e][0], lid, n);
+                for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+                fputc('\n', f);
+            }
         }
     }
     fclose(f);
