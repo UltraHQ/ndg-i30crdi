@@ -378,11 +378,11 @@ Item {
             }
         }
 
-        // Right card: 48V MHEV BMS + OBD Motor values
+        // Right card: 48V MHEV BMS + 7-DCT + OBD Motor values
         NdgCard {
             x: parent.halfW + 14; y: 60; width: parent.halfW; height: parent.height - 60
-            title: "48 V MHEV BMS · Motor-OBD"
-            note: (pg.live && pg.live.bms_ok) ? ("BMS600PD (" + pg.live.bms_tx + ") · 12S Li-Ion") : "0x7E4 / 0x7E0"
+            title: "48 V BMS · 7-DCT · Motor-OBD"
+            note: (pg.live && pg.live.bms_ok) ? ("BMS600PD · 7-DCT (0x7E1)") : "0x7E4 / 0x7E1 / 0x7E0"
 
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 8
@@ -415,17 +415,30 @@ Item {
                     src: "220203"
                 }
                 NdgRow {
-                    label: "Luftmasse (MAF) · Raildruck"
-                    value: (pg.live && (pg.live.maf_gs !== undefined || pg.live.rail_bar !== undefined))
-                           ? (pg.f1(pg.live.maf_gs, 2) + " g/s  ·  " + (pg.live.rail_bar !== undefined ? (Math.round(pg.live.rail_bar) + " bar") : "--"))
+                    label: "7-DCT Kupplung K1 / K2 · TCU"
+                    value: (pg.live && pg.live.dct_ok)
+                           ? (pg.live.dct_k1 + " °C  /  " + pg.live.dct_k2 + " °C"
+                              + (pg.live.dct_tcu !== undefined ? ("  ·  " + pg.live.dct_tcu + " °C") : ""))
                            : "--"
-                    src: "0x10 / 0x59"
+                    valueColor: (pg.live && pg.live.dct_ok && (pg.live.dct_k1 >= 220 || pg.live.dct_k2 >= 220))
+                                ? "#F06A5B"
+                                : ((pg.live && pg.live.dct_ok && (pg.live.dct_k1 >= 160 || pg.live.dct_k2 >= 160)) ? "#D9A441" : "#F0F1F2")
+                    src: "7E1 2201A5"
                 }
                 NdgRow {
-                    label: "Verbrauch · ECU-Spannung"
-                    value: (pg.live && (pg.live.fuel_lh !== undefined || pg.live.ecu_v !== undefined))
-                           ? (pg.f1(pg.live.fuel_lh, 2) + " L/h  ·  " + pg.f1(pg.live.ecu_v, 2) + " V") : "--"
-                    src: "0x5E / 0x42"
+                    label: "Ladedruck Ist / Soll · Raildruck"
+                    value: (pg.live && (pg.live.boost_act !== undefined || pg.live.rail_bar !== undefined))
+                           ? ((pg.live.boost_act !== undefined ? (pg.f1(pg.live.boost_act, 2) + "/" + pg.f1(pg.live.boost_cmd, 2) + " bar") : "--")
+                              + "  ·  "
+                              + (pg.live.rail_bar !== undefined ? (Math.round(pg.live.rail_bar) + " bar") : "--"))
+                           : "--"
+                    src: "0x70 / 0x59"
+                }
+                NdgRow {
+                    label: "MAF · Verbrauch · ECU-Spannung"
+                    value: (pg.live && (pg.live.maf_gs !== undefined || pg.live.fuel_lh !== undefined || pg.live.ecu_v !== undefined))
+                           ? (pg.f1(pg.live.maf_gs, 1) + " g/s · " + pg.f1(pg.live.fuel_lh, 2) + " L/h · " + pg.f1(pg.live.ecu_v, 2) + " V") : "--"
+                    src: "10/5E/42"
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap

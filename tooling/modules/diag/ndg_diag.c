@@ -961,6 +961,7 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     int has_rail = 0; double rail_bar = 0;
     int has_fuelrate = 0; double fuel_lh = 0;
     int has_ecuv = 0; double ecu_v = 0;
+    int has_boost = 0; double boost_act_bar = 0, boost_cmd_bar = 0;
 
     /* 0x01 0x7A: DPF Bank 1 (Byte A = support mask, B/C = signed diff pressure * 0.01 kPa -> *0.1 hPa) */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x7A, d, sizeof(d));
@@ -1014,6 +1015,40 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     /* 0x01 0x42: Control Module Voltage */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x42, d, sizeof(d));
     if (n >= 2) { ecm_ok = 1; ecu_v = ((d[0] << 8) | d[1]) * 0.001; has_ecuv = 1; }
+    /* 0x01 0x70: Boost Pressure Control (A=mask, B:C=Commanded * 0.03125 kPa, D:E=Actual * 0.03125 kPa) */
+    n = obd01_query(s, 0x7E0, 0x7E8, 0x70, d, sizeof(d));
+    if (n >= 5 && (d[0] & 0x03) == 0x03) {
+        ecm_ok = 1;
+        boost_cmd_bar = (((d[1] << 8) | d[2]) * 0.03125) * 0.01;
+        boost_act_bar = (((d[3] << 8) | d[4]) * 0.03125) * 0.01;
+        has_boost = 1;
+    }
+
+    /* 7-DCT TCU (0x7E1 / 0x7E9, Hyundai D7UF1 / 954A22D000):
+     * 10 03 Extended Session + 22 01 A5: p[6..7]=TCU temp (°C), p[12..13]=Clutch K1 (°C), p[14..15]=Clutch K2 (°C) */
+    int dct_ok = 0;
+    int dct_k1_c = -999, dct_k2_c = -999, dct_tcu_c = -999;
+    {
+        uint8_t dresp[128];
+        const uint8_t ext[2] = { 0x10, 0x03 };
+        int dn = isotp_txrx(s, 0x7E1, 0x7E9, ext, 2, dresp, sizeof(dresp), 250);
+        if (dn >= 2 && dresp[0] == 0x50) {
+            const uint8_t ra5[3] = { 0x22, 0x01, 0xA5 };
+            dn = isotp_txrx(s, 0x7E1, 0x7E9, ra5, 3, dresp, sizeof(dresp), 280);
+            if (dn >= 19 && dresp[0] == 0x62 && dresp[1] == 0x01 && dresp[2] == 0xA5) {
+                const uint8_t *p = dresp + 3;
+                int16_t tcu = (int16_t)((p[6] << 8) | p[7]);
+                int16_t k1  = (int16_t)((p[12] << 8) | p[13]);
+                int16_t k2  = (int16_t)((p[14] << 8) | p[15]);
+                if (k1 >= -40 && k1 <= 400 && k2 >= -40 && k2 <= 400) {
+                    dct_ok = 1;
+                    dct_k1_c = k1;
+                    dct_k2_c = k2;
+                    if (tcu >= -40 && tcu <= 200) dct_tcu_c = tcu;
+                }
+            }
+        }
+    }
 
     /* 48V MHEV BMS (0x7E4 / 0x7EC, Hyundai BMS600PD / 375M0-G4000):
      * Enter Extended Diagnostic Session (10 03), then read:
@@ -1109,6 +1144,12 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     if (has_rail) fprintf(f, ",\"rail_bar\":%.0f", rail_bar);
     if (has_fuelrate) fprintf(f, ",\"fuel_lh\":%.2f", fuel_lh);
     if (has_ecuv) fprintf(f, ",\"ecu_v\":%.2f", ecu_v);
+    if (has_boost) fprintf(f, ",\"boost_act\":%.2f,\"boost_cmd\":%.2f", boost_act_bar, boost_cmd_bar);
+    fprintf(f, ",\"dct_ok\":%d", dct_ok);
+    if (dct_ok) {
+        fprintf(f, ",\"dct_k1\":%d,\"dct_k2\":%d", dct_k1_c, dct_k2_c);
+        if (dct_tcu_c > -500) fprintf(f, ",\"dct_tcu\":%d", dct_tcu_c);
+    }
     fprintf(f, ",\"bms_ok\":%d", bms_ok);
     if (bms_ok) {
         fprintf(f, ",\"bms_tx\":\"0x%03X\"", bms_tx);
