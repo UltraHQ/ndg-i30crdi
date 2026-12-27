@@ -676,8 +676,10 @@ static int dbus_init(void) {
     return 0;
 }
 /* Send UDS request via MICOM SetTMUVCRMRequest (wire cmd 0x143) and wait for NotifyTMUVCRMResponseEvent.
- * Payload: [tx_id_hi, tx_id_lo, req[0..req_len-1]] (verified in TmsVcrmApp 0x29867c). */
-static int vcrm_txrx_raw(uint32_t tx_id, const uint8_t *req, int req_len, uint8_t *raw_out, int raw_cap, int tmo_ms) {
+ * Payload: [tx_id_hi, tx_id_lo, req[0..req_len-1]] (verified in TmsVcrmApp 0x29867c).
+ * Loops through UDS 0x7F <sid> 0x78 (ResponsePending) and skips stale replies from other ECUs/SIDs. */
+static int vcrm_txrx_raw(uint32_t tx_id, uint32_t rx_id, const uint8_t *req, int req_len,
+                         uint8_t *raw_out, int raw_cap, int tmo_ms) {
     if (g_dfd < 0 && dbus_init() < 0) return -1;
     if (req_len < 1 || req_len > 8) return -1;
     db_drain();
@@ -688,8 +690,36 @@ static int vcrm_txrx_raw(uint32_t tx_id, const uint8_t *req, int req_len, uint8_
     uint32_t s = db_send_call("com.lge.car.micom", "/Tmu", "com.lge.car.micom.tmu",
                               "SetTMUVCRMRequest", ay, (size_t)(2 + req_len));
     if (!s || db_wait_reply(s, 1000) != 0) return -1;
-    int n = db_wait_msg(0, raw_out, raw_cap, tmo_ms);
-    return n > 0 ? n : 0;
+
+    uint8_t pos_sid = (uint8_t)(req[0] + 0x40);
+    int64_t deadline = now_ms() + tmo_ms;
+    while (1) {
+        int64_t rem = deadline - now_ms();
+        if (rem <= 0) return 0;
+        int n = db_wait_msg(0, raw_out, raw_cap, (int)rem);
+        if (n <= 0) return 0;
+        /* Ignore unrelated ECU replies if rx_id is specified */
+        int off = 0;
+        if (n >= 3 && rx_id != 0) {
+            uint32_t got_id = ((uint32_t)raw_out[0] << 8) | raw_out[1];
+            if (got_id != rx_id) continue;
+            off = 2;
+        }
+        /* Handle UDS 0x7F <sid> 0x78 ResponsePending: keep waiting for the real reply! */
+        if (n - off >= 3 && raw_out[off] == 0x7F && raw_out[off + 1] == req[0] && raw_out[off + 2] == 0x78) {
+            deadline = now_ms() + 2000;
+            continue;
+        }
+        /* Ignore stale 0x7F from a previous different SID */
+        if (n - off >= 2 && raw_out[off] == 0x7F && raw_out[off + 1] != req[0]) {
+            continue;
+        }
+        /* Accept matching positive response or matching negative response */
+        if (n - off >= 1 && (raw_out[off] == pos_sid || raw_out[off] == 0x7F)) {
+            return n;
+        }
+        return n;
+    }
 }
 
 /*
@@ -702,13 +732,12 @@ static int isotp_txrx(int s, uint32_t tx_id, uint32_t rx_id,
                       uint8_t *resp, int resp_cap, int timeout_ms) {
     (void)s;
     uint8_t raw[512];
-    int n = vcrm_txrx_raw(tx_id, req, req_len, raw, sizeof(raw), timeout_ms);
+    int n = vcrm_txrx_raw(tx_id, rx_id, req, req_len, raw, sizeof(raw), timeout_ms);
     if (n <= 0) return n;
     int off = 0;
-    /* Strip leading 2-byte rx_id (e.g. 07 E8) if MICOM prefixes it */
+    /* Strip leading 2-byte rx_id (e.g. 07 E8) */
     if (n >= 3 && (((uint32_t)raw[0] << 8) | raw[1]) == rx_id) {
         off = 2;
-        /* Some MICOM replies also include a 1-byte or 2-byte payload length after rx_id */
         uint8_t pos_sid = (uint8_t)(req[0] + 0x40);
         if (n - off >= 2 && raw[off] != pos_sid && raw[off] != 0x7F) {
             if (raw[off + 1] == pos_sid || raw[off + 1] == 0x7F) off += 1;
@@ -961,14 +990,16 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
             }
         }
     }
-    /* 0x01 0x8B: Diesel Aftertreatment Status (A = mask, B = status, C = normalized trigger %, D/E = avg dist km) */
+    /* 0x01 0x8B: Diesel Aftertreatment Status
+     * SAE J1979: A=mask, B=status (bit0=active), C=norm trigger (%/2.55), D:E=avg time (min), F:G=avg dist (km) */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x8B, d, sizeof(d));
     if (n >= 2) {
         ecm_ok = 1;
         has_regen = 1;
         regen_act = (d[1] & 0x01) ? 1 : 0;
         if (n >= 3 && (d[0] & 0x04)) regen_trig = d[2] * 100.0 / 255.0;
-        if (n >= 5 && (d[0] & 0x08)) regen_avg_km = (double)((d[3] << 8) | d[4]);
+        if (n >= 7 && (d[0] & 0x10)) regen_avg_km = (double)((d[5] << 8) | d[6]);
+        else if (n >= 5 && (d[0] & 0x08)) regen_avg_km = (double)((d[3] << 8) | d[4]);
     }
     /* 0x01 0x85: NOx Reagent / AdBlue System (A = mask, B = level % = B*100/255) */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x85, d, sizeof(d));
@@ -1061,18 +1092,19 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
     FILE *f = fopen(out_path, "w");
     if (!f) return -1;
     int db_ok = (dbus_init() == 0);
-    fprintf(f, "# ndg_diag MICOM VCRM UDS probe (SetTMUVCRMRequest -> NotifyTMUVCRMResponseEvent)\n");
+    fprintf(f, "# ndg_diag MICOM VCRM UDS probe v2 (with 7F xx 78 ResponsePending wait)\n");
     fprintf(f, "# dbus=%s\n", g_dbus_err[0] ? g_dbus_err : "uninit");
     if (!db_ok) { fclose(f); return -1; }
 
     uint8_t raw[512];
     int n;
 
-    /* 0. Raw UDS 0x19 0x02 0xFF DTC read on 0x7E0 (verifies exact MICOM reply header!) */
-    {
+    /* 0. UDS 0x19 0x02 0xFF DTC read on 0x7E0, 0x7E1, 0x7E4 */
+    static const uint32_t dtc_ecus[][2] = { {0x7E0,0x7E8}, {0x7E1,0x7E9}, {0x7E4,0x7EC} };
+    for (int i = 0; i < 3; i++) {
         const uint8_t req[3] = { 0x19, 0x02, 0xFF };
-        n = vcrm_txrx_raw(0x7E0, req, 3, raw, sizeof(raw), 500);
-        fprintf(f, "7E0 VCRM 1902FF -> (%dB)", n);
+        n = vcrm_txrx_raw(dtc_ecus[i][0], dtc_ecus[i][1], req, 3, raw, sizeof(raw), 600);
+        fprintf(f, "%03X VCRM 1902FF -> (%dB)", dtc_ecus[i][0], n);
         for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
         fputc('\n', f);
     }
@@ -1080,7 +1112,7 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
     static const uint8_t bmps[] = { 0x00, 0x20, 0x40, 0x60, 0x80, 0xA0 };
     for (int i = 0; i < (int)sizeof(bmps); i++) {
         uint8_t req[2] = { 0x01, bmps[i] };
-        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
+        n = vcrm_txrx_raw(0x7E0, 0x7E8, req, 2, raw, sizeof(raw), 350);
         if (n > 0) {
             fprintf(f, "7E0 OBD 01%02X -> (%dB)", bmps[i], n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
@@ -1088,57 +1120,31 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
         }
     }
     /* 2. Key OBD-II diesel PIDs */
-    static const uint8_t dpids[] = { 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x85, 0x86, 0x8B, 0x8F, 0x9E };
+    static const uint8_t dpids[] = { 0x10, 0x23, 0x2F, 0x42, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x85, 0x8B, 0x8F, 0x9E };
     for (int i = 0; i < (int)sizeof(dpids); i++) {
         uint8_t req[2] = { 0x01, dpids[i] };
-        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
-        if (n > 0) {
+        n = vcrm_txrx_raw(0x7E0, 0x7E8, req, 2, raw, sizeof(raw), 350);
+        if (n > 0 && !(n >= 3 && raw[2] == 0x7F)) {
             fprintf(f, "7E0 OBD 01%02X -> (%dB)", dpids[i], n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
             fputc('\n', f);
         }
     }
-    /* 3. Hyundai/Bosch CRDi UDS 0x22 & 0x21 DIDs on 0x7E0 */
-    static const uint16_t ecm_dids[] = {
-        0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x1001, 0x1002,
-        0xED94, 0xF187, 0xF189, 0xF195, 0xF1A0
+    /* 3. Targeted UDS 0x22 DID discovery on 0x7E0 (ECM), 0x7E1 (7-DCT 954A22D000), 0x7E4 (48V BMS 375M0-G4000) */
+    static const uint16_t probe_dids[] = {
+        0x0100, 0x0106, 0x0107, 0x0110, 0x0120,
+        0x1001, 0x1002, 0x1003, 0x1004, 0x1005,
+        0x2001, 0x2002, 0x2003, 0x2004,
+        0xD001, 0xD002, 0xD003, 0xD004,
+        0xE001, 0xE002, 0xE003, 0xE004, 0xE005, 0xE006, 0xE007, 0xE008,
+        0xF001, 0xF002, 0xF003, 0xF004, 0xF100, 0xF101, 0xF102, 0xF190
     };
-    for (int i = 0; i < (int)(sizeof(ecm_dids) / sizeof(ecm_dids[0])); i++) {
-        uint8_t req[3] = { 0x22, (uint8_t)(ecm_dids[i] >> 8), (uint8_t)(ecm_dids[i] & 0xFF) };
-        n = vcrm_txrx_raw(0x7E0, req, 3, raw, sizeof(raw), 350);
-        if (n > 0) {
-            fprintf(f, "7E0 UDS 22%04X -> (%dB)", ecm_dids[i], n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
-            fputc('\n', f);
-        }
-    }
-    for (uint8_t lid = 0x01; lid <= 0x06; lid++) {
-        uint8_t req[2] = { 0x21, lid };
-        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
-        if (n > 0) {
-            fprintf(f, "7E0 KWP 21%02X -> (%dB)", lid, n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
-            fputc('\n', f);
-        }
-    }
-    /* 4. 7-DCT TCU (0x7E1), 48V BMS (0x7E2/7E4/7E5/7E6), Cluster (0x7C6) */
-    static const uint32_t extra_ecus[] = { 0x7E1, 0x7E2, 0x7E4, 0x7E5, 0x7E6, 0x7C6 };
-    for (int e = 0; e < 6; e++) {
-        static const uint16_t edids[] = { 0x0101, 0x0102, 0x0103, 0x0105, 0xF187 };
-        for (int i = 0; i < 5; i++) {
-            uint8_t req[3] = { 0x22, (uint8_t)(edids[i] >> 8), (uint8_t)(edids[i] & 0xFF) };
-            n = vcrm_txrx_raw(extra_ecus[e], req, 3, raw, sizeof(raw), 300);
-            if (n > 0) {
-                fprintf(f, "%03X UDS 22%04X -> (%dB)", extra_ecus[e], edids[i], n);
-                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
-                fputc('\n', f);
-            }
-        }
-        for (uint8_t lid = 0x01; lid <= 0x03; lid++) {
-            uint8_t req21[2] = { 0x21, lid };
-            n = vcrm_txrx_raw(extra_ecus[e], req21, 2, raw, sizeof(raw), 300);
-            if (n > 0) {
-                fprintf(f, "%03X KWP 21%02X -> (%dB)", extra_ecus[e], lid, n);
+    for (int e = 0; e < 3; e++) {
+        for (int i = 0; i < (int)(sizeof(probe_dids) / sizeof(probe_dids[0])); i++) {
+            uint8_t req[3] = { 0x22, (uint8_t)(probe_dids[i] >> 8), (uint8_t)(probe_dids[i] & 0xFF) };
+            n = vcrm_txrx_raw(dtc_ecus[e][0], dtc_ecus[e][1], req, 3, raw, sizeof(raw), 250);
+            if (n > 3 && raw[2] == 0x62) {
+                fprintf(f, "%03X UDS 22%04X -> (%dB)", dtc_ecus[e][0], probe_dids[i], n);
                 for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
                 fputc('\n', f);
             }
@@ -1182,7 +1188,7 @@ int main(int argc, char **argv) {
     int s = dbus_init();
     if (s < 0) {
         char msg[128];
-        snprintf(msg, sizeof(msg), "MICOM D-Bus nicht verfuegbar (%s)", g_dbus_err);
+        snprintf(msg, sizeof(msg), "MICOM D-Bus nicht verfuegbar (%.80s)", g_dbus_err);
         write_result_json(out_path, "micom", mode, msg, ecu_ok, ecu_cnt, dtcs, 0);
         fprintf(stderr, "ndg_diag: %s\n", msg);
         return 1;
