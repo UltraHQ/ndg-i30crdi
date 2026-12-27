@@ -757,6 +757,8 @@ static int parse_uds_1902(const uint8_t *resp, int len, int ecu_idx, DtcItem *ou
     for (int i = 3; i + 3 < len && count < max_out; i += 4) {
         uint8_t b0 = resp[i], b1 = resp[i + 1], b2 = resp[i + 2], st = resp[i + 3];
         if (b0 == 0 && b1 == 0 && b2 == 0) continue;
+        /* Ignore non-fault "testNotCompleted" entries (0x40/0x50) where active/pending/confirmed/MIL are all 0 */
+        if ((st & 0x8D) == 0) continue;
         DtcItem *d = &out[count++];
         decode_dtc_bytes(b0, b1, 1, b2, d->code, d->base);
         d->status = st;
@@ -857,22 +859,23 @@ static int do_scan(int s, int ecu_ok[NUM_ECUS], int ecu_cnt[NUM_ECUS], DtcItem *
         ecu_ok[i] = 0;
         ecu_cnt[i] = 0;
         int before = ndtcs;
-        const uint8_t req_all[3] = { 0x19, 0x02, 0xFF };
-        int n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_all, 3, resp, sizeof(resp), 260);
+        /* Mask 0x8D = testFailed(0x01) | pending(0x04) | confirmed(0x08) | MIL(0x80); avoids 0x40/0x50 non-faults */
+        const uint8_t req_8d[3] = { 0x19, 0x02, 0x8D };
+        int n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_8d, 3, resp, sizeof(resp), 450);
         if (n >= 3 && resp[0] == 0x59 && resp[1] == 0x02) {
             ecu_ok[i] = 1;
             ndtcs = parse_uds_1902(resp, n, i, dtcs, ndtcs, max_dtcs);
         } else {
             /* Fallback 1: UDS mask 0x09 (active + confirmed) */
             const uint8_t req_09[3] = { 0x19, 0x02, 0x09 };
-            n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_09, 3, resp, sizeof(resp), 220);
+            n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_09, 3, resp, sizeof(resp), 350);
             if (n >= 3 && resp[0] == 0x59 && resp[1] == 0x02) {
                 ecu_ok[i] = 1;
                 ndtcs = parse_uds_1902(resp, n, i, dtcs, ndtcs, max_dtcs);
             } else if (ECUS[i].try_obd) {
                 /* Fallback 2: OBD-II Mode 03 (stored DTCs) */
                 const uint8_t req_03[1] = { 0x03 };
-                n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_03, 1, resp, sizeof(resp), 220);
+                n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, req_03, 1, resp, sizeof(resp), 350);
                 if (n >= 2 && resp[0] == 0x43) {
                     ecu_ok[i] = 1;
                     ndtcs = parse_obd_03(resp, n, i, dtcs, ndtcs, max_dtcs);
@@ -950,34 +953,25 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
 
     /* Standard SAE J1979 Euro-6d OBD-II Mode 0x01 PIDs on ECM 0x7E0/0x7E8 */
     int has_dpf_dp = 0; double dpf_dp_hpa = 0;
-    int has_dpf_t1 = 0, has_dpf_t2 = 0; double dpf_t1 = 0, dpf_t2 = 0;
     int has_egt[4] = {0,0,0,0}; double egt[4] = {0,0,0,0};
     int has_regen = 0; int regen_act = 0; double regen_trig = -1; double regen_avg_km = -1;
-    int has_adblue = 0; double adblue_pct = 0;
+    int has_exh = 0; double exh_kgh = 0;
+    int has_egr = 0; double egr_pct = 0;
     int has_maf = 0; double maf_gs = 0;
     int has_rail = 0; double rail_bar = 0;
-    int has_fuel = 0; double fuel_pct = 0;
+    int has_fuelrate = 0; double fuel_lh = 0;
     int has_ecuv = 0; double ecu_v = 0;
 
-    /* 0x01 0x7A: DPF Bank 1 (Byte A = support mask, B/C = diff pressure * 0.01 kPa -> *0.1 hPa) */
+    /* 0x01 0x7A: DPF Bank 1 (Byte A = support mask, B/C = signed diff pressure * 0.01 kPa -> *0.1 hPa) */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x7A, d, sizeof(d));
     if (n >= 3) {
         ecm_ok = 1;
         if (d[0] & 0x01) {
             int16_t raw = (int16_t)((d[1] << 8) | d[2]);
-            /* SAE J1979 PID 7A: 0.01 kPa/bit signed (offset -327.68 kPa or signed int16 depending on ECU) */
-            double kpa = ((double)((uint16_t)((d[1] << 8) | d[2])) * 0.01) - 327.68;
-            if (kpa < -50.0 || kpa > 250.0) kpa = (double)raw * 0.01;
-            dpf_dp_hpa = kpa * 10.0;
+            dpf_dp_hpa = (double)raw * 0.1;
+            if (dpf_dp_hpa < 0.0 && dpf_dp_hpa > -15.0) dpf_dp_hpa = 0.0; /* clamp small idle sensor zero-offset */
             has_dpf_dp = 1;
         }
-    }
-    /* 0x01 0x7C: DPF Temperature (A = mask, B/C = Bank 1 Inlet, D/E = Bank 1 Outlet: raw*0.1 - 40 °C) */
-    n = obd01_query(s, 0x7E0, 0x7E8, 0x7C, d, sizeof(d));
-    if (n >= 3) {
-        ecm_ok = 1;
-        if (d[0] & 0x01) { dpf_t1 = ((d[1] << 8) | d[2]) * 0.1 - 40.0; has_dpf_t1 = 1; }
-        if (n >= 5 && (d[0] & 0x02)) { dpf_t2 = ((d[3] << 8) | d[4]) * 0.1 - 40.0; has_dpf_t2 = 1; }
     }
     /* 0x01 0x78: EGT Bank 1 (A = mask bits 0..3, pairs of 2 bytes: raw*0.1 - 40 °C) */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x78, d, sizeof(d));
@@ -1001,49 +995,36 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
         if (n >= 7 && (d[0] & 0x10)) regen_avg_km = (double)((d[5] << 8) | d[6]);
         else if (n >= 5 && (d[0] & 0x08)) regen_avg_km = (double)((d[3] << 8) | d[4]);
     }
-    /* 0x01 0x85: NOx Reagent / AdBlue System (A = mask, B = level % = B*100/255) */
-    n = obd01_query(s, 0x7E0, 0x7E8, 0x85, d, sizeof(d));
-    if (n >= 2 && (d[0] & 0x01)) {
-        ecm_ok = 1;
-        adblue_pct = d[1] * 100.0 / 255.0;
-        has_adblue = 1;
-    }
+    /* 0x01 0x9E: Exhaust Gas Mass Flow Rate (0.2 kg/h per bit) */
+    n = obd01_query(s, 0x7E0, 0x7E8, 0x9E, d, sizeof(d));
+    if (n >= 2) { ecm_ok = 1; exh_kgh = ((d[0] << 8) | d[1]) * 0.2; has_exh = 1; }
+    /* 0x01 0x69: Actual EGR A (A=mask, B=commanded, C=actual: raw*100/255 %) */
+    n = obd01_query(s, 0x7E0, 0x7E8, 0x69, d, sizeof(d));
+    if (n >= 3 && (d[0] & 0x02)) { ecm_ok = 1; egr_pct = d[2] * 100.0 / 255.0; has_egr = 1; }
+    else if (n >= 2 && (d[0] & 0x01)) { ecm_ok = 1; egr_pct = d[1] * 100.0 / 255.0; has_egr = 1; }
     /* 0x01 0x10: MAF g/s */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x10, d, sizeof(d));
     if (n >= 2) { ecm_ok = 1; maf_gs = ((d[0] << 8) | d[1]) * 0.01; has_maf = 1; }
-    /* 0x01 0x23: Fuel Rail Gauge Pressure (10 kPa/bit -> 0.1 bar/bit) */
-    n = obd01_query(s, 0x7E0, 0x7E8, 0x23, d, sizeof(d));
+    /* 0x01 0x59: Fuel Rail Absolute Pressure (10 kPa/bit -> 0.1 bar/bit) */
+    n = obd01_query(s, 0x7E0, 0x7E8, 0x59, d, sizeof(d));
     if (n >= 2) { ecm_ok = 1; rail_bar = ((d[0] << 8) | d[1]) * 0.1; has_rail = 1; }
-    /* 0x01 0x2F: Fuel Tank Level % */
-    n = obd01_query(s, 0x7E0, 0x7E8, 0x2F, d, sizeof(d));
-    if (n >= 1) { ecm_ok = 1; fuel_pct = d[0] * 100.0 / 255.0; has_fuel = 1; }
+    /* 0x01 0x5E: Engine Fuel Rate (0.05 L/h per bit) */
+    n = obd01_query(s, 0x7E0, 0x7E8, 0x5E, d, sizeof(d));
+    if (n >= 2) { ecm_ok = 1; fuel_lh = ((d[0] << 8) | d[1]) * 0.05; has_fuelrate = 1; }
     /* 0x01 0x42: Control Module Voltage */
     n = obd01_query(s, 0x7E0, 0x7E8, 0x42, d, sizeof(d));
     if (n >= 2) { ecm_ok = 1; ecu_v = ((d[0] << 8) | d[1]) * 0.001; has_ecuv = 1; }
 
-    /* 48V MHEV BMS UDS 0x22 0x01 0x01 on 0x7E4/0x7EC (fallback 0x7E2/0x7EA, 0x7E5/0x7ED) */
+    /* 48V MHEV BMS (0x7E4 / 0x7EC): verify online via 22 F1 87 part number */
     int bms_ok = 0; uint32_t bms_tx = 0;
     double bms_soc = -1, bms_v = -1, bms_a = 0, bms_kw = 0;
-    static const uint32_t bms_ids[3][2] = { {0x7E4, 0x7EC}, {0x7E2, 0x7EA}, {0x7E5, 0x7ED} };
-    uint8_t bresp[128];
-    for (int i = 0; i < 3; i++) {
-        uint8_t req[3] = { 0x22, 0x01, 0x01 };
-        int bn = isotp_txrx(s, bms_ids[i][0], bms_ids[i][1], req, 3, bresp, sizeof(bresp), 200);
-        if (bn >= 18 && bresp[0] == 0x62 && bresp[1] == 0x01 && bresp[2] == 0x01) {
-            /* Hyundai BMS 220101 payload starts at bresp[3]: byte[4]=SOC*2, byte[10..11]=signed I*10, byte[12..13]=V*10 */
-            const uint8_t *p = bresp + 3;
-            double soc = p[4] * 0.5;
-            int16_t cur_raw = (int16_t)((p[10] << 8) | p[11]);
-            double volt = ((p[12] << 8) | p[13]) * 0.1;
-            if (soc >= 0.0 && soc <= 100.0 && volt >= 20.0 && volt <= 65.0) {
-                bms_ok = 1;
-                bms_tx = bms_ids[i][0];
-                bms_soc = soc;
-                bms_v = volt;
-                bms_a = cur_raw * 0.1;
-                bms_kw = (bms_v * bms_a) / 1000.0;
-                break;
-            }
+    {
+        uint8_t req[3] = { 0x22, 0xF1, 0x87 };
+        uint8_t bresp[64];
+        int bn = isotp_txrx(s, 0x7E4, 0x7EC, req, 3, bresp, sizeof(bresp), 250);
+        if (bn >= 5 && bresp[0] == 0x62 && bresp[1] == 0xF1 && bresp[2] == 0x87) {
+            bms_ok = 1;
+            bms_tx = 0x7E4;
         }
     }
 
@@ -1064,23 +1045,23 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     json_str(f, ts);
     fprintf(f, ",\"ecm_ok\":%d", ecm_ok);
     if (has_dpf_dp) fprintf(f, ",\"dpf_dp_hpa\":%.1f", dpf_dp_hpa);
-    if (has_dpf_t1) fprintf(f, ",\"dpf_t1\":%.1f", dpf_t1);
-    if (has_dpf_t2) fprintf(f, ",\"dpf_t2\":%.1f", dpf_t2);
     for (int k = 0; k < 4; k++) if (has_egt[k]) fprintf(f, ",\"egt%d\":%.1f", k + 1, egt[k]);
     if (has_regen) {
         fprintf(f, ",\"regen_act\":%d", regen_act);
         if (regen_trig >= 0) fprintf(f, ",\"regen_trig\":%.1f", regen_trig);
         if (regen_avg_km >= 0) fprintf(f, ",\"regen_avg_km\":%.0f", regen_avg_km);
     }
-    if (has_adblue) fprintf(f, ",\"adblue_pct\":%.1f", adblue_pct);
+    if (has_exh) fprintf(f, ",\"exh_kgh\":%.1f", exh_kgh);
+    if (has_egr) fprintf(f, ",\"egr_pct\":%.1f", egr_pct);
     if (has_maf) fprintf(f, ",\"maf_gs\":%.2f", maf_gs);
     if (has_rail) fprintf(f, ",\"rail_bar\":%.0f", rail_bar);
-    if (has_fuel) fprintf(f, ",\"fuel_pct\":%.1f", fuel_pct);
+    if (has_fuelrate) fprintf(f, ",\"fuel_lh\":%.2f", fuel_lh);
     if (has_ecuv) fprintf(f, ",\"ecu_v\":%.2f", ecu_v);
     fprintf(f, ",\"bms_ok\":%d", bms_ok);
     if (bms_ok) {
-        fprintf(f, ",\"bms_tx\":\"0x%03X\",\"bms_soc\":%.1f,\"bms_v\":%.1f,\"bms_a\":%.1f,\"bms_kw\":%.2f",
-                bms_tx, bms_soc, bms_v, bms_a, bms_kw);
+        fprintf(f, ",\"bms_tx\":\"0x%03X\"", bms_tx);
+        if (bms_soc >= 0) fprintf(f, ",\"bms_soc\":%.1f,\"bms_v\":%.1f,\"bms_a\":%.1f,\"bms_kw\":%.2f",
+                                  bms_soc, bms_v, bms_a, bms_kw);
     }
     fprintf(f, "}\n");
     fclose(f);
@@ -1130,23 +1111,28 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
             fputc('\n', f);
         }
     }
-    /* 3. Targeted UDS 0x22 DID discovery on 0x7E0 (ECM), 0x7E1 (7-DCT 954A22D000), 0x7E4 (48V BMS 375M0-G4000) */
-    static const uint16_t probe_dids[] = {
-        0x0100, 0x0106, 0x0107, 0x0110, 0x0120,
-        0x1001, 0x1002, 0x1003, 0x1004, 0x1005,
-        0x2001, 0x2002, 0x2003, 0x2004,
-        0xD001, 0xD002, 0xD003, 0xD004,
-        0xE001, 0xE002, 0xE003, 0xE004, 0xE005, 0xE006, 0xE007, 0xE008,
-        0xF001, 0xF002, 0xF003, 0xF004, 0xF100, 0xF101, 0xF102, 0xF190
-    };
-    for (int e = 0; e < 3; e++) {
-        for (int i = 0; i < (int)(sizeof(probe_dids) / sizeof(probe_dids[0])); i++) {
-            uint8_t req[3] = { 0x22, (uint8_t)(probe_dids[i] >> 8), (uint8_t)(probe_dids[i] & 0xFF) };
-            n = vcrm_txrx_raw(dtc_ecus[e][0], dtc_ecus[e][1], req, 3, raw, sizeof(raw), 250);
-            if (n > 3 && raw[2] == 0x62) {
-                fprintf(f, "%03X UDS 22%04X -> (%dB)", dtc_ecus[e][0], probe_dids[i], n);
-                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
-                fputc('\n', f);
+    /* 3. Focused 48V MHEV BMS (0x7E4 BMS600PD) UDS 0x22 DID discovery (incl. 10 03 Extended Session) */
+    {
+        const uint8_t ext[2] = { 0x10, 0x03 };
+        n = vcrm_txrx_raw(0x7E4, 0x7EC, ext, 2, raw, sizeof(raw), 300);
+        fprintf(f, "7E4 UDS 1003 -> (%dB)", n);
+        for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+        fputc('\n', f);
+
+        static const uint16_t bms_bases[] = {
+            0x0100, 0x0200, 0x0300, 0x1000, 0x1100, 0x2100, 0x2200,
+            0x3000, 0x4000, 0xB000, 0xC000, 0xD000, 0xD100, 0xDD00, 0xF400
+        };
+        for (int b = 0; b < (int)(sizeof(bms_bases) / sizeof(bms_bases[0])); b++) {
+            for (int off = 0; off < 10; off++) {
+                uint16_t did = (uint16_t)(bms_bases[b] + off);
+                uint8_t req[3] = { 0x22, (uint8_t)(did >> 8), (uint8_t)(did & 0xFF) };
+                n = vcrm_txrx_raw(0x7E4, 0x7EC, req, 3, raw, sizeof(raw), 180);
+                if (n > 3 && raw[2] == 0x62) {
+                    fprintf(f, "7E4 UDS 22%04X -> (%dB)", did, n);
+                    for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+                    fputc('\n', f);
+                }
             }
         }
     }

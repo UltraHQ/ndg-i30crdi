@@ -321,15 +321,15 @@ Item {
         // Left card: DPF & Exhaust (Euro-6d OBD-II 0x7E0)
         NdgCard {
             x: 0; y: 60; width: parent.halfW; height: parent.height - 60
-            title: "DPF · Abgas · AdBlue (ECM 0x7E0)"
-            note: (pg.live && pg.live.ecm_ok) ? "OBD-II Mode 01 aktiv" : "Zündung EIN / Motor AN"
+            title: "DPF · Abgas · AGR (ECM 0x7E0)"
+            note: (pg.live && pg.live.ecm_ok) ? "MICOM VCRM · OBD-II Mode 01" : "Zündung EIN / Motor AN"
             accent: pg.live && pg.live.regen_act === 1
 
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 8
                 NdgRow {
                     label: "DPF Regen-Trigger / Beladung"
-                    value: (pg.live && pg.live.regen_trig !== undefined) ? (pg.f1(pg.live.regen_trig, 0) + " %") : "--"
+                    value: (pg.live && pg.live.regen_trig !== undefined) ? (pg.f1(pg.live.regen_trig, 1) + " %") : "--"
                     valueColor: (pg.live && pg.live.regen_trig >= 80) ? "#F06A5B" : "#F0F1F2"
                     src: "PID 0x8B"
                 }
@@ -354,27 +354,26 @@ Item {
                     src: "PID 0x7A"
                 }
                 NdgRow {
-                    label: "DPF Temperatur (Ein / Aus)"
-                    value: (pg.live && (pg.live.dpf_t1 !== undefined || pg.live.dpf_t2 !== undefined))
-                           ? (pg.f1(pg.live.dpf_t1, 0) + " °C  /  " + pg.f1(pg.live.dpf_t2, 0) + " °C") : "--"
-                    src: "PID 0x7C"
-                }
-                NdgRow {
-                    label: "Abgas-Temp EGT 1 / 2"
+                    label: "Abgas-Temp EGT 1 / 2 (Turbo / vor DPF)"
                     value: (pg.live && (pg.live.egt1 !== undefined || pg.live.egt2 !== undefined))
                            ? (pg.f1(pg.live.egt1, 0) + " °C  /  " + pg.f1(pg.live.egt2, 0) + " °C") : "--"
                     src: "PID 0x78"
                 }
                 NdgRow {
-                    label: "Abgas-Temp EGT 3 / 4"
+                    label: "Abgas-Temp EGT 3 / 4 (nach DPF / SCR)"
                     value: (pg.live && (pg.live.egt3 !== undefined || pg.live.egt4 !== undefined))
                            ? (pg.f1(pg.live.egt3, 0) + " °C  /  " + pg.f1(pg.live.egt4, 0) + " °C") : "--"
                     src: "PID 0x78"
                 }
                 NdgRow {
-                    label: "AdBlue / SCR Füllstand"
-                    value: (pg.live && pg.live.adblue_pct !== undefined) ? (pg.f1(pg.live.adblue_pct, 0) + " %") : "--"
-                    src: "PID 0x85"
+                    label: "Abgasmassenstrom"
+                    value: (pg.live && pg.live.exh_kgh !== undefined) ? (pg.f1(pg.live.exh_kgh, 1) + " kg/h") : "--"
+                    src: "PID 0x9E"
+                }
+                NdgRow {
+                    label: "AGR-Ventil (EGR)"
+                    value: (pg.live && pg.live.egr_pct !== undefined) ? (pg.f1(pg.live.egr_pct, 0) + " %") : "--"
+                    src: "PID 0x69"
                 }
             }
         }
@@ -383,43 +382,45 @@ Item {
         NdgCard {
             x: parent.halfW + 14; y: 60; width: parent.halfW; height: parent.height - 60
             title: "48 V MHEV BMS · Motor-OBD"
-            note: (pg.live && pg.live.bms_ok) ? ("BMS " + pg.live.bms_tx + " · 220101") : "0x7E4 / 0x7E2 / 0x7E0"
+            note: (pg.live && pg.live.bms_ok) ? ("BMS600PD (" + pg.live.bms_tx + ") online") : "0x7E4 / 0x7E0"
 
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 8
                 NdgRow {
-                    label: "48 V Batterie SOC"
-                    value: (pg.live && pg.live.bms_ok) ? (pg.f1(pg.live.bms_soc, 1) + " %") : "nicht auf can1 / n.v."
+                    label: "48 V Batterie (BMS600PD)"
+                    value: (pg.live && pg.live.bms_soc !== undefined)
+                           ? (pg.f1(pg.live.bms_soc, 1) + " %")
+                           : ((pg.live && pg.live.bms_ok) ? "Online (DID-Scan offen)" : "nicht erreichbar")
                     valueColor: (pg.live && pg.live.bms_ok) ? "#5BD17A" : "#8A8F96"
-                    src: (pg.live && pg.live.bms_ok) ? pg.live.bms_tx : "220101"
+                    src: (pg.live && pg.live.bms_ok) ? pg.live.bms_tx : "0x7E4"
                 }
                 NdgBarMeter {
                     width: parent.width
-                    value: (pg.live && pg.live.bms_ok) ? pg.live.bms_soc : 0
+                    value: (pg.live && pg.live.bms_soc !== undefined) ? pg.live.bms_soc : 0
                     max: 100; fill: "#5BD17A"
                 }
                 NdgRow {
                     label: "48 V Spannung · Strom"
-                    value: (pg.live && pg.live.bms_ok)
+                    value: (pg.live && pg.live.bms_v !== undefined)
                            ? (pg.f1(pg.live.bms_v, 1) + " V  ·  " + (pg.live.bms_a >= 0 ? "+" : "") + pg.f1(pg.live.bms_a, 1) + " A (" + pg.f1(pg.live.bms_kw, 2) + " kW)")
                            : "--"
                     src: "48V BMS"
                 }
                 NdgRow {
                     label: "Luftmasse (MAF)"
-                    value: (pg.live && pg.live.maf_gs !== undefined) ? (pg.f1(pg.live.maf_gs, 1) + " g/s") : "--"
+                    value: (pg.live && pg.live.maf_gs !== undefined) ? (pg.f1(pg.live.maf_gs, 2) + " g/s") : "--"
                     src: "PID 0x10"
                 }
                 NdgRow {
                     label: "Common-Rail Druck (OBD)"
                     value: (pg.live && pg.live.rail_bar !== undefined) ? (Math.round(pg.live.rail_bar) + " bar") : "--"
-                    src: "PID 0x23"
+                    src: "PID 0x59"
                 }
                 NdgRow {
-                    label: "Tankfüllstand · ECU-Spannung"
-                    value: (pg.live && (pg.live.fuel_pct !== undefined || pg.live.ecu_v !== undefined))
-                           ? (pg.f1(pg.live.fuel_pct, 0) + " %  ·  " + pg.f1(pg.live.ecu_v, 2) + " V") : "--"
-                    src: "PID 0x2F / 0x42"
+                    label: "Verbrauch · ECU-Spannung"
+                    value: (pg.live && (pg.live.fuel_lh !== undefined || pg.live.ecu_v !== undefined))
+                           ? (pg.f1(pg.live.fuel_lh, 2) + " L/h  ·  " + pg.f1(pg.live.ecu_v, 2) + " V") : "--"
+                    src: "PID 0x5E / 0x42"
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap
