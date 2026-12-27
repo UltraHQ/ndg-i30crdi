@@ -490,7 +490,6 @@ static int64_t now_ms(void) {
 static int g_dfd = -1;
 static uint32_t g_dserial = 1;
 static char g_dbus_err[128] = "";
-static const char *g_tx_method = "SetCCANMicomRecv";
 
 typedef struct { uint8_t *b; size_t n, cap; } DBuf;
 static void db_put(DBuf *b, const void *p, size_t n) {
@@ -546,7 +545,39 @@ static uint32_t db_send_call(const char *dest, const char *path, const char *ifa
     free(body.b); free(h.b); free(m.b);
     return r < 0 ? 0 : serial;
 }
-static int db_wait_reply(uint32_t serial, int tmo) {
+static uint32_t db_send_call_str(const char *dest, const char *path, const char *iface,
+                                 const char *member, const char *arg) {
+    DBuf body = {0}, h = {0}, m = {0};
+    db_str(&body, arg);
+    db_hfield(&h, 1, "o", path);
+    db_hfield(&h, 2, "s", iface);
+    db_hfield(&h, 3, "s", member);
+    db_hfield(&h, 6, "s", dest);
+    db_hfield(&h, 8, "g", "s");
+    uint32_t serial = g_dserial++;
+    uint8_t fix[4] = { 'l', 1, 0, 1 };
+    db_put(&m, fix, 4);
+    uint32_t bl = (uint32_t)body.n; db_put(&m, &bl, 4);
+    db_put(&m, &serial, 4);
+    uint32_t hl = (uint32_t)h.n; db_put(&m, &hl, 4);
+    db_put(&m, h.b, h.n); db_pad(&m, 8);
+    db_put(&m, body.b, body.n);
+    int r = db_wr(m.b, m.n);
+    free(body.b); free(h.b); free(m.b);
+    return r < 0 ? 0 : serial;
+}
+/* Drain any queued D-Bus messages without blocking */
+static void db_drain(void) {
+    if (g_dfd < 0) return;
+    struct pollfd pf = { .fd = g_dfd, .events = POLLIN };
+    uint8_t tmp[512];
+    while (poll(&pf, 1, 0) > 0) {
+        if (read(g_dfd, tmp, sizeof(tmp)) <= 0) break;
+    }
+}
+/* Wait for either a method_return (serial > 0) or a NotifyTMUVCRMResponseEvent signal (serial == 0).
+ * For signal, copies ay payload into out_ay and returns payload length >= 0 (or -1 on timeout/error). */
+static int db_wait_msg(uint32_t serial, uint8_t *out_ay, int out_cap, int tmo) {
     int64_t until = now_ms() + tmo;
     for (;;) {
         int64_t left = until - now_ms();
@@ -556,11 +587,13 @@ static int db_wait_reply(uint32_t serial, int tmo) {
         if (fx[0] != 'l') return -1;
         uint32_t bl, hl;
         memcpy(&bl, fx + 4, 4); memcpy(&hl, fx + 12, 4);
-        size_t rest = hl + ((8 - ((16 + hl) % 8)) % 8) + bl;
+        size_t pad = (8 - ((16 + hl) % 8)) % 8;
+        size_t rest = hl + pad + bl;
         if (rest > (1u << 20)) return -1;
         uint8_t *x = malloc(rest + 1);
         if (!x || db_rd(x, rest, (int)left) < 0) { free(x); return -1; }
         uint32_t rs = 0;
+        char member[96] = "";
         size_t o = 0;
         while (o < hl) {
             o = (o + 7) & ~(size_t)7;
@@ -568,13 +601,34 @@ static int db_wait_reply(uint32_t serial, int tmo) {
             uint8_t code = x[o++], sl = x[o++];
             char sig = (char)x[o]; o += sl + 1;
             if (sig == 'u') { o = (o + 3) & ~(size_t)3; uint32_t v; memcpy(&v, x + o, 4); o += 4; if (code == 5) rs = v; }
-            else if (sig == 's' || sig == 'o') { o = (o + 3) & ~(size_t)3; uint32_t l; memcpy(&l, x + o, 4); o += 4 + l + 1; }
+            else if (sig == 's' || sig == 'o') {
+                o = (o + 3) & ~(size_t)3; uint32_t l; memcpy(&l, x + o, 4); o += 4;
+                if (code == 3 && l < sizeof(member)) { memcpy(member, x + o, l); member[l] = 0; }
+                o += l + 1;
+            }
             else if (sig == 'g') { uint8_t l = x[o]; o += 1 + l + 1; }
             else break;
         }
+        if (serial > 0 && (fx[1] == 2 || fx[1] == 3) && rs == serial) {
+            free(x);
+            return (fx[1] == 2) ? 0 : 1;
+        }
+        if (serial == 0 && fx[1] == 4 && strcmp(member, "NotifyTMUVCRMResponseEvent") == 0 && bl >= 4) {
+            size_t bo = hl + pad;
+            uint32_t aylen;
+            memcpy(&aylen, x + bo, 4);
+            if (bo + 4 + aylen <= rest) {
+                int cp = (int)aylen < out_cap ? (int)aylen : out_cap;
+                if (out_ay && cp > 0) memcpy(out_ay, x + bo + 4, (size_t)cp);
+                free(x);
+                return cp;
+            }
+        }
         free(x);
-        if ((fx[1] == 2 || fx[1] == 3) && rs == serial) return (fx[1] == 2) ? 0 : 1;
     }
+}
+static int db_wait_reply(uint32_t serial, int tmo) {
+    return db_wait_msg(serial, NULL, 0, tmo);
 }
 static int dbus_init(void) {
     if (g_dfd >= 0) return 0;
@@ -614,152 +668,58 @@ static int dbus_init(void) {
     if (db_wr("BEGIN\r\n", 7) < 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "begin"); close(g_dfd); g_dfd = -1; return -1; }
     uint32_t s = db_send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", NULL, 0);
     if (!s || db_wait_reply(s, 2000) != 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "hello_fail"); close(g_dfd); g_dfd = -1; return -1; }
+    /* Subscribe to MICOM VCRM UDS response signal */
+    uint32_t sm = db_send_call_str("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "AddMatch", "type='signal',interface='com.lge.car.micom.tmu',member='NotifyTMUVCRMResponseEvent'");
+    if (sm) db_wait_reply(sm, 1000);
     snprintf(g_dbus_err, sizeof(g_dbus_err), "OK");
     return 0;
 }
-static int micom_tx_frame(uint32_t tx_id, const uint8_t data[8]) {
+/* Send UDS request via MICOM SetTMUVCRMRequest (wire cmd 0x143) and wait for NotifyTMUVCRMResponseEvent.
+ * Payload: [tx_id_hi, tx_id_lo, req[0..req_len-1]] (verified in TmsVcrmApp 0x29867c). */
+static int vcrm_txrx_raw(uint32_t tx_id, const uint8_t *req, int req_len, uint8_t *raw_out, int raw_cap, int tmo_ms) {
     if (g_dfd < 0 && dbus_init() < 0) return -1;
-    uint8_t ay[11];
+    if (req_len < 1 || req_len > 8) return -1;
+    db_drain();
+    uint8_t ay[12];
     ay[0] = (uint8_t)((tx_id >> 8) & 0xFF);
     ay[1] = (uint8_t)(tx_id & 0xFF);
-    ay[2] = 0x08;
-    memcpy(ay + 3, data, 8);
-    uint32_t s = db_send_call("com.lge.car.micom", "/Can", "com.lge.car.micom.can", g_tx_method, ay, sizeof(ay));
-    if (!s) return -1;
-    return (db_wait_reply(s, 1000) == 0) ? 0 : -1;
-}
-
-static int can_open(const char *ifname) {
-    int s = socket(PF_CAN, SOCK_RAW, CAN_RAW);
-    if (s < 0) return -1;
-    struct ifreq ifr;
-    memset(&ifr, 0, sizeof(ifr));
-    snprintf(ifr.ifr_name, IFNAMSIZ, "%s", ifname);
-    if (ioctl(s, SIOCGIFINDEX, &ifr) < 0) {
-        close(s);
-        return -1;
-    }
-    int one = 1;
-    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &one, sizeof(one));
-    struct sockaddr_can addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.can_family = AF_CAN;
-    addr.can_ifindex = ifr.ifr_ifindex;
-    if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(s);
-        return -1;
-    }
-    if (strcmp(ifname, "can0") == 0) g_tx_method = "SetCANMicomRecv";
-    else if (strcmp(ifname, "can2") == 0) g_tx_method = "SetBCANMicomRecv";
-    else g_tx_method = "SetCCANMicomRecv";
-    return s;
-}
-
-static int can_set_rx_filter(int s, uint32_t rx_id) {
-    struct can_filter f;
-    f.can_id = rx_id;
-    f.can_mask = CAN_SFF_MASK;
-    return setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, &f, sizeof(f));
-}
-
-static void can_drain(int s) {
-    struct pollfd pfd = { .fd = s, .events = POLLIN };
-    struct canfd_frame cf;
-    while (poll(&pfd, 1, 0) > 0) {
-        if (read(s, &cf, sizeof(cf)) <= 0) break;
-    }
-}
-
-static int can_send_sf(int s, uint32_t tx_id, const uint8_t *req, int len) {
-    (void)s;
-    if (len < 1 || len > 7) return -1;
-    uint8_t data[8];
-    memset(data, 0, sizeof(data));
-    data[0] = (uint8_t)len;
-    memcpy(data + 1, req, (size_t)len);
-    return micom_tx_frame(tx_id, data);
-}
-
-static int can_send_fc(int s, uint32_t tx_id) {
-    (void)s;
-    uint8_t data[8] = { 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-    return micom_tx_frame(tx_id, data);
+    memcpy(ay + 2, req, (size_t)req_len);
+    uint32_t s = db_send_call("com.lge.car.micom", "/Tmu", "com.lge.car.micom.tmu",
+                              "SetTMUVCRMRequest", ay, (size_t)(2 + req_len));
+    if (!s || db_wait_reply(s, 1000) != 0) return -1;
+    int n = db_wait_msg(0, raw_out, raw_cap, tmo_ms);
+    return n > 0 ? n : 0;
 }
 
 /*
- * Send single-frame ISO-TP request and receive full single- or multi-frame response.
- * Returns payload length >= 1 on success, 0 on timeout, -1 on error.
+ * Send UDS/OBD-II request via MICOM SetTMUVCRMRequest (wire cmd 0x143) -> NotifyTMUVCRMResponseEvent.
+ * Auto-strips leading 2-byte rx_id / optional length header if MICOM prepends them.
+ * Returns UDS payload length >= 1 on success, 0 on timeout, -1 on error.
  */
 static int isotp_txrx(int s, uint32_t tx_id, uint32_t rx_id,
                       const uint8_t *req, int req_len,
                       uint8_t *resp, int resp_cap, int timeout_ms) {
-    if (can_set_rx_filter(s, rx_id) < 0) return -1;
-    can_drain(s);
-    if (can_send_sf(s, tx_id, req, req_len) < 0) return -1;
-
-    int total_len = -1;
-    int got = 0;
-    uint8_t expect_sn = 1;
-    int64_t deadline = now_ms() + timeout_ms;
-
-    while (1) {
-        int64_t rem = deadline - now_ms();
-        if (rem <= 0) return got > 0 ? -1 : 0;
-
-        struct pollfd pfd = { .fd = s, .events = POLLIN };
-        int pr = poll(&pfd, 1, (int)rem);
-        if (pr <= 0) return got > 0 ? -1 : 0;
-
-        struct canfd_frame cf;
-        ssize_t n = read(s, &cf, sizeof(cf));
-        if (n != (ssize_t)sizeof(struct can_frame) && n != (ssize_t)sizeof(struct canfd_frame)) continue;
-        if ((cf.can_id & CAN_SFF_MASK) != rx_id || cf.len < 2) continue;
-
-        uint8_t pci = cf.data[0] & 0xF0;
-        if (total_len < 0) {
-            if (pci == 0x00) {
-                /* Single Frame */
-                int sf_len = cf.data[0] & 0x0F;
-                if (sf_len < 1 || sf_len > 7 || sf_len > cf.len - 1) continue;
-                /* Handle UDS 0x7F <sid> 0x78 ResponsePending */
-                if (sf_len >= 3 && cf.data[1] == 0x7F && cf.data[2] == req[0] && cf.data[3] == 0x78) {
-                    deadline = now_ms() + 1500;
-                    continue;
-                }
-                int cp = sf_len < resp_cap ? sf_len : resp_cap;
-                memcpy(resp, &cf.data[1], (size_t)cp);
-                return cp;
-            } else if (pci == 0x10) {
-                /* First Frame */
-                total_len = ((cf.data[0] & 0x0F) << 8) | cf.data[1];
-                if (total_len < 8) continue;
-                if (total_len > resp_cap) total_len = resp_cap;
-                int avail = cf.len - 2;
-                if (avail > 6) avail = 6;
-                int cp = avail < total_len ? avail : total_len;
-                memcpy(resp, &cf.data[2], (size_t)cp);
-                got = cp;
-                expect_sn = 1;
-                if (can_send_fc(s, tx_id) < 0) return -1;
-                deadline = now_ms() + 500;
-            }
-        } else {
-            if (pci == 0x20) {
-                /* Consecutive Frame */
-                uint8_t sn = cf.data[0] & 0x0F;
-                if (sn != (expect_sn & 0x0F)) continue;
-                expect_sn = (uint8_t)((expect_sn + 1) & 0x0F);
-                int avail = cf.len - 1;
-                if (avail > 7) avail = 7;
-                int need = total_len - got;
-                int cp = avail < need ? avail : need;
-                memcpy(resp + got, &cf.data[1], (size_t)cp);
-                got += cp;
-                if (got >= total_len) return got;
-                deadline = now_ms() + 400;
-            }
+    (void)s;
+    uint8_t raw[512];
+    int n = vcrm_txrx_raw(tx_id, req, req_len, raw, sizeof(raw), timeout_ms);
+    if (n <= 0) return n;
+    int off = 0;
+    /* Strip leading 2-byte rx_id (e.g. 07 E8) if MICOM prefixes it */
+    if (n >= 3 && (((uint32_t)raw[0] << 8) | raw[1]) == rx_id) {
+        off = 2;
+        /* Some MICOM replies also include a 1-byte or 2-byte payload length after rx_id */
+        uint8_t pos_sid = (uint8_t)(req[0] + 0x40);
+        if (n - off >= 2 && raw[off] != pos_sid && raw[off] != 0x7F) {
+            if (raw[off + 1] == pos_sid || raw[off + 1] == 0x7F) off += 1;
+            else if (n - off >= 3 && (raw[off + 2] == pos_sid || raw[off + 2] == 0x7F)) off += 2;
         }
     }
+    int dlen = n - off;
+    if (dlen <= 0) return 0;
+    if (dlen > resp_cap) dlen = resp_cap;
+    memcpy(resp, raw + off, (size_t)dlen);
+    return dlen;
 }
 
 static int parse_uds_1902(const uint8_t *resp, int len, int ecu_idx, DtcItem *out, int count, int max_out) {
@@ -1096,75 +1056,34 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     return rename(tmp, out_path);
 }
 
-static int count_rx_frames(int s, int wait_ms) {
-    /* Match all CAN frames (can_mask=0); note NULL,0 would drop all frames! */
-    struct can_filter all = { .can_id = 0, .can_mask = 0 };
-    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, &all, sizeof(all));
-    can_drain(s);
-    int64_t end = now_ms() + wait_ms;
-    int cnt = 0;
-    struct canfd_frame cf;
-    while (1) {
-        int64_t rem = end - now_ms();
-        if (rem <= 0) break;
-        struct pollfd pfd = { .fd = s, .events = POLLIN };
-        if (poll(&pfd, 1, (int)rem) <= 0) break;
-        ssize_t n = read(s, &cf, sizeof(cf));
-        if (n == (ssize_t)sizeof(struct can_frame) || n == (ssize_t)sizeof(struct canfd_frame)) cnt++;
-    }
-    return cnt;
-}
+static int do_probe_txt(const char *ifname, const char *out_path) {
+    (void)ifname;
+    FILE *f = fopen(out_path, "w");
+    if (!f) return -1;
+    int db_ok = (dbus_init() == 0);
+    fprintf(f, "# ndg_diag MICOM VCRM UDS probe (SetTMUVCRMRequest -> NotifyTMUVCRMResponseEvent)\n");
+    fprintf(f, "# dbus=%s\n", g_dbus_err[0] ? g_dbus_err : "uninit");
+    if (!db_ok) { fclose(f); return -1; }
 
-static int probe_bus(FILE *f, const char *ifname) {
-    int s = can_open(ifname);
-    if (s < 0) {
-        fprintf(f, "# bus %s: open FAILED (%s)\n", ifname, strerror(errno));
-        return 0;
-    }
-    int rx_any = count_rx_frames(s, 250);
-    int hits = 0;
-    uint8_t resp[256];
+    uint8_t raw[512];
+    int n;
 
-    /* Test 1: OBD-II functional broadcast 0x7DF -> listen on 0x7E8..0x7EF */
+    /* 0. Raw UDS 0x19 0x02 0xFF DTC read on 0x7E0 (verifies exact MICOM reply header!) */
     {
-        struct can_filter flt;
-        flt.can_id = 0x7E8;
-        flt.can_mask = 0x7F8; /* matches 0x7E8..0x7EF */
-        setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, &flt, sizeof(flt));
-        can_drain(s);
-        const uint8_t req00[2] = { 0x01, 0x00 };
-        int tx_ok = (can_send_sf(s, 0x7DF, req00, 2) == 0);
-        int64_t end = now_ms() + 300;
-        int bcast_hits = 0;
-        while (1) {
-            int64_t rem = end - now_ms();
-            if (rem <= 0) break;
-            struct pollfd pfd = { .fd = s, .events = POLLIN };
-            if (poll(&pfd, 1, (int)rem) <= 0) break;
-            struct canfd_frame cf;
-            ssize_t rn = read(s, &cf, sizeof(cf));
-            if (rn == (ssize_t)sizeof(struct can_frame) || rn == (ssize_t)sizeof(struct canfd_frame)) {
-                bcast_hits++;
-                hits++;
-                fprintf(f, "%s 7DF->%03X (%dB)", ifname, cf.can_id & CAN_SFF_MASK, cf.len);
-                for (int j = 0; j < cf.len && j < 8; j++) fprintf(f, " %02X", cf.data[j]);
-                fputc('\n', f);
-            }
-        }
-        fprintf(f, "# bus %s (%s): dbus=%s rx_250ms=%d 7DF_tx=%s 7DF_rx=%d\n",
-                ifname, g_tx_method, g_dbus_err[0] ? g_dbus_err : "uninit",
-                rx_any, tx_ok ? "OK" : "FAIL", bcast_hits);
+        const uint8_t req[3] = { 0x19, 0x02, 0xFF };
+        n = vcrm_txrx_raw(0x7E0, req, 3, raw, sizeof(raw), 500);
+        fprintf(f, "7E0 VCRM 1902FF -> (%dB)", n);
+        for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+        fputc('\n', f);
     }
-
     /* 1. OBD-II supported PID bitmaps on 0x7E0 */
     static const uint8_t bmps[] = { 0x00, 0x20, 0x40, 0x60, 0x80, 0xA0 };
     for (int i = 0; i < (int)sizeof(bmps); i++) {
         uint8_t req[2] = { 0x01, bmps[i] };
-        int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
+        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
         if (n > 0) {
-            hits++;
-            fprintf(f, "%s 7E0 OBD 01%02X -> (%dB)", ifname, bmps[i], n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+            fprintf(f, "7E0 OBD 01%02X -> (%dB)", bmps[i], n);
+            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
             fputc('\n', f);
         }
     }
@@ -1172,11 +1091,10 @@ static int probe_bus(FILE *f, const char *ifname) {
     static const uint8_t dpids[] = { 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x85, 0x86, 0x8B, 0x8F, 0x9E };
     for (int i = 0; i < (int)sizeof(dpids); i++) {
         uint8_t req[2] = { 0x01, dpids[i] };
-        int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
-        if (n > 0 && resp[0] == 0x41) {
-            hits++;
-            fprintf(f, "%s 7E0 OBD 01%02X -> (%dB)", ifname, dpids[i], n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
+        if (n > 0) {
+            fprintf(f, "7E0 OBD 01%02X -> (%dB)", dpids[i], n);
+            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
             fputc('\n', f);
         }
     }
@@ -1187,75 +1105,44 @@ static int probe_bus(FILE *f, const char *ifname) {
     };
     for (int i = 0; i < (int)(sizeof(ecm_dids) / sizeof(ecm_dids[0])); i++) {
         uint8_t req[3] = { 0x22, (uint8_t)(ecm_dids[i] >> 8), (uint8_t)(ecm_dids[i] & 0xFF) };
-        int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 3, resp, sizeof(resp), 220);
-        if (n > 0 && resp[0] == 0x62) {
-            hits++;
-            fprintf(f, "%s 7E0 UDS 22%04X -> (%dB)", ifname, ecm_dids[i], n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+        n = vcrm_txrx_raw(0x7E0, req, 3, raw, sizeof(raw), 350);
+        if (n > 0) {
+            fprintf(f, "7E0 UDS 22%04X -> (%dB)", ecm_dids[i], n);
+            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
             fputc('\n', f);
         }
     }
     for (uint8_t lid = 0x01; lid <= 0x06; lid++) {
         uint8_t req[2] = { 0x21, lid };
-        int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
-        if (n > 0 && resp[0] == 0x61) {
-            hits++;
-            fprintf(f, "%s 7E0 KWP 21%02X -> (%dB)", ifname, lid, n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+        n = vcrm_txrx_raw(0x7E0, req, 2, raw, sizeof(raw), 350);
+        if (n > 0) {
+            fprintf(f, "7E0 KWP 21%02X -> (%dB)", lid, n);
+            for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
             fputc('\n', f);
         }
     }
-    /* 4. 7-DCT TCU (0x7E1/0x7E9) & 48V MHEV / BMS + Cluster (0x7C6/0x7CE) scan */
-    static const uint32_t extra_ecus[][2] = {
-        {0x7E1, 0x7E9}, {0x7E2, 0x7EA}, {0x7E4, 0x7EC}, {0x7E5, 0x7ED}, {0x7E6, 0x7EE}, {0x7C6, 0x7CE}
-    };
+    /* 4. 7-DCT TCU (0x7E1), 48V BMS (0x7E2/7E4/7E5/7E6), Cluster (0x7C6) */
+    static const uint32_t extra_ecus[] = { 0x7E1, 0x7E2, 0x7E4, 0x7E5, 0x7E6, 0x7C6 };
     for (int e = 0; e < 6; e++) {
         static const uint16_t edids[] = { 0x0101, 0x0102, 0x0103, 0x0105, 0xF187 };
         for (int i = 0; i < 5; i++) {
             uint8_t req[3] = { 0x22, (uint8_t)(edids[i] >> 8), (uint8_t)(edids[i] & 0xFF) };
-            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req, 3, resp, sizeof(resp), 180);
-            if (n > 0 && resp[0] == 0x62) {
-                hits++;
-                fprintf(f, "%s %03X UDS 22%04X -> (%dB)", ifname, extra_ecus[e][0], edids[i], n);
-                for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+            n = vcrm_txrx_raw(extra_ecus[e], req, 3, raw, sizeof(raw), 300);
+            if (n > 0) {
+                fprintf(f, "%03X UDS 22%04X -> (%dB)", extra_ecus[e], edids[i], n);
+                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
                 fputc('\n', f);
             }
         }
         for (uint8_t lid = 0x01; lid <= 0x03; lid++) {
             uint8_t req21[2] = { 0x21, lid };
-            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req21, 2, resp, sizeof(resp), 180);
-            if (n > 0 && resp[0] == 0x61) {
-                hits++;
-                fprintf(f, "%s %03X KWP 21%02X -> (%dB)", ifname, extra_ecus[e][0], lid, n);
-                for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+            n = vcrm_txrx_raw(extra_ecus[e], req21, 2, raw, sizeof(raw), 300);
+            if (n > 0) {
+                fprintf(f, "%03X KWP 21%02X -> (%dB)", extra_ecus[e], lid, n);
+                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
                 fputc('\n', f);
             }
         }
-    }
-    /* 5. UDS TesterPresent 0x3E 0x00 ping across all 10 ECUs to see which respond at all */
-    for (int i = 0; i < NUM_ECUS; i++) {
-        const uint8_t tp[2] = { 0x3E, 0x00 };
-        int n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, tp, 2, resp, sizeof(resp), 150);
-        if (n > 0) {
-            hits++;
-            fprintf(f, "%s %03X UDS 3E00 -> (%dB)", ifname, ECUS[i].tx_id, n);
-            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
-            fputc('\n', f);
-        }
-    }
-    close(s);
-    return hits;
-}
-
-static int do_probe_txt(const char *ifname, const char *out_path) {
-    FILE *f = fopen(out_path, "w");
-    if (!f) return -1;
-    fprintf(f, "# ndg_diag UDS/OBD multi-bus probe (primary=%s)\n", ifname);
-    if (strcmp(ifname, "all") == 0) {
-        static const char *buses[] = { "can1", "can0", "can2" };
-        for (int i = 0; i < 3; i++) probe_bus(f, buses[i]);
-    } else {
-        probe_bus(f, ifname);
     }
     fclose(f);
     return 0;
@@ -1292,28 +1179,28 @@ int main(int argc, char **argv) {
     memset(ecu_cnt, 0, sizeof(ecu_cnt));
     DtcItem dtcs[MAX_DTCS];
 
-    int s = can_open(ifname);
+    int s = dbus_init();
     if (s < 0) {
         char msg[128];
-        snprintf(msg, sizeof(msg), "%s nicht verfuegbar (%s)", ifname, strerror(errno));
-        write_result_json(out_path, ifname, mode, msg, ecu_ok, ecu_cnt, dtcs, 0);
+        snprintf(msg, sizeof(msg), "MICOM D-Bus nicht verfuegbar (%s)", g_dbus_err);
+        write_result_json(out_path, "micom", mode, msg, ecu_ok, ecu_cnt, dtcs, 0);
         fprintf(stderr, "ndg_diag: %s\n", msg);
         return 1;
     }
 
     if (strcmp(mode, "live") == 0) {
         const char *lout = (argc >= 4 && argv[3][0]) ? argv[3] : "/tmp/.ndg_diag_live.json";
-        int rc = do_live_json(s, ifname, lout);
-        close(s);
+        int rc = do_live_json(0, "micom", lout);
+        if (g_dfd >= 0) close(g_dfd);
         return rc == 0 ? 0 : 1;
     }
     if (strcmp(mode, "clear") == 0) {
-        do_clear(s, target_tx);
+        do_clear(0, target_tx);
     }
-    int ndtcs = do_scan(s, ecu_ok, ecu_cnt, dtcs, MAX_DTCS);
-    close(s);
+    int ndtcs = do_scan(0, ecu_ok, ecu_cnt, dtcs, MAX_DTCS);
+    if (g_dfd >= 0) close(g_dfd);
 
-    write_result_json(out_path, ifname, mode, NULL, ecu_ok, ecu_cnt, dtcs, ndtcs);
-    printf("ndg_diag %s on %s: %d DTC(s)\n", mode, ifname, ndtcs);
+    write_result_json(out_path, "micom", mode, NULL, ecu_ok, ecu_cnt, dtcs, ndtcs);
+    printf("ndg_diag %s via MICOM VCRM: %d DTC(s)\n", mode, ndtcs);
     return 0;
 }
