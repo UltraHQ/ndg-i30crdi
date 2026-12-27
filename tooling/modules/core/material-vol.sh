@@ -341,6 +341,159 @@ Item {
     }
 }
 EOF
+
+  cat > "$D/osdGeneralMedia.qml" <<'EOF'
+import QtQuick 2.0
+import AppStatusbar_Enum 1.0
+import "component"
+
+Item {
+    id: root
+    x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
+
+    property int priority: AppOSDEngine.getPriority()
+    property string srcStr: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
+    property string titleStr: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
+    property string artistStr: qsTr(AppOSDEngine.getStringC()) + AppOSDEngine.language
+    property string extraStr: qsTr(AppOSDEngine.getStringD()) + AppOSDEngine.language
+    property bool hasArtist: artistStr !== ""
+    property bool hasExtra: extraStr !== ""
+    property color accentColor: priority === 1 ? "#F06A5B" : "#64B5F6"
+    property int pillW: DEVICE_WIDTH === 1920 ? 1140 : 880
+
+    function getIcon(index) {
+        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
+        return AppOSDEngine.OSDIconFile(index)
+    }
+
+    Item {
+        id: wrap
+        anchors.fill: parent
+        y: -14
+        opacity: 0.0
+
+        // Soft elevation shadow
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            color: "#55000000"
+        }
+
+        // Material 3 dark media pill
+        Rectangle {
+            id: pill
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 10; width: root.pillW; height: 64; radius: 32
+            color: "#EB15181E"
+            border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
+            border.width: 1
+
+            // Left: Material source chip (Bluetooth / USB / Radio / AA)
+            Rectangle {
+                id: srcChip
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: 40; radius: 20
+                width: Math.min(DEVICE_WIDTH === 1920 ? 270 : 210, Math.max(96, srcLabel.implicitWidth + (srcIcon.visible ? 44 : 28)))
+                color: root.priority === 1 ? "#38F06A5B" : "#2264B5F6"
+                border.color: root.priority === 1 ? "#55F06A5B" : "#4464B5F6"
+                border.width: 1
+
+                QThemeImage {
+                    id: srcIcon
+                    anchors.left: parent.left; anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24; height: 24
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    themeSource: getIcon(AppOSDEngine.getInfo())
+                    visible: source != ""
+                }
+
+                Text {
+                    id: srcLabel
+                    anchors.left: srcIcon.visible ? srcIcon.right : parent.left
+                    anchors.leftMargin: srcIcon.visible ? 8 : 14
+                    anchors.right: parent.right; anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    font.family: "FONT_BOLD"
+                    font.pixelSize: 20
+                    color: root.priority === 1 ? "#F06A5B" : "#90CAF9"
+                    textFormat: Text.PlainText
+                    text: root.srcStr
+                }
+            }
+
+            // Right: optional extra badge (track / channel number)
+            Rectangle {
+                id: extraBadge
+                visible: root.hasExtra
+                anchors.right: parent.right; anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                height: 34; radius: 17
+                width: visible ? Math.min(130, extraTxt.implicitWidth + 24) : 0
+                color: "#20FFFFFF"
+                Text {
+                    id: extraTxt
+                    anchors.centerIn: parent
+                    font.family: ConstantModel.CubeR
+                    font.pixelSize: 19
+                    color: "#D0D7E2"
+                    textFormat: Text.PlainText
+                    text: root.extraStr
+                }
+            }
+
+            // Center: Track title + artist
+            Item {
+                anchors.left: srcChip.right; anchors.leftMargin: 18
+                anchors.right: extraBadge.visible ? extraBadge.left : parent.right
+                anchors.rightMargin: extraBadge.visible ? 14 : 24
+                anchors.verticalCenter: parent.verticalCenter
+                height: parent.height
+
+                Column {
+                    anchors.left: parent.left; anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: root.hasArtist ? 2 : 0
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        font.family: ConstantModel.CubeR
+                        font.pixelSize: root.hasArtist ? 24 : 26
+                        font.bold: true
+                        color: root.priority === 1 ? "#F06A5B" : "#F4F7FA"
+                        textFormat: Text.PlainText
+                        text: root.titleStr
+                    }
+
+                    Text {
+                        visible: root.hasArtist
+                        width: parent.width
+                        elide: Text.ElideRight
+                        font.family: ConstantModel.CubeR
+                        font.pixelSize: 19
+                        color: "#9AA7BA"
+                        textFormat: Text.PlainText
+                        text: root.artistStr
+                    }
+                }
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
+    }
+
+    Component.onCompleted: showAnim.start()
+}
+EOF
 }
 
 do_on() {
@@ -356,15 +509,24 @@ do_on() {
       _changed=1
     fi
   done
+  for _f in osdGeneralMedia_A.qml osdGeneralMedia_B.qml osdGeneralMedia_Usb.qml; do
+    _t="$BASE/$_f"
+    [ -f "$_t" ] || continue
+    if is_mnt "$_t"; then continue; fi
+    if mount --bind "$D/osdGeneralMedia.qml" "$_t" 2>>"$L"; then
+      echo "$_t" >> "$MSTATE"
+      _changed=1
+    fi
+  done
   if [ "$_changed" = 1 ]; then
     restart_osd
   fi
-  echo "material-vol: ON (Material 3 volume pill + smooth fade bound on $BASE)" >>"$L"
+  echo "material-vol: ON (Material 3 volume & media pills bound on $BASE)" >>"$L"
 }
 
 do_off() {
   _changed=0
-  for _f in mainVolume.qml osdVolume.qml; do
+  for _f in mainVolume.qml osdVolume.qml osdGeneralMedia_A.qml osdGeneralMedia_B.qml osdGeneralMedia_Usb.qml; do
     _t="$BASE/$_f"
     if is_mnt "$_t"; then
       umount "$_t" 2>>"$L" || umount -l "$_t" 2>>"$L"
@@ -374,7 +536,7 @@ do_off() {
   if [ "$_changed" = 1 ]; then
     restart_osd
   fi
-  echo "material-vol: OFF (stock volume OSD restored)" >>"$L"
+  echo "material-vol: OFF (stock volume & media OSD restored)" >>"$L"
 }
 
 case "${1:-apply}" in
