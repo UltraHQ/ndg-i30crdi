@@ -242,6 +242,12 @@ PY
   sleep 3.5; grep -q "the recorded loops play" "$T/fl.err" && grep -q '"fo":1,"live":0,' "$ST" && ok "watchdog: still too heavy at 24 kHz -> the recorded loops, same engine" || ko "watchdog 2: $(grep -i live "$T/fl.err") $(cat "$ST")"
   b0=$(stat -c %s "$T/fl.pcm"); sleep 1; b1=$(stat -c %s "$T/fl.pcm")
   awk -v a="$b0" -v b="$b1" 'BEGIN{r=(b-a)/192000; exit !(r>0.6 && r<1.6)}' && ok "watchdog: sound carries on in real time" || ko "pace after step-down $((b1-b0)) B/s"
+  kill -TERM $SP; wait $SP
+  # a busy head unit: the simulation is under the limit but does not get its time, and the sound falls behind
+  NS_TEST_SLOW_US=7000 NS_FO="$FOB" NS_FAST="$FEED" NS_STATUS="$ST" NS_SETTINGS="$T/fl.conf" NS_CHOICES="$T/none" "$B" run > "$T/fl.pcm" 2> "$T/fl.err" & SP=$!
+  sleep 10; grep -q "falling behind" "$T/fl.err" && grep -q '"fo":1,"live":0,' "$ST" && ok "watchdog: sound falling behind the clock -> steps down to the loops ($(grep -c 'falling behind' "$T/fl.err") steps)" || ko "watchdog lag: $(grep -i live "$T/fl.err") $(cat "$ST")"
+  b0=$(stat -c %s "$T/fl.pcm"); sleep 1; b1=$(stat -c %s "$T/fl.pcm")
+  awk -v a="$b0" -v b="$b1" 'BEGIN{r=(b-a)/192000; exit !(r>0.6 && r<4)}' && ok "watchdog: and the sound is back on the clock" || ko "pace after lag step-down $((b1-b0)) B/s"
   kill -TERM $SP; wait $SP; rm -f "$T/feed.on"; wait $FP 2>/dev/null
 fi
 rm -rf "$T"; echo "== $P passed, $F failed =="; [ $F = 0 ]

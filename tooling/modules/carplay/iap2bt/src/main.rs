@@ -397,12 +397,33 @@ async fn connect_phone(
     known_ports: &mut Vec<String>,
 ) {
     let Some(pid) = vbtd::vbtd_pid() else { return };
+    let ports = all_serial_ports(conn).await;
     for d in vbtd::discover(conn, pid).await.iter().filter(|o| o.has("ConnectSPP")) {
+        if has_aa_port(&ports, &d.path) {
+            log!("{} has an Android Auto link open: an Android phone, no car-side ConnectSPP", d.path);
+            continue;
+        }
         let _ = connect_spp_clean(conn, d, uuid, rec_rx, chan_tx, known_ports).await;
     }
 }
 
-async fn serial_ports(conn: &Connection) -> Vec<String> {
+/// vbtd names a SerialPort object after its SPP UUID. This one is wireless Android Auto's (the link NDG's own
+/// Android Auto start opens with an Android phone): never iAP2. Seen on the car: this worker took it for an iPhone's
+/// connection, ran iAP2 detection on it for 31 s, then connected the iAP2 UUID to that Android phone from the car
+/// side, four times over three minutes, while Android Auto was starting on the same phone.
+const AA_SPP_PORT: &str = "serial_4de17a00_52cb_11e6_bdf4_0800200c9a66";
+
+fn is_aa_port(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|leaf| leaf.eq_ignore_ascii_case(AA_SPP_PORT))
+}
+
+/// True when the device at `dev_path` has the Android Auto SPP link open: an Android phone, not an iPhone.
+fn has_aa_port(all_ports: &[String], dev_path: &str) -> bool {
+    let prefix = format!("{dev_path}/");
+    all_ports.iter().any(|p| p.starts_with(&prefix) && is_aa_port(p))
+}
+
+async fn all_serial_ports(conn: &Connection) -> Vec<String> {
     let Some(pid) = vbtd::vbtd_pid() else { return Vec::new() };
     vbtd::discover(conn, pid)
         .await
@@ -410,6 +431,11 @@ async fn serial_ports(conn: &Connection) -> Vec<String> {
         .filter(|o| o.has("SendData"))
         .map(|o| o.path)
         .collect()
+}
+
+/// The SerialPort objects that can be iAP2: all but Android Auto's.
+async fn serial_ports(conn: &Connection) -> Vec<String> {
+    all_serial_ports(conn).await.into_iter().filter(|p| !is_aa_port(p)).collect()
 }
 
 /// Our replies go to the TX thread the vbtd patch starts (D-Bus SerialPort.SendData is useless in
@@ -1315,7 +1341,10 @@ async fn run(c: conf::Conf) {
                         if rx_ready && !rx_up {
                             log!("receiver gate: AirPlay receiver still not seen ready after {RX_GATE_MAX_SECS} s - connecting anyway");
                         }
-                        if !wifi_ready || !rx_ready {
+                        if has_aa_port(&all_serial_ports(&conn).await, &d.path) {
+                            // counts as one of this connection's attempts, so it is asked at most BT_RETRY_MAX times
+                            log!("{} has an Android Auto link open: an Android phone, no car-side ConnectSPP", d.path);
+                        } else if !wifi_ready || !rx_ready {
                             log!("ConnectSPP deferred: waiting for Wi-Fi AP + link-local ({wifi_ready}) and AirPlay receiver :7000 + pk ({rx_ready})");
                             bt_watch.defer(now, d);
                         } else {
@@ -1903,6 +1932,20 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert_eq!(*chan_rx.borrow(), None);
         assert_eq!(known_ports, vec!["/dev_AA_BB_CC_DD_EE_FF/serial_other".to_string()]);
+    }
+
+    #[test]
+    fn android_auto_spp_port_is_not_iap2() {
+        let aa = "/dev_02_00_00_00_00_01/serial_4de17a00_52cb_11e6_bdf4_0800200c9a66";
+        let iap = "/dev_02_00_00_00_00_01/serial_00000000_deca_fade_deca_deafdecacafe";
+        assert!(super::is_aa_port(aa));
+        assert!(super::is_aa_port(&aa.to_uppercase().replace("/DEV_", "/dev_")));
+        assert!(!super::is_aa_port(iap));
+        assert!(!super::is_aa_port("/dev_02_00_00_00_00_01"));
+        let ports = vec![aa.to_string(), "/dev_AA_BB_CC_DD_EE_FF/serial_00000000_deca_fade_deca_deafdecacafe".to_string()];
+        assert!(super::has_aa_port(&ports, "/dev_02_00_00_00_00_01"));
+        assert!(!super::has_aa_port(&ports, "/dev_AA_BB_CC_DD_EE_FF"));
+        assert!(!super::has_aa_port(&ports, "/dev_02_00_00_00_00_0"));
     }
 
     #[test]

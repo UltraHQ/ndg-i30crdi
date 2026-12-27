@@ -73,7 +73,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
     the head unit. At 32 kHz the same simulation is stable for all twelve engines and costs a third as much (3-7 % of
     that desktop core, so an estimated 25-55 % of one head-unit core), with sound up to about 14 kHz.
   - **It steps down by itself:** when N Sound uses more than 45 % of one core (`NSOUND_FO_CPU`) for three seconds, the
-    simulation drops to 24 kHz, and if that is still too much, to recorded loops, for the rest of that run. The card
+    simulation drops to 24 kHz, and if that is still too much, to recorded loops, for the rest of that run. It does
+    the same when the sound falls 0.3 s behind the clock for three seconds: the Inster's own logs show the head unit at
+    80-100 % of both cores through an Android Auto drive, so the simulation may simply not get the time it needs. The card
     and the N Sound log say which is running and how much of a core it takes. Which engines stay live on the Inster's
     head unit is not known until it has run there; the heavy ones (V8, V10, V12) are the likely ones to step down.
   - **Recorded loops** (Live simulation off, or stepped down): NDG's build runs the full-rate simulation, holds each
@@ -307,6 +309,16 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Wireless CarPlay worker left an Android phone alone** (seen in the Inster's logs with Android Auto and CarPlay both
+  switched on): the worker took the phone's Android Auto Bluetooth link for an iPhone connecting, ran its iPhone
+  detection on it for 31 s, then opened the iPhone link to that Android phone from the car side, four times over the
+  first three minutes, while Android Auto was starting on the same phone. It now ignores Android Auto's link, and
+  makes no car-side connection to a phone that has one open.
+- **Developer tools: eight minutes of processor load after every start.** With Developer tools on, the start-up notice's
+  evidence capture searched the whole data partition for one settings key: 30-80 % of a processor core for about eight
+  minutes, into the drive, on a head unit that is already near its limit with Android Auto running. It also held back
+  the "did our notice overlay load" result, so short sessions ended without it. It now reads only the five small files
+  that search ever found.
 - **Head unit close to frozen after changing an Android Auto setting with a USB phone connected** (EV6 with a wireless
   adapter in the USB port, **konwin**, #8): NDG restarted the projection app to apply the change, the restarted app never
   took the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s

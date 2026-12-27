@@ -1,7 +1,7 @@
 # N Sound: a virtual engine for the Inster (proof of concept)
 
 Status: 🧪 **built and host-tested, not yet heard on the car.**
-- `test_nsound.sh`: 88/88 (with the Firing Order engines, live and loops; they are untested on the car).
+- `test_nsound.sh`: 90/90 (with the Firing Order engines, live and loops; they are untested on the car).
 - `ndg_canrx` with the new `ap`/`brk` keys: `test_canrx.sh` 48/48, receive-only audit PASS.
 - The full build assembles clean.
 - The page renders with no QML errors in a Qt 6 offscreen mock (the shared VM was busy).
@@ -41,7 +41,9 @@ its whole speed and throttle range, and its steady level is within a few dB of t
 - The output is the mono mix the loops are recorded from, DC removed, levelled by the same law (level ^ 0.45, from the
   signal's own level over ~0.1 s), then brought to 48 kHz by a 16-tap windowed sinc.
 - **Watchdog:** once a second the synth compares its CPU time with the wall clock. Over `NSOUND_FO_CPU` % (45) of a core
-  for three seconds: 32 kHz → 24 kHz → the loops, for the rest of that run (log: `Firing Order live: ...`; status JSON
+  for three seconds, or the sound 0.3 s behind the clock for that long (the car's `sysmon.log` shows 80-100 % of both
+  cores busy through an Android Auto drive, so the synth may not get its time): 32 kHz → 24 kHz → the loops, for the
+  rest of that run (log: `Firing Order live: ...`; status JSON
   `"live":32|24|0`, `"cpu"`; the card shows both). A simulation that goes non-finite also falls back to the loops.
 - The upstream MIT licence goes on the stick as `bin/ndg_nsound_fo.LICENSE.txt`, next to the binary that contains it.
 
@@ -78,7 +80,7 @@ gearbox, cold start or bangs: those stay N Sound's.
 | Another set | `ndg_fo_bake out.bin 1 5 13 ...` (any engine but the two with a propeller); also add the numbers to `NSOUND_PROFILE` in `MODULES.conf` and to `foEngines` on the page (test 9 checks the three agree) |
 | A newer Firing Order | change the commit and the two SHA-256 values in `fetch_firing_order.sh`, then `FO_REBAKE=1 bash build_nsound.sh` |
 
-Host checks, live (`test_nsound.sh` section 10, 14 tests): every engine renders the demo at 32 and at 24 kHz, sane and
+Host checks, live (`test_nsound.sh` section 10, 16 tests): every engine renders the demo at 32 and at 24 kHz, sane and
 within 2.5 dB of its loops; live is the default; the setting and the hub switch; the watchdog's two steps with the
 sound carrying on.
 

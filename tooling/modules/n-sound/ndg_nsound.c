@@ -254,8 +254,9 @@ static void read_settings(void){
    ndg_fo_live.cpp is Firing Order itself, built at 32 kHz and at 24 kHz (upstream runs at 96 kHz: too much for the head
    unit). With NSOUND_FO_LIVE=1 (the default) a Firing Order engine is simulated as it is driven: N Sound's speed, load
    and spark cut go in, the simulation's exhaust, intake and mechanical sound come out. It starts at 32 kHz; when the
-   synth then uses more than NSOUND_FO_CPU % (45) of a core for three seconds it steps down to 24 kHz, and from there to
-   the loops recorded at build time, for the rest of this run. Env NS_FO_LIVE=0 / 24 / 32 sets where it starts. A build without
+   synth then uses more than NSOUND_FO_CPU % (45) of a core for three seconds, or falls 0.3 s behind the clock for that
+   long (a busy head unit), it steps down to 24 kHz, and from there to the loops recorded at build time, for the rest
+   of this run. Env NS_FO_LIVE=0 / 24 / 32 sets where it starts. A build without
    the upstream source (no -DNS_FO_LIVE) plays the loops. */
 #ifdef NS_FO_LIVE
 void *ndg_fo32_open(int number, char *name, int cap); void ndg_fo32_close(void *h); double ndg_fo32_step(void *h, double rpm, double gas, int cut, int on, int idle, int *bad);
@@ -881,6 +882,7 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
   int16_t buf[BLK * 2]; in_t in = { .ap = -1, .brk = -1, .rgl = -1, .prnd = -1 }; double T = -1, lastT = -1, lastTchg = now_s(), t0 = now_s();
   double nset = 0, nstat = 0, nin = 0; long nblk = 0; double fade_out = -1; int last = 0;   /* fade_out >= 0: stopping */
   double nwd = 1, wd_c = cpu_s(), wd_w = now_s(); int cpu_env = getenv("NS_FO_CPU") ? atoi(getenv("NS_FO_CPU")) : 0, cpu_max = 45;   /* NS_FO_CPU: tests */
+  int slow_us = getenv("NS_TEST_SLOW_US") ? atoi(getenv("NS_TEST_SLOW_US")) : 0;
   for (;;){
     double t = (double)nblk * BLK / SR;
     if (t >= nset){ int ou = S.untested; read_settings();   /* a new engine, or the Untested features switch changed under a Firing Order pick */
@@ -892,9 +894,12 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
       else if (E.p->fo) fl_open();                                        /* live simulation switched on or off */
       nset = t + 0.5; }
     if (t >= nwd){ double c = cpu_s(), w = now_s(); cpu_max = cpu_env > 0 ? cpu_env : S.fo_cpu; FL.cpu = w > wd_w ? (c - wd_c) / (w - wd_w) : 0; wd_c = c; wd_w = w; nwd = t + 1;
-      FL.hot = FL.h && FL.cpu * 100 > cpu_max ? FL.hot + 1 : 0;
-      if (FL.hot >= 3){ int was = FL.khz; FL.cap = was == 32 ? 24 : 0;       /* too heavy for this head unit: a lighter way, for the rest of this run */
-        fprintf(stderr, "Firing Order live: %d kHz takes %.0f %% of a core (limit %d): %s\n", was, FL.cpu * 100, cpu_max, FL.cap ? "down to 24 kHz" : "the recorded loops play");
+      /* too heavy: over the limit, or the head unit is so busy (measured on the car: 80-100 % of both cores through an
+         Android Auto drive) that the synth does not get the time it needs and falls behind the clock */
+      double lag = (w - t0) - t; int late = FL.h && lag > 0.30;
+      FL.hot = FL.h && (FL.cpu * 100 > cpu_max || late) ? FL.hot + 1 : 0;
+      if (FL.hot >= 3){ int was = FL.khz; FL.cap = was == 32 ? 24 : 0;       /* a lighter way, for the rest of this run */
+        fprintf(stderr, "Firing Order live: %d kHz takes %.0f %% of a core (limit %d)%s: %s\n", was, FL.cpu * 100, cpu_max, late ? " and the sound is falling behind (the head unit is busy)" : "", FL.cap ? "down to 24 kHz" : "the recorded loops play");
         fl_open(); ev(FL.cap ? "live engine: lighter simulation" : "live engine too heavy: recorded loops"); } }
     if (mode == 0 && t >= nin){ in_t x = in; if (read_fast(&x, &T)){ in = x; if (T != lastT){ lastT = T; lastTchg = now_s(); } } nin = t + 0.02;
       in.fresh = now_s() - lastTchg < 1.5; }
@@ -914,6 +919,7 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
       else sample(&l, &r);
       buf[2*k] = (int16_t)lrint(clampd(l, -1, 1) * 32767); buf[2*k+1] = (int16_t)lrint(clampd(r, -1, 1) * 32767); }
     if (put_block(buf, BLK) < 0) return 3;                 /* aplay gone */
+    if (slow_us > 0 && FL.h) usleep(slow_us);              /* test: the live simulation not getting its time */
     nblk++;
     if (t >= nsum){ nsum = t + 10; time_t tt = time(NULL); struct tm tm; localtime_r(&tt, &tm);
       fprintf(stderr, "%02d:%02d:%02d sum: lag %.2f blk %ld/%.1fs | st %s fresh %d in_age %.1f | spd %.1f ap %d brk %d rgl %d tq %.1f | rpm %.0f gear %d load %.2f ovr %.2f on %d | prof %d vol %d fly %d | pops %ld shifts %ld | cpu %.0f%% live %d\n",
