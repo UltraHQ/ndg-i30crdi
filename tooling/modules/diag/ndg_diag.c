@@ -1196,9 +1196,46 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
             for (int off = 0; off < span; off++) {
                 uint16_t did = (uint16_t)(tcu_bases[b] + off);
                 uint8_t req[3] = { 0x22, (uint8_t)(did >> 8), (uint8_t)(did & 0xFF) };
-                n = vcrm_txrx_raw(0x7E1, 0x7E9, req, 3, raw, sizeof(raw), 180);
+                n = vcrm_txrx_raw(0x7E1, 0x7E9, req, 3, raw, sizeof(raw), 160);
                 if (n > 3 && raw[2] == 0x62) {
                     fprintf(f, "7E1 UDS 22%04X -> (%dB)", did, n);
+                    for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+                    fputc('\n', f);
+                }
+            }
+        }
+    }
+    /* 4. Focused 1.6 CRDi ECM (0x7E0) UDS 0x22 DID discovery (oil level, DPF soot g, injectors, etc.) */
+    {
+        static const uint8_t extra_obd[] = { 0x33, 0x43, 0x59, 0x5C, 0x5E, 0x62, 0x63, 0x69, 0x70, 0x8E, 0xA4, 0xA6 };
+        for (int i = 0; i < (int)sizeof(extra_obd); i++) {
+            uint8_t req[2] = { 0x01, extra_obd[i] };
+            n = vcrm_txrx_raw(0x7E0, 0x7E8, req, 2, raw, sizeof(raw), 200);
+            if (n > 3 && raw[2] == 0x41) {
+                fprintf(f, "7E0 OBD 01%02X -> (%dB)", extra_obd[i], n);
+                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+                fputc('\n', f);
+            }
+        }
+
+        const uint8_t ext[2] = { 0x10, 0x03 };
+        n = vcrm_txrx_raw(0x7E0, 0x7E8, ext, 2, raw, sizeof(raw), 300);
+        fprintf(f, "7E0 UDS 1003 -> (%dB)", n);
+        for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+        fputc('\n', f);
+
+        static const uint16_t ecm_bases[] = {
+            0x0200, 0x0300, 0x0400, 0x1000, 0x2000, 0x2100, 0x2200,
+            0xD000, 0xD100, 0xE000, 0xF400
+        };
+        for (int b = 0; b < (int)(sizeof(ecm_bases) / sizeof(ecm_bases[0])); b++) {
+            int span = (ecm_bases[b] == 0x0200) ? 16 : 10;
+            for (int off = 0; off < span; off++) {
+                uint16_t did = (uint16_t)(ecm_bases[b] + off);
+                uint8_t req[3] = { 0x22, (uint8_t)(did >> 8), (uint8_t)(did & 0xFF) };
+                n = vcrm_txrx_raw(0x7E0, 0x7E8, req, 3, raw, sizeof(raw), 160);
+                if (n > 3 && raw[2] == 0x62) {
+                    fprintf(f, "7E0 UDS 22%04X -> (%dB)", did, n);
                     for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
                     fputc('\n', f);
                 }
