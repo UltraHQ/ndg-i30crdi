@@ -33,7 +33,8 @@ addioCable's EV routing, the shim also sends what `ndg_canrx` already decodes (I
   150 W or more, else unknown;
 - **auxiliary power**: climate (A/C + PTC, or the 3D-High climate total) + 12 V, smoothed over a minute and moved in 400 W
   steps so a spike does not make Maps reroute; sent as "now" and the way back to the `aux_w_at_c` table of `cars.json`
-  within 15 min; the battery heater on top, fading out over 30 min;
+  within 15 min (the table is the car with its climate on: when the climate has drawn under 100 W for about a minute it
+  is off, and the measured power is held for the whole drive instead); the battery heater on top, fading out over 30 min;
 - **battery health**: a variant with `nominal_wh` counts nominal × SoH once `ndg_canrx` has `SOH` (IONIQ 5 only: BMS frame
   0x057). Not on a size you typed in yourself or one the BMS reported. No SoH signal is known for the Inster: there the
   capacity keeps coming from the BMS (0x56D);

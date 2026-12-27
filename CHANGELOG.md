@@ -159,7 +159,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   - The measured outside and battery temperature and whether the climate is running; a value the car has not reported
     is left out instead of a fixed 15 °C.
   - The live auxiliary draw (cabin heating / A-C, 12 V electronics, battery heater), smoothed so short spikes do not
-    cause reroutes. Works on the Inster and on E-GMP cars, from what the Battery page already decodes.
+    cause reroutes. Works on the Inster and on E-GMP cars, from what the Battery page already decodes. For the drive
+    ahead Maps is told the draw goes back to the car's usual climate draw at that temperature within 15 minutes; with
+    the climate off (under 100 W for about a minute) the measured draw is held instead, so switching the climate off
+    moves the arrival estimate (it did not on the first Inster drive). Allow a minute or two for the change to arrive.
   - IONIQ 5: usable capacity follows the battery's state of health while the DC peak power stays. No state-of-health
     signal is known for the Inster, which keeps the capacity its BMS reports.
   - A car's own DC charging curve keeps its peak power when the capacity differs from the curve's pack.

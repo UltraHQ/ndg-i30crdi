@@ -119,7 +119,7 @@ EOC
 [ "$(D "$T/l3.bin" "drain, 7 in info, 8 in info, len(table)")" = "([(0, 1100), (900, 1100)], False, False, 7)" ] \
   && ok "no outside / battery temperature from the car: both left out (not 15 C), the measured power is held" || ko "l3 $(D "$T/l3.bin" "drain, info")"
 [ "$(D "$T/l4.bin" "drain, info.get(5)")" = "([], 2)" ] && ok "climate power without the 12 V power: no total, only the table; climate still ON" || ko "l4 $(D "$T/l4.bin" "drain, info")"
-[ "$(D "$T/l5.bin" "drain, 5 in info, info[7]")" = "([(0, 300), (900, 455)], False, 21.0)" ] && ok "40 W climate draw: state left unknown (never OFF); aux 300 W" || ko "l5 $(D "$T/l5.bin" "drain, info")"
+[ "$(D "$T/l5.bin" "drain, 5 in info, info[7]")" = "([(0, 300), (900, 300)], False, 21.0)" ] && ok "40 W climate draw: state left unknown (never sent as OFF); aux 300 W held for the drive, not back to the table (455 W with the climate on)" || ko "l5 $(D "$T/l5.bin" "drain, info")"
 [ "$(D "$T/l6.bin" "top, 7 in info, 8 in info, 5 in info")" = "([1, 2, 4, 7, 8], False, False, False)" ] && ok "ndg_canrx state file 2 min old: nothing counts as measured" || ko "l6 $(D "$T/l6.bin" "top, info")"
 run tset 'TRY_UNTESTED=1\n' 'EV_AA_OUTSIDE_TEMP=-3\n' 'CARTYPE=AX\n' <<EOC
 json $T/ax_noamb.json

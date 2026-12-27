@@ -108,6 +108,10 @@ follow_supervise(){
     [ -f /tmp/.ndg_nousb ] && { note "58: follower pid $_c ended (rc $_rc) after the stick was removed - not started again"; break; }
     _why="rc $_rc"; [ "$_rc" -gt 128 ] 2>/dev/null && _why="killed by signal $((_rc-128))"
     _d=$(dmesg 2>/dev/null | tail -n 40 | grep -i 'CANService\|out of memory\|oom-kill' | tail -n 2 | tr '\n' ' ')
+    # the head unit's app manager notes each app it stopped or that crashed (name, signal, time; found by addioCable
+    # 5b72588): the last two, to see whether the follower went with one of them (AppNavi restarts in the same seconds)
+    _am=$(tail -n 2 /log_data/backtrace/AppManager_deregister.txt 2>/dev/null | sed -n 's/.*\(a_nSigNum\[[0-9]*\] a_strName\[[A-Za-z0-9_]*\]\).*\(([0-9-]*)[0-9:.]*\).*/\1 \2/p' | tr '\n' ' ')
+    [ -n "$_am" ] && _d="${_d}app manager: $_am"
     _re=$((_re+1)); rm -f "$FOLLOWPID"
     [ "$_re" -gt "$_max" ] && { note "58: follower pid $_c ended unasked ($_why${_d:+; kernel: $_d}) - $_max restarts used, giving up for this plug"; break; }
     note "58: follower pid $_c ended unasked ($_why${_d:+; kernel: $_d}) - starting it again ($_re/$_max)"

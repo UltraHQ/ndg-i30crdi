@@ -560,6 +560,11 @@ static void read_live(struct canlive *c)
 #define AUX_STEP_W   400.0
 static double g_aux_mean = -1.0, g_aux_at;
 static int g_aux_w = -1, g_heater_w, g_hvac_on;      /* g_aux_w: -1 = no measurement */
+static double g_clim_mean = -1.0;                     /* the climate draw alone, smoothed the same way (-1 = none) */
+/* 1 = the climate has drawn next to nothing for about a minute: it is off, and the forecast holds the measured power
+   instead of going back to the temperature table (which is the car with its climate on). On-car 2026-12-27: Maps'
+   arrival estimate did not move when the climate was switched off, because 15 minutes ahead it was always the table. */
+static int clim_is_off(void) { return g_clim_mean >= 0 && g_clim_mean < 100.0; }
 #ifdef EV_AA_SELFTEST
 static double t_clock = -1.0;                         /* host tests set the clock */
 #endif
@@ -570,7 +575,7 @@ static double mono_s(void)
 #endif
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
-static void aux_reset(void) { g_aux_mean = -1.0; g_aux_w = -1; g_heater_w = 0; g_hvac_on = 0; }
+static void aux_reset(void) { g_aux_mean = -1.0; g_clim_mean = -1.0; g_aux_w = -1; g_heater_w = 0; g_hvac_on = 0; }
 static void aux_sample(const struct canlive *c)
 {
     double now = mono_s();
@@ -578,13 +583,14 @@ static void aux_sample(const struct canlive *c)
     /* climate state: ON once the system draws 150 W or more (addioCable 7e0c7db), unknown again below 50 W - a small
        draw (blower only) does not say whether it is on, and "off" is never inferred from the power */
     if (!c->has_clim || c->clim_w < 50) g_hvac_on = 0; else if (c->clim_w >= 150) g_hvac_on = 1;
-    if (!c->has_clim || !c->has_ldc) { g_aux_mean = -1.0; g_aux_w = -1; return; }
+    if (!c->has_clim || !c->has_ldc) { g_aux_mean = -1.0; g_clim_mean = -1.0; g_aux_w = -1; return; }
     double w = c->clim_w + c->ldc_w;
-    if (g_aux_mean < 0) g_aux_mean = w;
+    if (g_aux_mean < 0) { g_aux_mean = w; g_clim_mean = c->clim_w; }
     else {
         double dt = now - g_aux_at;
         if (dt < 1.0) return;
         g_aux_mean += (w - g_aux_mean) * dt / (dt + AUX_SMOOTH_S);    /* first-order low-pass, no libm */
+        g_clim_mean += (c->clim_w - g_clim_mean) * dt / (dt + AUX_SMOOTH_S);
     }
     g_aux_at = now;
     if (g_aux_w < 0 || fabs_(g_aux_mean - g_aux_w) >= AUX_STEP_W) g_aux_w = (int)(g_aux_mean / 100.0 + 0.5) * 100;
@@ -1023,7 +1029,7 @@ static void compose(int soc, unsigned char **frame, size_t *flen, struct model_i
            within 15 min; the battery heater on top fades out over 30 min. No outside temperature = no point on the table
            to return to: the measured value is held. */
         if (g_aux_w >= 0) {
-            int later = lv.has_out ? aux_table_w(phys, lv.out_c, g_aux_w) : g_aux_w, h = g_heater_w;
+            int later = lv.has_out && !clim_is_off() ? aux_table_w(phys, lv.out_c, g_aux_w) : g_aux_w, h = g_heater_w;
             lv.drain[0][0] = 0;   lv.drain[0][1] = g_aux_w + h;
             lv.drain[1][0] = 900; lv.drain[1][1] = later + h / 2; lv.ndrain = 2;
             if (h > 0) { lv.drain[2][0] = 1800; lv.drain[2][1] = later; lv.ndrain = 3; }
@@ -1032,7 +1038,7 @@ static void compose(int soc, unsigned char **frame, size_t *flen, struct model_i
         if (lv.has_out) o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " outside=%.1fC%s", lv.out_c, g_temp_set ? "(set)" : "");
         else            o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " outside=unknown");
         if (lv.has_bat && o < sizeof mi->live) o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " battery=%.0fC", lv.bat_c);
-        if (o < sizeof mi->live) { if (g_aux_w >= 0) o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " aux=%dW heater=%dW%s", g_aux_w, g_heater_w, g_hvac_on ? " climate=on" : "");
+        if (o < sizeof mi->live) { if (g_aux_w >= 0) o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " aux=%dW heater=%dW%s", g_aux_w, g_heater_w, g_hvac_on ? " climate=on" : clim_is_off() ? " climate=off (power held)" : "");
                                    else o += (size_t)snprintf(mi->live + o, sizeof mi->live - o, " aux=unknown"); }
         if (cl.soh >= 50 && o < sizeof mi->live) snprintf(mi->live + o, sizeof mi->live - o, " soh=%d%%", cl.soh);
     }
