@@ -7,7 +7,11 @@
 BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
 TMP="/tmp/.ndg_uds_probe.txt"
 [ -x "$BIN" ] || exit 1
-"$BIN" probe can1 "$TMP"
+"$BIN" probe all "$TMP"
+{
+  echo "# --- CAN interfaces ---"
+  ip -details -statistics link show type can 2>/dev/null || ip link show 2>/dev/null | grep -i can || true
+} >> "$TMP"
 if [ -n "${USB_ROOT:-}" ] && [ -d "$USB_ROOT" ]; then
   cp "$TMP" "$USB_ROOT/uds_probe.txt" 2>/dev/null && sync
 fi

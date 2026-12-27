@@ -947,19 +947,70 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     return rename(tmp, out_path);
 }
 
-static int do_probe_txt(int s, const char *ifname, const char *out_path) {
-    FILE *f = fopen(out_path, "w");
-    if (!f) return -1;
-    fprintf(f, "# ndg_diag UDS/OBD probe on %s\n", ifname);
+static int count_rx_frames(int s, int wait_ms) {
+    /* Clear filter so we see any traffic on this CAN interface */
+    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, NULL, 0);
+    can_drain(s);
+    int64_t end = now_ms() + wait_ms;
+    int cnt = 0;
+    struct can_frame cf;
+    while (1) {
+        int64_t rem = end - now_ms();
+        if (rem <= 0) break;
+        struct pollfd pfd = { .fd = s, .events = POLLIN };
+        if (poll(&pfd, 1, (int)rem) <= 0) break;
+        if (read(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) cnt++;
+    }
+    return cnt;
+}
 
+static int probe_bus(FILE *f, const char *ifname) {
+    int s = can_open(ifname);
+    if (s < 0) {
+        fprintf(f, "# bus %s: open FAILED (%s)\n", ifname, strerror(errno));
+        return 0;
+    }
+    int rx_any = count_rx_frames(s, 250);
+    int hits = 0;
     uint8_t resp[256];
+
+    /* Test 1: OBD-II functional broadcast 0x7DF -> listen on 0x7E8..0x7EF */
+    {
+        struct can_filter flt;
+        flt.can_id = 0x7E8;
+        flt.can_mask = 0x7F8; /* matches 0x7E8..0x7EF */
+        setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, &flt, sizeof(flt));
+        can_drain(s);
+        const uint8_t req00[2] = { 0x01, 0x00 };
+        int tx_ok = (can_send_sf(s, 0x7DF, req00, 2) == 0);
+        int64_t end = now_ms() + 300;
+        int bcast_hits = 0;
+        while (1) {
+            int64_t rem = end - now_ms();
+            if (rem <= 0) break;
+            struct pollfd pfd = { .fd = s, .events = POLLIN };
+            if (poll(&pfd, 1, (int)rem) <= 0) break;
+            struct can_frame cf;
+            if (read(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) {
+                bcast_hits++;
+                hits++;
+                fprintf(f, "%s 7DF->%03X (%dB)", ifname, cf.can_id & CAN_SFF_MASK, cf.can_dlc);
+                for (int j = 0; j < cf.can_dlc; j++) fprintf(f, " %02X", cf.data[j]);
+                fputc('\n', f);
+            }
+        }
+        fprintf(f, "# bus %s: rx_250ms=%d 7DF_tx=%s 7DF_rx=%d\n",
+                ifname, rx_any, tx_ok ? "OK" : strerror(errno), bcast_hits);
+    }
+
     /* 1. OBD-II supported PID bitmaps on 0x7E0 */
     static const uint8_t bmps[] = { 0x00, 0x20, 0x40, 0x60, 0x80, 0xA0 };
     for (int i = 0; i < (int)sizeof(bmps); i++) {
         uint8_t req[2] = { 0x01, bmps[i] };
         int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
         if (n > 0) {
-            fprintf(f, "7E0 OBD 01%02X -> (%dB)", bmps[i], n);
+            hits++;
+            fprintf(f, "%s 7E0 OBD 01%02X -> (%dB)", ifname, bmps[i], n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
             fputc('\n', f);
         }
@@ -970,7 +1021,8 @@ static int do_probe_txt(int s, const char *ifname, const char *out_path) {
         uint8_t req[2] = { 0x01, dpids[i] };
         int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
         if (n > 0 && resp[0] == 0x41) {
-            fprintf(f, "7E0 OBD 01%02X -> (%dB)", dpids[i], n);
+            hits++;
+            fprintf(f, "%s 7E0 OBD 01%02X -> (%dB)", ifname, dpids[i], n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
             fputc('\n', f);
         }
@@ -984,7 +1036,8 @@ static int do_probe_txt(int s, const char *ifname, const char *out_path) {
         uint8_t req[3] = { 0x22, (uint8_t)(ecm_dids[i] >> 8), (uint8_t)(ecm_dids[i] & 0xFF) };
         int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 3, resp, sizeof(resp), 220);
         if (n > 0 && resp[0] == 0x62) {
-            fprintf(f, "7E0 UDS 22%04X -> (%dB)", ecm_dids[i], n);
+            hits++;
+            fprintf(f, "%s 7E0 UDS 22%04X -> (%dB)", ifname, ecm_dids[i], n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
             fputc('\n', f);
         }
@@ -993,35 +1046,63 @@ static int do_probe_txt(int s, const char *ifname, const char *out_path) {
         uint8_t req[2] = { 0x21, lid };
         int n = isotp_txrx(s, 0x7E0, 0x7E8, req, 2, resp, sizeof(resp), 200);
         if (n > 0 && resp[0] == 0x61) {
-            fprintf(f, "7E0 KWP 21%02X -> (%dB)", lid, n);
+            hits++;
+            fprintf(f, "%s 7E0 KWP 21%02X -> (%dB)", ifname, lid, n);
             for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
             fputc('\n', f);
         }
     }
-    /* 4. 7-DCT TCU (0x7E1/0x7E9) & 48V MHEV / BMS scan on 0x7E2, 0x7E4, 0x7E5, 0x7E6 */
+    /* 4. 7-DCT TCU (0x7E1/0x7E9) & 48V MHEV / BMS + Cluster (0x7C6/0x7CE) scan */
     static const uint32_t extra_ecus[][2] = {
-        {0x7E1, 0x7E9}, {0x7E2, 0x7EA}, {0x7E4, 0x7EC}, {0x7E5, 0x7ED}, {0x7E6, 0x7EE}
+        {0x7E1, 0x7E9}, {0x7E2, 0x7EA}, {0x7E4, 0x7EC}, {0x7E5, 0x7ED}, {0x7E6, 0x7EE}, {0x7C6, 0x7CE}
     };
-    for (int e = 0; e < 5; e++) {
+    for (int e = 0; e < 6; e++) {
         static const uint16_t edids[] = { 0x0101, 0x0102, 0x0103, 0x0105, 0xF187 };
         for (int i = 0; i < 5; i++) {
             uint8_t req[3] = { 0x22, (uint8_t)(edids[i] >> 8), (uint8_t)(edids[i] & 0xFF) };
-            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req, 3, resp, sizeof(resp), 200);
+            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req, 3, resp, sizeof(resp), 180);
             if (n > 0 && resp[0] == 0x62) {
-                fprintf(f, "%03X UDS 22%04X -> (%dB)", extra_ecus[e][0], edids[i], n);
+                hits++;
+                fprintf(f, "%s %03X UDS 22%04X -> (%dB)", ifname, extra_ecus[e][0], edids[i], n);
                 for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
                 fputc('\n', f);
             }
         }
         for (uint8_t lid = 0x01; lid <= 0x03; lid++) {
             uint8_t req21[2] = { 0x21, lid };
-            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req21, 2, resp, sizeof(resp), 200);
+            int n = isotp_txrx(s, extra_ecus[e][0], extra_ecus[e][1], req21, 2, resp, sizeof(resp), 180);
             if (n > 0 && resp[0] == 0x61) {
-                fprintf(f, "%03X KWP 21%02X -> (%dB)", extra_ecus[e][0], lid, n);
+                hits++;
+                fprintf(f, "%s %03X KWP 21%02X -> (%dB)", ifname, extra_ecus[e][0], lid, n);
                 for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
                 fputc('\n', f);
             }
         }
+    }
+    /* 5. UDS TesterPresent 0x3E 0x00 ping across all 10 ECUs to see which respond at all */
+    for (int i = 0; i < NUM_ECUS; i++) {
+        const uint8_t tp[2] = { 0x3E, 0x00 };
+        int n = isotp_txrx(s, ECUS[i].tx_id, ECUS[i].rx_id, tp, 2, resp, sizeof(resp), 150);
+        if (n > 0) {
+            hits++;
+            fprintf(f, "%s %03X UDS 3E00 -> (%dB)", ifname, ECUS[i].tx_id, n);
+            for (int j = 0; j < n; j++) fprintf(f, " %02X", resp[j]);
+            fputc('\n', f);
+        }
+    }
+    close(s);
+    return hits;
+}
+
+static int do_probe_txt(const char *ifname, const char *out_path) {
+    FILE *f = fopen(out_path, "w");
+    if (!f) return -1;
+    fprintf(f, "# ndg_diag UDS/OBD multi-bus probe (primary=%s)\n", ifname);
+    if (strcmp(ifname, "all") == 0) {
+        static const char *buses[] = { "can1", "can0", "can2" };
+        for (int i = 0; i < 3; i++) probe_bus(f, buses[i]);
+    } else {
+        probe_bus(f, ifname);
     }
     fclose(f);
     return 0;
@@ -1045,6 +1126,13 @@ int main(int argc, char **argv) {
         target_tx = (uint32_t)strtoul(argv[4], NULL, 0);
     }
 
+    if (strcmp(mode, "probe") == 0) {
+        const char *pout = (argc >= 4 && argv[3][0]) ? argv[3] : "/tmp/.ndg_uds_probe.txt";
+        int rc = do_probe_txt(ifname, pout);
+        printf("ndg_diag probe saved to %s\n", pout);
+        return rc == 0 ? 0 : 1;
+    }
+
     int ecu_ok[NUM_ECUS];
     int ecu_cnt[NUM_ECUS];
     memset(ecu_ok, 0, sizeof(ecu_ok));
@@ -1064,13 +1152,6 @@ int main(int argc, char **argv) {
         const char *lout = (argc >= 4 && argv[3][0]) ? argv[3] : "/tmp/.ndg_diag_live.json";
         int rc = do_live_json(s, ifname, lout);
         close(s);
-        return rc == 0 ? 0 : 1;
-    }
-    if (strcmp(mode, "probe") == 0) {
-        const char *pout = (argc >= 4 && argv[3][0]) ? argv[3] : "/tmp/.ndg_uds_probe.txt";
-        int rc = do_probe_txt(s, ifname, pout);
-        close(s);
-        printf("ndg_diag probe saved to %s\n", pout);
         return rc == 0 ? 0 : 1;
     }
     if (strcmp(mode, "clear") == 0) {

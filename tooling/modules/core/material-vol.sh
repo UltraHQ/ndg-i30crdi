@@ -9,12 +9,62 @@ BASE=/app/share/AppOSDManager/qml_new2.0
 
 is_mnt() { grep -Fq " $1 " /proc/mounts 2>/dev/null; }
 
-restart_osd() {
-  _p=$(pidof AppOSDManager 2>/dev/null)
-  if [ -n "$_p" ]; then
-    kill -TERM $_p 2>/dev/null
-    echo "material-vol: restarted AppOSDManager (pid $_p) for live QML reload" >>"$L"
+ensure_dbus() {
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && return 0
+  if [ -r /tmp/session_appmgr.env ]; then
+    _a=$(sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' /tmp/session_appmgr.env 2>/dev/null | head -n 1 | tr -d '"'\''')
+    [ -n "$_a" ] && DBUS_SESSION_BUS_ADDRESS="$_a" && export DBUS_SESSION_BUS_ADDRESS && return 0
   fi
+  for _proc in AppLauncher AppOSDManager AppHomeScreen; do
+    _pp=$(pidof "$_proc" 2>/dev/null | cut -d' ' -f1)
+    [ -n "$_pp" ] || continue
+    _a=$(tr '\0' '\n' < "/proc/$_pp/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n 1)
+    [ -n "$_a" ] && DBUS_SESSION_BUS_ADDRESS="$_a" && export DBUS_SESSION_BUS_ADDRESS && return 0
+  done
+  return 1
+}
+
+# Reload AppOSDManager cleanly via com.lge.avn.applauncher (terminate + launch).
+# NEVER use raw kill -TERM: AppLauncher does not auto-respawn AppOSDManager!
+restart_osd() {
+  _app=AppOSDManager
+  _bin=/app/bin/AppOSDManager
+  _ifc=com.lge.avn.applauncher.request
+  _p=$(pidof "$_app" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$_p" ] || { echo "material-vol: $_app not running yet (will load bound QML on start)" >>"$L"; return 0; }
+  if ! ensure_dbus; then
+    echo "material-vol: WARN no DBUS_SESSION_BUS_ADDRESS; keeping $_app pid $_p alive" >>"$L"
+    return 1
+  fi
+  _id=$(tr '\0' '\n' < "/proc/$_p/environ" 2>/dev/null | sed -n 's/^APPID=\([0-9]*\)$/\1/p' | head -n 1)
+  if [ -z "$_id" ]; then
+    for _f in /log_data/AppLauncher.log /log_data/AppLauncher.log.1 /log_data/AppLauncher*.log; do
+      [ -f "$_f" ] || continue
+      _id=$(grep "Name : $_app" "$_f" 2>/dev/null | tail -n 1 | sed -n 's/.*AppID : \([0-9]*\),.*/\1/p')
+      [ -n "$_id" ] && break
+    done
+  fi
+  case "$_id" in ''|*[!0-9]*)
+    echo "material-vol: WARN unknown APPID for $_app (pid $_p); skipping restart" >>"$L"
+    return 1
+  ;; esac
+  echo "material-vol: reloading $_app (app id $_id, old pid $_p) via applauncher" >>"$L"
+  dbus-send --session --print-reply --reply-timeout=4000 --dest=com.lge.avn.applauncher /Request "$_ifc.terminate" "int32:$_id" >>"$L" 2>&1 || true
+  _i=0; while [ $_i -lt 10 ] && [ -d "/proc/$_p" ]; do sleep 1; _i=$((_i+1)); done
+  _np=""
+  for _try in 1 2 3; do
+    _np=$(pidof "$_app" 2>/dev/null | cut -d' ' -f1)
+    { [ -n "$_np" ] && [ "$_np" != "$_p" ]; } && break
+    dbus-send --session --print-reply --reply-timeout=4000 --dest=com.lge.avn.applauncher /Request "$_ifc.launch" "int32:$_id" "string:$_app" "string:$_bin" >>"$L" 2>&1 || true
+    _j=0; while [ $_j -lt 6 ]; do sleep 1; _np=$(pidof "$_app" 2>/dev/null | cut -d' ' -f1); { [ -n "$_np" ] && [ "$_np" != "$_p" ]; } && break; _j=$((_j+1)); done
+    { [ -n "$_np" ] && [ "$_np" != "$_p" ]; } && break
+  done
+  if [ -n "$_np" ] && [ "$_np" != "$_p" ]; then
+    echo "material-vol: $_app back as pid $_np" >>"$L"
+    return 0
+  fi
+  echo "material-vol: WARN $_app did not restart cleanly" >>"$L"
+  return 1
 }
 
 write_qml() {
