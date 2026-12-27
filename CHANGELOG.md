@@ -74,10 +74,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
     that desktop core, so an estimated 25-55 % of one head-unit core), with sound up to about 14 kHz.
   - **It steps down by itself:** when N Sound uses more than 45 % of one core (`NSOUND_FO_CPU`) for three seconds, the
     simulation drops to 24 kHz, and if that is still too much, to recorded loops, for the rest of that run. It does
-    the same when the sound falls 0.3 s behind the clock for three seconds: the Inster's own logs show the head unit at
-    80-100 % of both cores through an Android Auto drive, so the simulation may simply not get the time it needs. The card
-    and the N Sound log say which is running and how much of a core it takes. Which engines stay live on the Inster's
-    head unit is not known until it has run there; the heavy ones (V8, V10, V12) are the likely ones to step down.
+    the same when it loses more than a tenth of each second for three seconds, and goes straight to the loops when it
+    loses a quarter or more: the Inster's own logs show the head unit at 80-100 % of both cores through an Android Auto
+    drive, so the simulation may simply not get the time it needs. The card and the N Sound log say which is running
+    and how much of a core it takes. On the first Inster run (both cores full, Developer tools on) the V8, V10 and
+    straight-six got about half the processor time they needed at 32 kHz and the sound broke up, so on this head unit
+    expect the recorded loops while Android Auto runs; a quieter head unit may keep the lighter engines live.
   - **Recorded loops** (Live simulation off, or stepped down): NDG's build runs the full-rate simulation, holds each
     engine at 14-22 speeds and four throttle positions, and records a short loop at each (`bin/ndg_nsound_fo.bin`,
     12 MB). N Sound blends the four nearest loops, which costs no more than a built-in engine. The loops cannot carry

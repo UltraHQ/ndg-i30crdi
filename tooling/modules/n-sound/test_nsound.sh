@@ -248,6 +248,17 @@ PY
   sleep 10; grep -q "falling behind" "$T/fl.err" && grep -q '"fo":1,"live":0,' "$ST" && ok "watchdog: sound falling behind the clock -> steps down to the loops ($(grep -c 'falling behind' "$T/fl.err") steps)" || ko "watchdog lag: $(grep -i live "$T/fl.err") $(cat "$ST")"
   b0=$(stat -c %s "$T/fl.pcm"); sleep 1; b1=$(stat -c %s "$T/fl.pcm")
   awk -v a="$b0" -v b="$b1" 'BEGIN{r=(b-a)/192000; exit !(r>0.6 && r<4)}' && ok "watchdog: and the sound is back on the clock" || ko "pace after lag step-down $((b1-b0)) B/s"
-  kill -TERM $SP; wait $SP; rm -f "$T/feed.on"; wait $FP 2>/dev/null
+  kill -TERM $SP; wait $SP
+  # time lost before (a stall at start, as on the car) is not "falling behind": a reader at real-time speed, 2 s already lost
+  mkfifo "$T/ff"; python3 -I -c 'import sys,time
+f=open(sys.argv[1],"rb",buffering=0); t=time.time(); n=0
+while True:
+    b=f.read(3840)
+    if not b: break
+    n+=len(b); d=n/192000-(time.time()-t)
+    if d>0: time.sleep(d)' "$T/ff" & RP=$!
+  NS_TEST_LAG_S=2 NS_FO="$FOB" NS_FAST="$FEED" NS_STATUS="$ST" NS_SETTINGS="$T/fl.conf" NS_CHOICES="$T/none" "$B" run > "$T/ff" 2> "$T/fl.err" & SP=$!
+  sleep 8; grep -q '"fo":1,"live":32,' "$ST" && ! grep -q "falling behind\|down to 24" "$T/fl.err" && ok "watchdog: 2 s lost earlier, simulation keeping up now -> stays live" || ko "watchdog standing lag: $(grep -i live "$T/fl.err") $(cat "$ST")"
+  kill -TERM $SP; wait $SP; wait $RP 2>/dev/null; rm -f "$T/feed.on"; wait $FP 2>/dev/null
 fi
 rm -rf "$T"; echo "== $P passed, $F failed =="; [ $F = 0 ]

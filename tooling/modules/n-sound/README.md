@@ -41,9 +41,14 @@ its whole speed and throttle range, and its steady level is within a few dB of t
 - The output is the mono mix the loops are recorded from, DC removed, levelled by the same law (level ^ 0.45, from the
   signal's own level over ~0.1 s), then brought to 48 kHz by a 16-tap windowed sinc.
 - **Watchdog:** once a second the synth compares its CPU time with the wall clock. Over `NSOUND_FO_CPU` % (45) of a core
-  for three seconds, or the sound 0.3 s behind the clock for that long (the car's `sysmon.log` shows 80-100 % of both
-  cores busy through an Android Auto drive, so the synth may not get its time): 32 kHz → 24 kHz → the loops, for the
-  rest of that run (log: `Firing Order live: ...`; status JSON
+  for three seconds, or more than a tenth of each second lost for that long (the car's `sysmon.log` shows 80-100 % of
+  both cores busy through an Android Auto drive, so the synth may not get its time; time lost in an earlier stall, or
+  while aplay was not reading, does not count): 32 kHz → 24 kHz → the loops, for the rest of that run; straight to the
+  loops when a quarter of the time or more is being lost, which 24 kHz cannot make up. **First car run (Inster,
+  2026-12-27, both cores at 100 %, Developer tools on):** the V8, V10 and straight-six at 32 kHz got 20-31 % of a core,
+  about half of what they needed: the sound broke up and fell 5 s behind in every 10. That build only looked at the
+  45 % limit, so it never stepped down; this check is the fix. Expect the loops on this head unit while Android Auto
+  runs (log: `Firing Order live: ...`; status JSON
   `"live":32|24|0`, `"cpu"`; the card shows both). A simulation that goes non-finite also falls back to the loops.
 - The upstream MIT licence goes on the stick as `bin/ndg_nsound_fo.LICENSE.txt`, next to the binary that contains it.
 
@@ -80,7 +85,7 @@ gearbox, cold start or bangs: those stay N Sound's.
 | Another set | `ndg_fo_bake out.bin 1 5 13 ...` (any engine but the two with a propeller); also add the numbers to `NSOUND_PROFILE` in `MODULES.conf` and to `foEngines` on the page (test 9 checks the three agree) |
 | A newer Firing Order | change the commit and the two SHA-256 values in `fetch_firing_order.sh`, then `FO_REBAKE=1 bash build_nsound.sh` |
 
-Host checks, live (`test_nsound.sh` section 10, 16 tests): every engine renders the demo at 32 and at 24 kHz, sane and
+Host checks, live (`test_nsound.sh` section 10, 17 tests): every engine renders the demo at 32 and at 24 kHz, sane and
 within 2.5 dB of its loops; live is the default; the setting and the hub switch; the watchdog's two steps with the
 sound carrying on.
 

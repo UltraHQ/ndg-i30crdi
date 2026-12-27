@@ -883,6 +883,8 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
   double nset = 0, nstat = 0, nin = 0; long nblk = 0; double fade_out = -1; int last = 0;   /* fade_out >= 0: stopping */
   double nwd = 1, wd_c = cpu_s(), wd_w = now_s(); int cpu_env = getenv("NS_FO_CPU") ? atoi(getenv("NS_FO_CPU")) : 0, cpu_max = 45;   /* NS_FO_CPU: tests */
   int slow_us = getenv("NS_TEST_SLOW_US") ? atoi(getenv("NS_TEST_SLOW_US")) : 0;
+  if (getenv("NS_TEST_LAG_S")) t0 -= atof(getenv("NS_TEST_LAG_S"));   /* test: time already lost before (a stall at start) */
+  double wd_lag = 0, wd_blk = 0;
   for (;;){
     double t = (double)nblk * BLK / SR;
     if (t >= nset){ int ou = S.untested; read_settings();   /* a new engine, or the Untested features switch changed under a Firing Order pick */
@@ -895,10 +897,16 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
       nset = t + 0.5; }
     if (t >= nwd){ double c = cpu_s(), w = now_s(); cpu_max = cpu_env > 0 ? cpu_env : S.fo_cpu; FL.cpu = w > wd_w ? (c - wd_c) / (w - wd_w) : 0; wd_c = c; wd_w = w; nwd = t + 1;
       /* too heavy: over the limit, or the head unit is so busy (measured on the car: 80-100 % of both cores through an
-         Android Auto drive) that the synth does not get the time it needs and falls behind the clock */
-      double lag = (w - t0) - t; int late = FL.h && lag > 0.30;
+         Android Auto drive) that the synth does not get the time it needs and falls behind the clock. Falling behind =
+         losing more than a tenth of this second (the lag itself only ever grows: time lost in an earlier stall, or
+         while aplay was not reading, says nothing about the simulation). On the car the 32 kHz simulation got 30 % of
+         a core, under the limit, and lost 5 s in every 10. */
+      double lag = (w - t0) - t, lost = (lag - wd_lag) - (g_blocked_s - wd_blk); wd_lag = lag; wd_blk = g_blocked_s;
+      int late = FL.h && lost > 0.10;
       FL.hot = FL.h && (FL.cpu * 100 > cpu_max || late) ? FL.hot + 1 : 0;
-      if (FL.hot >= 3){ int was = FL.khz; FL.cap = was == 32 ? 24 : 0;       /* a lighter way, for the rest of this run */
+      /* a lighter way, for the rest of this run; 24 kHz costs about four fifths of 32 kHz, so when a quarter of the time
+         or more is being lost it cannot hold either: straight to the loops, without more seconds of broken sound */
+      if (FL.hot >= 3){ int was = FL.khz; FL.cap = was == 32 && !(late && lost > 0.25) ? 24 : 0;
         fprintf(stderr, "Firing Order live: %d kHz takes %.0f %% of a core (limit %d)%s: %s\n", was, FL.cpu * 100, cpu_max, late ? " and the sound is falling behind (the head unit is busy)" : "", FL.cap ? "down to 24 kHz" : "the recorded loops play");
         fl_open(); ev(FL.cap ? "live engine: lighter simulation" : "live engine too heavy: recorded loops"); } }
     if (mode == 0 && t >= nin){ in_t x = in; if (read_fast(&x, &T)){ in = x; if (T != lastT){ lastT = T; lastTchg = now_s(); } } nin = t + 0.02;
