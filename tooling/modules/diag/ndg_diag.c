@@ -1167,25 +1167,38 @@ static int do_probe_txt(const char *ifname, const char *out_path) {
             fputc('\n', f);
         }
     }
-    /* 3. Focused 48V MHEV BMS (0x7E4 BMS600PD) UDS 0x22 DID discovery (incl. 10 03 Extended Session) */
+    /* 3. Focused 7-DCT TCU (0x7E1 / 954A22D000) UDS 0x22 DID discovery (incl. 10 03 Extended Session) */
     {
         const uint8_t ext[2] = { 0x10, 0x03 };
-        n = vcrm_txrx_raw(0x7E4, 0x7EC, ext, 2, raw, sizeof(raw), 300);
-        fprintf(f, "7E4 UDS 1003 -> (%dB)", n);
+        n = vcrm_txrx_raw(0x7E1, 0x7E9, ext, 2, raw, sizeof(raw), 300);
+        fprintf(f, "7E1 UDS 1003 -> (%dB)", n);
         for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
         fputc('\n', f);
 
-        static const uint16_t bms_bases[] = {
-            0x0100, 0x0200, 0x0300, 0x1000, 0x1100, 0x2100, 0x2200,
-            0x3000, 0x4000, 0xB000, 0xC000, 0xD000, 0xD100, 0xDD00, 0xF400
+        /* Also check OBD-II Mode 01 on 0x7E1 */
+        static const uint8_t tcu_obd[] = { 0x00, 0x20, 0x40 };
+        for (int i = 0; i < 3; i++) {
+            uint8_t req[2] = { 0x01, tcu_obd[i] };
+            n = vcrm_txrx_raw(0x7E1, 0x7E9, req, 2, raw, sizeof(raw), 200);
+            if (n > 3 && raw[2] == 0x41) {
+                fprintf(f, "7E1 OBD 01%02X -> (%dB)", tcu_obd[i], n);
+                for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
+                fputc('\n', f);
+            }
+        }
+
+        static const uint16_t tcu_bases[] = {
+            0x01A0, 0x0200, 0x0300, 0x1000, 0x1100, 0x2100, 0x2200,
+            0x3000, 0xB000, 0xC000, 0xD000, 0xD100, 0xE000, 0xF400
         };
-        for (int b = 0; b < (int)(sizeof(bms_bases) / sizeof(bms_bases[0])); b++) {
-            for (int off = 0; off < 10; off++) {
-                uint16_t did = (uint16_t)(bms_bases[b] + off);
+        for (int b = 0; b < (int)(sizeof(tcu_bases) / sizeof(tcu_bases[0])); b++) {
+            int span = (tcu_bases[b] == 0x01A0 || tcu_bases[b] == 0x0200) ? 16 : 10;
+            for (int off = 0; off < span; off++) {
+                uint16_t did = (uint16_t)(tcu_bases[b] + off);
                 uint8_t req[3] = { 0x22, (uint8_t)(did >> 8), (uint8_t)(did & 0xFF) };
-                n = vcrm_txrx_raw(0x7E4, 0x7EC, req, 3, raw, sizeof(raw), 180);
+                n = vcrm_txrx_raw(0x7E1, 0x7E9, req, 3, raw, sizeof(raw), 180);
                 if (n > 3 && raw[2] == 0x62) {
-                    fprintf(f, "7E4 UDS 22%04X -> (%dB)", did, n);
+                    fprintf(f, "7E1 UDS 22%04X -> (%dB)", did, n);
                     for (int j = 0; j < n; j++) fprintf(f, " %02X", raw[j]);
                     fputc('\n', f);
                 }
