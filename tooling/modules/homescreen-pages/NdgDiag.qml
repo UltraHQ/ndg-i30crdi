@@ -382,17 +382,17 @@ Item {
         NdgCard {
             x: parent.halfW + 14; y: 60; width: parent.halfW; height: parent.height - 60
             title: "48 V MHEV BMS · Motor-OBD"
-            note: (pg.live && pg.live.bms_ok) ? ("BMS600PD (" + pg.live.bms_tx + ") online") : "0x7E4 / 0x7E0"
+            note: (pg.live && pg.live.bms_ok) ? ("BMS600PD (" + pg.live.bms_tx + ") · 12S Li-Ion") : "0x7E4 / 0x7E0"
 
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 8
                 NdgRow {
-                    label: "48 V Batterie (BMS600PD)"
+                    label: "48 V Batterie SOC · SOH"
                     value: (pg.live && pg.live.bms_soc !== undefined)
-                           ? (pg.f1(pg.live.bms_soc, 1) + " %")
-                           : ((pg.live && pg.live.bms_ok) ? "Online (DID-Scan offen)" : "nicht erreichbar")
+                           ? (pg.f1(pg.live.bms_soc, 1) + " %" + (pg.live.bms_soh !== undefined ? ("  ·  SOH " + pg.f1(pg.live.bms_soh, 1) + " %") : ""))
+                           : ((pg.live && pg.live.bms_ok) ? "Online" : "nicht erreichbar")
                     valueColor: (pg.live && pg.live.bms_ok) ? "#5BD17A" : "#8A8F96"
-                    src: (pg.live && pg.live.bms_ok) ? pg.live.bms_tx : "0x7E4"
+                    src: "220200"
                 }
                 NdgBarMeter {
                     width: parent.width
@@ -400,27 +400,32 @@ Item {
                     max: 100; fill: "#5BD17A"
                 }
                 NdgRow {
-                    label: "48 V Spannung · Strom"
+                    label: "48 V Pack · Temperatur"
                     value: (pg.live && pg.live.bms_v !== undefined)
-                           ? (pg.f1(pg.live.bms_v, 1) + " V  ·  " + (pg.live.bms_a >= 0 ? "+" : "") + pg.f1(pg.live.bms_a, 1) + " A (" + pg.f1(pg.live.bms_kw, 2) + " kW)")
+                           ? (pg.f1(pg.live.bms_v, 2) + " V" + (pg.live.bms_temp !== undefined ? ("  ·  " + pg.f1(pg.live.bms_temp, 1) + " °C") : ""))
                            : "--"
-                    src: "48V BMS"
+                    src: "220200/04"
                 }
                 NdgRow {
-                    label: "Luftmasse (MAF)"
-                    value: (pg.live && pg.live.maf_gs !== undefined) ? (pg.f1(pg.live.maf_gs, 2) + " g/s") : "--"
-                    src: "PID 0x10"
+                    label: "12S Zellen Min / Max (Drift)"
+                    value: (pg.live && pg.live.bms_cmin !== undefined)
+                           ? (Number(pg.live.bms_cmin).toFixed(3) + " / " + Number(pg.live.bms_cmax).toFixed(3) + " V (" + pg.live.bms_cdelta_mv + " mV)")
+                           : "--"
+                    valueColor: (pg.live && pg.live.bms_cdelta_mv > 60) ? "#F09B4B" : "#F0F1F2"
+                    src: "220203"
                 }
                 NdgRow {
-                    label: "Common-Rail Druck (OBD)"
-                    value: (pg.live && pg.live.rail_bar !== undefined) ? (Math.round(pg.live.rail_bar) + " bar") : "--"
-                    src: "PID 0x59"
+                    label: "Luftmasse (MAF) · Raildruck"
+                    value: (pg.live && (pg.live.maf_gs !== undefined || pg.live.rail_bar !== undefined))
+                           ? (pg.f1(pg.live.maf_gs, 2) + " g/s  ·  " + (pg.live.rail_bar !== undefined ? (Math.round(pg.live.rail_bar) + " bar") : "--"))
+                           : "--"
+                    src: "0x10 / 0x59"
                 }
                 NdgRow {
                     label: "Verbrauch · ECU-Spannung"
                     value: (pg.live && (pg.live.fuel_lh !== undefined || pg.live.ecu_v !== undefined))
                            ? (pg.f1(pg.live.fuel_lh, 2) + " L/h  ·  " + pg.f1(pg.live.ecu_v, 2) + " V") : "--"
-                    src: "PID 0x5E / 0x42"
+                    src: "0x5E / 0x42"
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap

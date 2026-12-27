@@ -1015,16 +1015,68 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     n = obd01_query(s, 0x7E0, 0x7E8, 0x42, d, sizeof(d));
     if (n >= 2) { ecm_ok = 1; ecu_v = ((d[0] << 8) | d[1]) * 0.001; has_ecuv = 1; }
 
-    /* 48V MHEV BMS (0x7E4 / 0x7EC): verify online via 22 F1 87 part number */
+    /* 48V MHEV BMS (0x7E4 / 0x7EC, Hyundai BMS600PD / 375M0-G4000):
+     * Enter Extended Diagnostic Session (10 03), then read:
+     *   22 02 00: p[8..9]*0.01 = Pack V (43.66V), p[24..25]*0.01 = SOC % (52.0%)
+     *   22 02 03: p[6..29] = 12x uint16 BE cell voltages in mV (3616..3631 mV)
+     *   22 02 04: p[4..11] = 4x int16 BE cell temps * 0.1 °C (8.9 °C), p[24..25]*0.01 = SOH % */
     int bms_ok = 0; uint32_t bms_tx = 0;
-    double bms_soc = -1, bms_v = -1, bms_a = 0, bms_kw = 0;
+    double bms_soc = -1, bms_v = -1, bms_cmin = -1, bms_cmax = -1, bms_temp = -999, bms_soh = -1;
+    int bms_cdelta_mv = -1;
     {
-        uint8_t req[3] = { 0x22, 0xF1, 0x87 };
-        uint8_t bresp[64];
-        int bn = isotp_txrx(s, 0x7E4, 0x7EC, req, 3, bresp, sizeof(bresp), 250);
-        if (bn >= 5 && bresp[0] == 0x62 && bresp[1] == 0xF1 && bresp[2] == 0x87) {
+        uint8_t bresp[128];
+        const uint8_t ext[2] = { 0x10, 0x03 };
+        int bn = isotp_txrx(s, 0x7E4, 0x7EC, ext, 2, bresp, sizeof(bresp), 250);
+        if (bn >= 2 && bresp[0] == 0x50) {
             bms_ok = 1;
             bms_tx = 0x7E4;
+
+            const uint8_t r200[3] = { 0x22, 0x02, 0x00 };
+            bn = isotp_txrx(s, 0x7E4, 0x7EC, r200, 3, bresp, sizeof(bresp), 280);
+            if (bn >= 30 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x00) {
+                const uint8_t *p = bresp + 3;
+                double v = ((uint16_t)((p[8] << 8) | p[9])) * 0.01;
+                double soc = ((uint16_t)((p[24] << 8) | p[25])) * 0.01;
+                if (v >= 25.0 && v <= 60.0) bms_v = v;
+                if (soc >= 0.0 && soc <= 100.0) bms_soc = soc;
+            }
+
+            const uint8_t r203[3] = { 0x22, 0x02, 0x03 };
+            bn = isotp_txrx(s, 0x7E4, 0x7EC, r203, 3, bresp, sizeof(bresp), 280);
+            if (bn >= 33 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x03) {
+                const uint8_t *p = bresp + 3;
+                int mn = 99999, mx = 0, sum_mv = 0, valid = 0;
+                for (int c = 0; c < 12; c++) {
+                    int mv = (p[6 + c * 2] << 8) | p[7 + c * 2];
+                    if (mv >= 2000 && mv <= 4500) {
+                        if (mv < mn) mn = mv;
+                        if (mv > mx) mx = mv;
+                        sum_mv += mv;
+                        valid++;
+                    }
+                }
+                if (valid == 12) {
+                    bms_cmin = mn * 0.001;
+                    bms_cmax = mx * 0.001;
+                    bms_cdelta_mv = mx - mn;
+                    if (bms_v < 0) bms_v = sum_mv * 0.001;
+                }
+            }
+
+            const uint8_t r204[3] = { 0x22, 0x02, 0x04 };
+            bn = isotp_txrx(s, 0x7E4, 0x7EC, r204, 3, bresp, sizeof(bresp), 280);
+            if (bn >= 29 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x04) {
+                const uint8_t *p = bresp + 3;
+                double tsum = 0; int tcnt = 0;
+                for (int k = 0; k < 4; k++) {
+                    int16_t tr = (int16_t)((p[4 + k * 2] << 8) | p[5 + k * 2]);
+                    double tc = tr * 0.1;
+                    if (tc >= -40.0 && tc <= 90.0) { tsum += tc; tcnt++; }
+                }
+                if (tcnt > 0) bms_temp = tsum / tcnt;
+                double soh = ((uint16_t)((p[24] << 8) | p[25])) * 0.01;
+                if (soh >= 50.0 && soh <= 105.0) bms_soh = soh > 100.0 ? 100.0 : soh;
+            }
         }
     }
 
@@ -1060,8 +1112,12 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     fprintf(f, ",\"bms_ok\":%d", bms_ok);
     if (bms_ok) {
         fprintf(f, ",\"bms_tx\":\"0x%03X\"", bms_tx);
-        if (bms_soc >= 0) fprintf(f, ",\"bms_soc\":%.1f,\"bms_v\":%.1f,\"bms_a\":%.1f,\"bms_kw\":%.2f",
-                                  bms_soc, bms_v, bms_a, bms_kw);
+        if (bms_soc >= 0) fprintf(f, ",\"bms_soc\":%.1f", bms_soc);
+        if (bms_v >= 0) fprintf(f, ",\"bms_v\":%.2f", bms_v);
+        if (bms_cmin >= 0) fprintf(f, ",\"bms_cmin\":%.3f,\"bms_cmax\":%.3f,\"bms_cdelta_mv\":%d",
+                                   bms_cmin, bms_cmax, bms_cdelta_mv);
+        if (bms_temp > -500) fprintf(f, ",\"bms_temp\":%.1f", bms_temp);
+        if (bms_soh >= 0) fprintf(f, ",\"bms_soh\":%.1f", bms_soh);
     }
     fprintf(f, "}\n");
     fclose(f);
