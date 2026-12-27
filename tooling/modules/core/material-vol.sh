@@ -266,12 +266,15 @@ Item {
             id: rightBox
             anchors.right: parent.right; anchors.rightMargin: 20
             anchors.verticalCenter: parent.verticalCenter
-            width: 112; height: parent.height
+            width: 102; height: parent.height
 
             QThemeImage {
                 id: spkIcon
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: 28; height: 28
+                fillMode: Image.PreserveAspectFit
+                smooth: true
                 themeSource: root.muted ? ConstantModel.co_ic_vol_off : ConstantModel.co_ic_vol_on
             }
 

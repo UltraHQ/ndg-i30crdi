@@ -5,9 +5,14 @@
 . "$(dirname "$0")/../_common.sh"
 
 BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
+STAGE="/tmp/.ndg_diag_bin/AppTestAgent"
 TMP="/tmp/.ndg_uds_probe.txt"
 [ -x "$BIN" ] || exit 1
-"$BIN" probe all "$TMP"
+if [ ! -x "$STAGE" ] || [ "$BIN" -nt "$STAGE" ]; then
+  mkdir -p /tmp/.ndg_diag_bin
+  cp "$BIN" "$STAGE" && chmod 0755 "$STAGE"
+fi
+"$STAGE" probe all "$TMP"
 {
   echo "# --- CAN interfaces ---"
   ip -details -statistics link show type can 2>/dev/null || ip link show 2>/dev/null | grep -i can || true

@@ -5,10 +5,15 @@
 . "$(dirname "$0")/../_common.sh"
 
 BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
+STAGE="/tmp/.ndg_diag_bin/AppTestAgent"
 OUT="/tmp/.ndg_diag.json"
 if [ ! -x "$BIN" ]; then
   printf '{"ok":0,"action":"clear","iface":"can1","time":"","online":0,"total_ecus":10,"dtc_count":0,"error":"ndg_diag binary missing","ecus":[],"dtcs":[]}\n' > "$OUT"
   exit 1
+fi
+if [ ! -x "$STAGE" ] || [ "$BIN" -nt "$STAGE" ]; then
+  mkdir -p /tmp/.ndg_diag_bin
+  cp "$BIN" "$STAGE" && chmod 0755 "$STAGE"
 fi
 
 # Safety guard: refuse to clear DTCs while moving (check live speed from ndg_fast.json)
@@ -18,4 +23,4 @@ if [ -n "$_spd" ] && [ "$_spd" -gt 1 ]; then
   exit 1
 fi
 
-"$BIN" clear can1 "$OUT" all
+"$STAGE" clear can1 "$OUT" all

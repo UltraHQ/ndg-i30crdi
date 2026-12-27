@@ -8,7 +8,6 @@ MSTATE=/tmp/.ndg_mounts
 TARGETS="
 /app/share/AppHomeScreen/qml_new2.0/component/QMainScreenAnimation.qml
 /app/share/AppHomeScreen/qml_new2.0/component/common/QPopupAnimationItem.qml
-/app/share/AppHomeScreen/qml_new2.0/NMode/Component/QMainScrFadeInAnimation.qml
 "
 
 is_mnt() { grep -Fq " $1 " /proc/mounts 2>/dev/null; }

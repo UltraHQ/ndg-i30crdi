@@ -14,12 +14,14 @@
 #include <linux/can/raw.h>
 #include <net/if.h>
 #include <poll.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -479,6 +481,154 @@ static int64_t now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* --- Minimal raw System D-Bus client for MICOM CAN TX (com.lge.car.micom /Can) ---
+ * Gen5W SocketCAN interfaces (can0/can1/can2) are receive-only kernel mirrors (state DOWN).
+ * All CAN TX must go via com.lge.car.micom /Can SetCCANMicomRecv (C-CAN) or SetCANMicomRecv (M-CAN),
+ * called from an executable whose canonical basename is in micommanager_userspace's binary_list
+ * (staged as /tmp/.ndg_diag_bin/AppTestAgent).
+ */
+static int g_dfd = -1;
+static uint32_t g_dserial = 1;
+static char g_dbus_err[128] = "";
+static const char *g_tx_method = "SetCCANMicomRecv";
+
+typedef struct { uint8_t *b; size_t n, cap; } DBuf;
+static void db_put(DBuf *b, const void *p, size_t n) {
+    if (b->n + n > b->cap) { b->cap = (b->n + n) * 2 + 64; b->b = realloc(b->b, b->cap); }
+    memcpy(b->b + b->n, p, n); b->n += n;
+}
+static void db_pad(DBuf *b, size_t a) { static const uint8_t z[8] = {0}; while (b->n % a) db_put(b, z, 1); }
+static void db_u32(DBuf *b, uint32_t v) { db_pad(b, 4); db_put(b, &v, 4); }
+static void db_str(DBuf *b, const char *s) { db_u32(b, (uint32_t)strlen(s)); db_put(b, s, strlen(s) + 1); }
+static void db_sig(DBuf *b, const char *s) { uint8_t l = (uint8_t)strlen(s); db_put(b, &l, 1); db_put(b, s, l + 1); }
+static void db_hfield(DBuf *h, uint8_t code, const char *sig, const char *val) {
+    db_pad(h, 8); db_put(h, &code, 1); db_sig(h, sig);
+    if (sig[0] == 'g') db_sig(h, val); else db_str(h, val);
+}
+static int db_wr(const void *p, size_t n) {
+    const uint8_t *c = (const uint8_t *)p;
+    while (n) {
+        ssize_t k = write(g_dfd, c, n);
+        if (k < 0) { if (errno == EINTR) continue; return -1; }
+        c += k; n -= (size_t)k;
+    }
+    return 0;
+}
+static int db_rd(void *p, size_t n, int tmo) {
+    uint8_t *c = (uint8_t *)p;
+    while (n) {
+        struct pollfd pf = { .fd = g_dfd, .events = POLLIN };
+        if (poll(&pf, 1, tmo) <= 0) return -1;
+        ssize_t k = read(g_dfd, c, n);
+        if (k <= 0) { if (k < 0 && errno == EINTR) continue; return -1; }
+        c += k; n -= (size_t)k;
+    }
+    return 0;
+}
+static uint32_t db_send_call(const char *dest, const char *path, const char *iface,
+                             const char *member, const uint8_t *ay, size_t ayn) {
+    DBuf body = {0}, h = {0}, m = {0};
+    if (ay) { db_u32(&body, (uint32_t)ayn); db_put(&body, ay, ayn); }
+    db_hfield(&h, 1, "o", path);
+    db_hfield(&h, 2, "s", iface);
+    db_hfield(&h, 3, "s", member);
+    db_hfield(&h, 6, "s", dest);
+    if (ay) db_hfield(&h, 8, "g", "ay");
+    uint32_t serial = g_dserial++;
+    uint8_t fix[4] = { 'l', 1, 0, 1 };
+    db_put(&m, fix, 4);
+    uint32_t bl = (uint32_t)body.n; db_put(&m, &bl, 4);
+    db_put(&m, &serial, 4);
+    uint32_t hl = (uint32_t)h.n; db_put(&m, &hl, 4);
+    db_put(&m, h.b, h.n); db_pad(&m, 8);
+    if (body.n) db_put(&m, body.b, body.n);
+    int r = db_wr(m.b, m.n);
+    free(body.b); free(h.b); free(m.b);
+    return r < 0 ? 0 : serial;
+}
+static int db_wait_reply(uint32_t serial, int tmo) {
+    int64_t until = now_ms() + tmo;
+    for (;;) {
+        int64_t left = until - now_ms();
+        if (left <= 0) return -1;
+        uint8_t fx[16];
+        if (db_rd(fx, 16, (int)left) < 0) return -1;
+        if (fx[0] != 'l') return -1;
+        uint32_t bl, hl;
+        memcpy(&bl, fx + 4, 4); memcpy(&hl, fx + 12, 4);
+        size_t rest = hl + ((8 - ((16 + hl) % 8)) % 8) + bl;
+        if (rest > (1u << 20)) return -1;
+        uint8_t *x = malloc(rest + 1);
+        if (!x || db_rd(x, rest, (int)left) < 0) { free(x); return -1; }
+        uint32_t rs = 0;
+        size_t o = 0;
+        while (o < hl) {
+            o = (o + 7) & ~(size_t)7;
+            if (o >= hl) break;
+            uint8_t code = x[o++], sl = x[o++];
+            char sig = (char)x[o]; o += sl + 1;
+            if (sig == 'u') { o = (o + 3) & ~(size_t)3; uint32_t v; memcpy(&v, x + o, 4); o += 4; if (code == 5) rs = v; }
+            else if (sig == 's' || sig == 'o') { o = (o + 3) & ~(size_t)3; uint32_t l; memcpy(&l, x + o, 4); o += 4 + l + 1; }
+            else if (sig == 'g') { uint8_t l = x[o]; o += 1 + l + 1; }
+            else break;
+        }
+        free(x);
+        if ((fx[1] == 2 || fx[1] == 3) && rs == serial) return (fx[1] == 2) ? 0 : 1;
+    }
+}
+static int dbus_init(void) {
+    if (g_dfd >= 0) return 0;
+    g_dfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (g_dfd < 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "socket:%s", strerror(errno)); return -1; }
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/var/run/dbus/system_bus_socket");
+    socklen_t al = sizeof(a);
+    const char *e = getenv("DBUS_SYSTEM_BUS_ADDRESS");
+    if (e) {
+        const char *v; char tmp[100];
+        if ((v = strstr(e, "unix:path="))) {
+            snprintf(tmp, sizeof(tmp), "%s", v + 10); tmp[strcspn(tmp, ",;")] = 0;
+            snprintf(a.sun_path, sizeof(a.sun_path), "%s", tmp);
+        } else if ((v = strstr(e, "unix:abstract="))) {
+            snprintf(tmp, sizeof(tmp), "%s", v + 14); tmp[strcspn(tmp, ",;")] = 0;
+            memset(a.sun_path, 0, sizeof(a.sun_path)); memcpy(a.sun_path + 1, tmp, strlen(tmp));
+            al = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(tmp));
+        }
+    }
+    if (connect(g_dfd, (struct sockaddr *)&a, al) < 0) {
+        snprintf(g_dbus_err, sizeof(g_dbus_err), "connect:%s", strerror(errno));
+        close(g_dfd); g_dfd = -1; return -1;
+    }
+    char uid[16], hex[40] = "", line[256];
+    snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
+    for (char *p = uid; *p; p++) snprintf(hex + strlen(hex), sizeof(hex) - strlen(hex), "%02x", (unsigned char)*p);
+    char auth[96];
+    int n = snprintf(auth, sizeof(auth), "AUTH EXTERNAL %s\r\n", hex);
+    if (db_wr("\0", 1) < 0 || db_wr(auth, (size_t)n) < 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "auth_wr"); close(g_dfd); g_dfd = -1; return -1; }
+    size_t k = 0;
+    while (k < sizeof(line) - 1) { if (db_rd(line + k, 1, 2000) < 0) break; if (line[k++] == '\n') break; }
+    line[k] = 0;
+    if (strncmp(line, "OK ", 3) != 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "auth_rej"); close(g_dfd); g_dfd = -1; return -1; }
+    if (db_wr("BEGIN\r\n", 7) < 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "begin"); close(g_dfd); g_dfd = -1; return -1; }
+    uint32_t s = db_send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", NULL, 0);
+    if (!s || db_wait_reply(s, 2000) != 0) { snprintf(g_dbus_err, sizeof(g_dbus_err), "hello_fail"); close(g_dfd); g_dfd = -1; return -1; }
+    snprintf(g_dbus_err, sizeof(g_dbus_err), "OK");
+    return 0;
+}
+static int micom_tx_frame(uint32_t tx_id, const uint8_t data[8]) {
+    if (g_dfd < 0 && dbus_init() < 0) return -1;
+    uint8_t ay[11];
+    ay[0] = (uint8_t)((tx_id >> 8) & 0xFF);
+    ay[1] = (uint8_t)(tx_id & 0xFF);
+    ay[2] = 0x08;
+    memcpy(ay + 3, data, 8);
+    uint32_t s = db_send_call("com.lge.car.micom", "/Can", "com.lge.car.micom.can", g_tx_method, ay, sizeof(ay));
+    if (!s) return -1;
+    return (db_wait_reply(s, 1000) == 0) ? 0 : -1;
+}
+
 static int can_open(const char *ifname) {
     int s = socket(PF_CAN, SOCK_RAW, CAN_RAW);
     if (s < 0) return -1;
@@ -489,6 +639,8 @@ static int can_open(const char *ifname) {
         close(s);
         return -1;
     }
+    int one = 1;
+    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &one, sizeof(one));
     struct sockaddr_can addr;
     memset(&addr, 0, sizeof(addr));
     addr.can_family = AF_CAN;
@@ -497,6 +649,9 @@ static int can_open(const char *ifname) {
         close(s);
         return -1;
     }
+    if (strcmp(ifname, "can0") == 0) g_tx_method = "SetCANMicomRecv";
+    else if (strcmp(ifname, "can2") == 0) g_tx_method = "SetBCANMicomRecv";
+    else g_tx_method = "SetCCANMicomRecv";
     return s;
 }
 
@@ -509,32 +664,26 @@ static int can_set_rx_filter(int s, uint32_t rx_id) {
 
 static void can_drain(int s) {
     struct pollfd pfd = { .fd = s, .events = POLLIN };
-    struct can_frame cf;
+    struct canfd_frame cf;
     while (poll(&pfd, 1, 0) > 0) {
         if (read(s, &cf, sizeof(cf)) <= 0) break;
     }
 }
 
 static int can_send_sf(int s, uint32_t tx_id, const uint8_t *req, int len) {
+    (void)s;
     if (len < 1 || len > 7) return -1;
-    struct can_frame cf;
-    memset(&cf, 0, sizeof(cf));
-    cf.can_id = tx_id;
-    cf.can_dlc = 8;
-    cf.data[0] = (uint8_t)len;
-    memcpy(&cf.data[1], req, (size_t)len);
-    return (write(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) ? 0 : -1;
+    uint8_t data[8];
+    memset(data, 0, sizeof(data));
+    data[0] = (uint8_t)len;
+    memcpy(data + 1, req, (size_t)len);
+    return micom_tx_frame(tx_id, data);
 }
 
 static int can_send_fc(int s, uint32_t tx_id) {
-    struct can_frame cf;
-    memset(&cf, 0, sizeof(cf));
-    cf.can_id = tx_id;
-    cf.can_dlc = 8;
-    cf.data[0] = 0x30; /* ContinueToSend */
-    cf.data[1] = 0x00; /* BlockSize = unlimited */
-    cf.data[2] = 0x00; /* STmin = 0 ms */
-    return (write(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) ? 0 : -1;
+    (void)s;
+    uint8_t data[8] = { 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    return micom_tx_frame(tx_id, data);
 }
 
 /*
@@ -561,17 +710,17 @@ static int isotp_txrx(int s, uint32_t tx_id, uint32_t rx_id,
         int pr = poll(&pfd, 1, (int)rem);
         if (pr <= 0) return got > 0 ? -1 : 0;
 
-        struct can_frame cf;
+        struct canfd_frame cf;
         ssize_t n = read(s, &cf, sizeof(cf));
-        if (n != (ssize_t)sizeof(cf)) continue;
-        if ((cf.can_id & CAN_SFF_MASK) != rx_id || cf.can_dlc < 2) continue;
+        if (n != (ssize_t)sizeof(struct can_frame) && n != (ssize_t)sizeof(struct canfd_frame)) continue;
+        if ((cf.can_id & CAN_SFF_MASK) != rx_id || cf.len < 2) continue;
 
         uint8_t pci = cf.data[0] & 0xF0;
         if (total_len < 0) {
             if (pci == 0x00) {
                 /* Single Frame */
                 int sf_len = cf.data[0] & 0x0F;
-                if (sf_len < 1 || sf_len > 7 || sf_len > cf.can_dlc - 1) continue;
+                if (sf_len < 1 || sf_len > 7 || sf_len > cf.len - 1) continue;
                 /* Handle UDS 0x7F <sid> 0x78 ResponsePending */
                 if (sf_len >= 3 && cf.data[1] == 0x7F && cf.data[2] == req[0] && cf.data[3] == 0x78) {
                     deadline = now_ms() + 1500;
@@ -585,7 +734,7 @@ static int isotp_txrx(int s, uint32_t tx_id, uint32_t rx_id,
                 total_len = ((cf.data[0] & 0x0F) << 8) | cf.data[1];
                 if (total_len < 8) continue;
                 if (total_len > resp_cap) total_len = resp_cap;
-                int avail = cf.can_dlc - 2;
+                int avail = cf.len - 2;
                 if (avail > 6) avail = 6;
                 int cp = avail < total_len ? avail : total_len;
                 memcpy(resp, &cf.data[2], (size_t)cp);
@@ -600,7 +749,7 @@ static int isotp_txrx(int s, uint32_t tx_id, uint32_t rx_id,
                 uint8_t sn = cf.data[0] & 0x0F;
                 if (sn != (expect_sn & 0x0F)) continue;
                 expect_sn = (uint8_t)((expect_sn + 1) & 0x0F);
-                int avail = cf.can_dlc - 1;
+                int avail = cf.len - 1;
                 if (avail > 7) avail = 7;
                 int need = total_len - got;
                 int cp = avail < need ? avail : need;
@@ -948,18 +1097,20 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
 }
 
 static int count_rx_frames(int s, int wait_ms) {
-    /* Clear filter so we see any traffic on this CAN interface */
-    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, NULL, 0);
+    /* Match all CAN frames (can_mask=0); note NULL,0 would drop all frames! */
+    struct can_filter all = { .can_id = 0, .can_mask = 0 };
+    setsockopt(s, SOL_CAN_RAW, CAN_RAW_FILTER, &all, sizeof(all));
     can_drain(s);
     int64_t end = now_ms() + wait_ms;
     int cnt = 0;
-    struct can_frame cf;
+    struct canfd_frame cf;
     while (1) {
         int64_t rem = end - now_ms();
         if (rem <= 0) break;
         struct pollfd pfd = { .fd = s, .events = POLLIN };
         if (poll(&pfd, 1, (int)rem) <= 0) break;
-        if (read(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) cnt++;
+        ssize_t n = read(s, &cf, sizeof(cf));
+        if (n == (ssize_t)sizeof(struct can_frame) || n == (ssize_t)sizeof(struct canfd_frame)) cnt++;
     }
     return cnt;
 }
@@ -990,17 +1141,19 @@ static int probe_bus(FILE *f, const char *ifname) {
             if (rem <= 0) break;
             struct pollfd pfd = { .fd = s, .events = POLLIN };
             if (poll(&pfd, 1, (int)rem) <= 0) break;
-            struct can_frame cf;
-            if (read(s, &cf, sizeof(cf)) == (ssize_t)sizeof(cf)) {
+            struct canfd_frame cf;
+            ssize_t rn = read(s, &cf, sizeof(cf));
+            if (rn == (ssize_t)sizeof(struct can_frame) || rn == (ssize_t)sizeof(struct canfd_frame)) {
                 bcast_hits++;
                 hits++;
-                fprintf(f, "%s 7DF->%03X (%dB)", ifname, cf.can_id & CAN_SFF_MASK, cf.can_dlc);
-                for (int j = 0; j < cf.can_dlc; j++) fprintf(f, " %02X", cf.data[j]);
+                fprintf(f, "%s 7DF->%03X (%dB)", ifname, cf.can_id & CAN_SFF_MASK, cf.len);
+                for (int j = 0; j < cf.len && j < 8; j++) fprintf(f, " %02X", cf.data[j]);
                 fputc('\n', f);
             }
         }
-        fprintf(f, "# bus %s: rx_250ms=%d 7DF_tx=%s 7DF_rx=%d\n",
-                ifname, rx_any, tx_ok ? "OK" : strerror(errno), bcast_hits);
+        fprintf(f, "# bus %s (%s): dbus=%s rx_250ms=%d 7DF_tx=%s 7DF_rx=%d\n",
+                ifname, g_tx_method, g_dbus_err[0] ? g_dbus_err : "uninit",
+                rx_any, tx_ok ? "OK" : "FAIL", bcast_hits);
     }
 
     /* 1. OBD-II supported PID bitmaps on 0x7E0 */

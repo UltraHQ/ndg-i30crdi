@@ -5,9 +5,14 @@
 . "$(dirname "$0")/../_common.sh"
 
 BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
+STAGE="/tmp/.ndg_diag_bin/AppTestAgent"
 OUT="/tmp/.ndg_diag_live.json"
 if [ ! -x "$BIN" ]; then
   printf '{"ok":0,"iface":"can1","time":"","ecm_ok":0,"bms_ok":0}\n' > "$OUT"
   exit 1
 fi
-"$BIN" live can1 "$OUT"
+if [ ! -x "$STAGE" ] || [ "$BIN" -nt "$STAGE" ]; then
+  mkdir -p /tmp/.ndg_diag_bin
+  cp "$BIN" "$STAGE" && chmod 0755 "$STAGE"
+fi
+"$STAGE" live can1 "$OUT"
