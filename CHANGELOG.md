@@ -311,6 +311,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Cluster turn-by-turn: the car's own navigation is muted on a slow start too.** The step that stops the factory
+  navigation writing over the phone's arrows gave up when that app restarted twice within 20 s of a start under full
+  load (one Inster drive: 187 overwrites, each one answered by a re-send). It now waits up to three minutes for the app
+  to settle.
 - **Cluster turn-by-turn: a follower that stops is started again.** On one Inster drive the program that sends the
   phone's turns to the cluster went silent a second after its first frames; nothing noticed, so the cluster showed no
   arrows for the rest of the drive and the car's own navigation wrote its frames instead. The follower now runs under a
@@ -318,6 +322,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   and the frame log says how it ended (the signal, or what it was waiting in). Stopping it on purpose (Stop, unplug, a
   new plug) still stops it. Why it stopped on that drive is not known yet: the same sequence replays correctly off the
   car.
+- **CarPlay worker log: Bluetooth addresses are scrubbed.** The worker's log on the stick named paired devices and the
+  car's own Bluetooth address in forms the log filter did not recognise (underscores, a list of numbers), so they stayed
+  readable. They are now written as addresses and replaced like everywhere else. Logs from earlier builds still carry
+  them: do not post a `carplay.worker-*` folder from an older build.
 - **Wireless CarPlay worker left an Android phone alone** (seen in the Inster's logs with Android Auto and CarPlay both
   switched on): the worker took the phone's Android Auto Bluetooth link for an iPhone connecting, ran its iPhone
   detection on it for 31 s, then opened the iPhone link to that Android phone from the car side, four times over the

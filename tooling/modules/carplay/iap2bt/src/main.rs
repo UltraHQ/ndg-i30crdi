@@ -51,8 +51,37 @@ static CONF: OnceLock<conf::Conf> = OnceLock::new();
 #[macro_export]
 macro_rules! log {
     ($($a:tt)*) => {
-        println!("[{:9.3}] {}", $crate::START.elapsed().as_secs_f64(), format!($($a)*))
+        println!("[{:9.3}] {}", $crate::START.elapsed().as_secs_f64(), $crate::mac_colons(format!($($a)*)))
     };
+}
+
+/// vbtd names a paired device by its address with underscores (`/dev_AA_BB_CC_DD_EE_FF`). The stick's log filter
+/// knows an address by its colons, so every log line is written with colons and the filter replaces it there.
+fn mac_colons(mut s: String) -> String {
+    let b = s.as_bytes();
+    let mut at = Vec::new();
+    let mut i = 0;
+    while i + 21 <= b.len() {
+        if &b[i..i + 4] == b"dev_" {
+            let m = &b[i + 4..i + 21];
+            if m.iter().enumerate().all(|(k, c)| if k % 3 == 2 { *c == b'_' } else { c.is_ascii_hexdigit() }) {
+                at.push(i + 4);
+                i += 21;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if !at.is_empty() {
+        let mut v = std::mem::take(&mut s).into_bytes();
+        for a in at {
+            for k in [2, 5, 8, 11, 14] {
+                v[a + k] = b':';
+            }
+        }
+        s = String::from_utf8(v).unwrap_or_default();
+    }
+    s
 }
 
 fn hex(d: &[u8], max: usize) -> String {
@@ -1624,7 +1653,15 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    log!("config: {c:?}");
+    {
+        // the car's Bluetooth address as an address (the derived form is a list of six numbers the log filter cannot know)
+        let mut d = format!("{c:?}");
+        if let (Some(x), Some(y)) = (d.find("bt_mac: ["), d.find("], bt_mac_source")) {
+            let m: Vec<String> = c.bt_mac.iter().map(|v| format!("{v:02X}")).collect();
+            d.replace_range(x..y + 1, &format!("bt_mac: {}", m.join(":")));
+        }
+        log!("config: {d}");
+    }
     if c.ev && !(c.ev_cartype.is_empty() && c.ev_pvv.is_empty() && c.ev_cap_wh == 0) {
         let p = ev::select(&c.ev_cartype, &c.ev_pvv, c.ev_cap_wh);
         log!("ev: car {} ({}), battery {} Wh, plugs {}", p.id, p.why, p.battery_wh, ev::plugs());
@@ -1932,6 +1969,13 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert_eq!(*chan_rx.borrow(), None);
         assert_eq!(known_ports, vec!["/dev_AA_BB_CC_DD_EE_FF/serial_other".to_string()]);
+    }
+
+    #[test]
+    fn log_lines_carry_device_addresses_with_colons() {
+        assert_eq!(mac_colons("obj :1.3 /dev_0A_1B_2C_3D_4E_5F [x]".into()), "obj :1.3 /dev_0A:1B:2C:3D:4E:5F [x]");
+        assert_eq!(mac_colons("/dev_0A_1B_2C_3D_4E_5F/serial_4de17a00_52cb".into()), "/dev_0A:1B:2C:3D:4E:5F/serial_4de17a00_52cb");
+        assert_eq!(mac_colons("dev_name_is_not_one dev_0A_1B".into()), "dev_name_is_not_one dev_0A_1B");
     }
 
     #[test]

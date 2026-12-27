@@ -59,9 +59,12 @@ if [ -z "$P" ]; then
   [ -n "$P" ] || { mark "REFUSED: AppNavi did not start (watched ${s}s, or the stick / AA_NAVI_MUTE went)"; finish 3; }
   echo "  AppNavi appeared after ${W}s + ${s}s (pid $P)" >>"$L"
 fi
-# a freshly started AppNavi: wait until the same pid has lived 10 s (it restarts during boot on some starts)
-sleep 10; [ "$(pidof1 AppNavi)" = "$P" ] || { P=$(pidof1 AppNavi); sleep 10; }
-[ -n "$P" ] && [ "$(pidof1 AppNavi)" = "$P" ] || { mark "REFUSED: AppNavi keeps restarting"; finish 3; }
+# a freshly started AppNavi: wait until the same pid has lived 10 s. It restarts once during boot on most starts, and a
+# start under full load takes longer than one more 10 s (on-car 2026-12-27: refused after 20 s, AppNavi was up for good
+# 15 s later and wrote over our arrows for the whole drive): keep checking for up to 3 minutes.
+_k=0; while :; do sleep 10; _q=$(pidof1 AppNavi); [ -n "$_q" ] && [ "$_q" = "$P" ] && break
+  _k=$((_k+1)); [ "$_k" -lt 18 ] || { mark "REFUSED: AppNavi keeps restarting (watched $((_k*10)) s)"; finish 3; }
+  [ "$_q" != "$P" ] && echo "  AppNavi pid ${P:-none} -> ${_q:-none} (restarting), waiting" >>"$L"; P=$_q; done
 echo "  AppNavi pid=$P exe=$(readlink /proc/$P/exe 2>/dev/null) smack=$(cat /proc/$P/attr/current 2>/dev/null)" >>"$L"
 
 sec "S1 RAM files (tmpfs only)"
