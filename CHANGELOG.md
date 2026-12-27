@@ -309,6 +309,13 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Cluster turn-by-turn: a follower that stops is started again.** On one Inster drive the program that sends the
+  phone's turns to the cluster went silent a second after its first frames; nothing noticed, so the cluster showed no
+  arrows for the rest of the drive and the car's own navigation wrote its frames instead. The follower now runs under a
+  supervisor: if it is killed, crashes or gives no sign of life for 45 s it is started again (up to six times per plug),
+  and the frame log says how it ended (the signal, or what it was waiting in). Stopping it on purpose (Stop, unplug, a
+  new plug) still stops it. Why it stopped on that drive is not known yet: the same sequence replays correctly off the
+  car.
 - **Wireless CarPlay worker left an Android phone alone** (seen in the Inster's logs with Android Auto and CarPlay both
   switched on): the worker took the phone's Android Auto Bluetooth link for an iPhone connecting, ran its iPhone
   detection on it for 31 s, then opened the iPhone link to that Android phone from the car side, four times over the

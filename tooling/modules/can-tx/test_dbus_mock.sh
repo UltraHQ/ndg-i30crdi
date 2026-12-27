@@ -12,7 +12,7 @@ for f in /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg
   [ -e "$f" ] && { echo "ABORT: $f exists on this host (another tool is using it)"; exit 1; }; done
 T=$(mktemp -d /tmp/cantx_mock.XXXX); pass=0; fail=0
 ok(){ pass=$((pass+1)); echo "  PASS  $*"; }; ko(){ fail=$((fail+1)); echo "  FAIL  $*"; }
-cleanup(){  kill $TP $MP $DP ${NF:-} 2>/dev/null; p=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 1.5; rm -f /tmp/.ndg_aa_nav.json /tmp/.ndg_settings.conf /tmp/.ndg_cantx.follow.pid; rm -f /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg_cantx.rate /tmp/.ndg_cantx.ring /tmp/.ndg_cantx.json /tmp/.ndg_cantx.hold.pid /tmp/.ndg_session_dir /tmp/.ndg_cantx.pc.lock /tmp/.ndg_cantx.rate.lock /tmp/.ndg_cantx.pc_want /tmp/.ndg_cantx.pc_handoff; rm -rf /tmp/.ndg_ptimer* /tmp/.ndg_cantx_bus "$T"; }
+cleanup(){  kill $TP $MP $DP ${NF:-} 2>/dev/null; p=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 1.5; rm -f /tmp/.ndg_aa_nav.json /tmp/.ndg_settings.conf /tmp/.ndg_cantx.follow.pid /tmp/.ndg_cantx.follow.sup /tmp/.ndg_cantx.follow.stop; rm -f /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg_cantx.rate /tmp/.ndg_cantx.ring /tmp/.ndg_cantx.json /tmp/.ndg_cantx.hold.pid /tmp/.ndg_session_dir /tmp/.ndg_cantx.pc.lock /tmp/.ndg_cantx.rate.lock /tmp/.ndg_cantx.pc_want /tmp/.ndg_cantx.pc_handoff; rm -rf /tmp/.ndg_ptimer* /tmp/.ndg_cantx_bus "$T"; }
 trap cleanup EXIT
 cat > "$T/bus.conf" <<EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -157,6 +157,20 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   [ ! -e /tmp/.ndg_cantx.follow.pid ] && grep -q '^01 15 08 09 FF FF 00 FF FF FF FF' "$T/calls.txt" && [ "$(grep -c '^01 15 08 08 00 00 00 00 00 00 F0' "$T/calls.txt")" = 1 ] && tail -1 "$T/calls.txt" | grep -q '^01 23 08 FF FF FF 00 FF FF FF 00' && ok "58 stop (what 81 / the toggle use) -> route end 09 + 08 CLEAR + bar 0, follower gone" || ko "58 stop $(cat "$T/p58s") $(cat "$T/calls.txt")"
   grep -q 'SENT id=0x115 \[0D 00 00 0C 01 5E 00 60\] nav-follow right 350 m, shows 350 m ([^)]*; near, bar 6/9; AA type 8) -> D-Bus method_return (acceptance: see DLT MMUS) | follow: setting AA_CLUSTER_TBT=1; nav record fresh; guidance ACTIVE; car Inster (AX, 2D)' "$(cat /tmp/.ndg_cantx.logpath)" \
     && ok "every follower frame is in the USB CANTX log with its interlock: $(grep -m1 'SENT id=0x115 \[0D' "$(cat /tmp/.ndg_cantx.logpath)" | cut -c1-120)…" || ko "follow log $(grep -m1 "SENT id=0x115 .0D" "$(cat /tmp/.ndg_cantx.logpath)")"
+  # ---- the follower's supervisor: killed or stuck -> started again, with the reason in the log; a stop stays a stop
+  FL0=$(cat /tmp/.ndg_cantx.logpath)
+  NDG_FOLLOW_STALE_S=4 sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/s58" 2>&1; sleep 2; F1=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  kill -9 "$F1" 2>/dev/null; sleep 5; F2=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  [ -n "$F1" ] && [ -n "$F2" ] && [ "$F2" != "$F1" ] && [ -d "/proc/$F2" ] && grep -q "follower pid $F1 ended unasked (killed by signal 9) - starting it again (1/6)" "$FL0" \
+    && ok "follower killed (SIGKILL) -> its supervisor starts it again and logs why" || ko "supervisor kill F1=$F1 F2=$F2 $(tail -3 "$FL0")"
+  sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/s58b" 2>&1
+  [ "$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)" = "$F2" ] && grep -q 'already running' "$T/s58b" && ok "start while it runs: still one follower" || ko "second start $(cat "$T/s58b")"
+  kill -STOP "$F2" 2>/dev/null; sleep 13; F3=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  [ -n "$F3" ] && [ "$F3" != "$F2" ] && [ -d "/proc/$F3" ] && [ ! -d "/proc/$F2" ] && grep -q "follower pid $F2 gave no sign of life for [0-9]* s (state T " "$FL0" \
+    && ok "follower stuck (no heartbeat) -> stopped and started again, its state logged" || ko "supervisor stuck F2=$F2 F3=$F3 $(tail -3 "$FL0")"
+  sh "$U/modules/aa-cluster-tbt/follow.sh" stop > /dev/null 2>&1; sleep 3
+  nf=0; for p in /proc/[0-9]*; do case "$({ tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null)" in *CANService*nav-follow*) nf=$((nf+1));; esac; done
+  [ "$nf" = 0 ] && [ ! -e /tmp/.ndg_cantx.follow.pid ] && [ ! -e /tmp/.ndg_cantx.follow.sup ] && ok "stop: the follower stays stopped (no restart, supervisor gone)" || ko "stop left nf=$nf $(ls /tmp/.ndg_cantx.follow.* 2>/dev/null)"
   # ---- turn-by-turn + Maps preconditioning + the MANUAL timer at the same time (the maintainer: both channels run
   #      together; manual overrides Maps; when manual ends, Maps takes preconditioning back without a cancel)
   cp "$HERE"/../precond/*.sh "$U/modules/precond/"; mkdir -p "$T/pcstg"; export NDG_PC_STAGE_TEST=$T/pcstg
