@@ -331,6 +331,11 @@ for pair in "/app/bin/AppProjection $EXP_APP" "/app/lib/liblinux-head-unit.so $E
 done
 [ $ok = 1 ] || { fp_refuse; finish 2; }
 fi
+# The 45 s rule below (AA_FAST_MIN_UP) cost about 20 s on every cold start without CarPlay (on-car 2026-12-28: ready at
+# 27-29 s, helper loaded at 48 s), and in ten boots on 12-27/28 AppProjection kept the pid it got at ~9 s until NDG itself
+# restarted it. Untested, so only with TRY_UNTESTED=1: 25 s. A restart after the helper went in is still caught (one
+# clean teardown and fresh start, see the guard above).
+[ -z "${AA_FAST_MIN_UP:-}" ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && AA_FAST_MIN_UP=25
 # At-plug start (payload.sh AAEARLY): the head unit may still be booting -> wait for AppProjection (AA_WAIT_APP s).
 P=$(pidof1 AppProjection); _w=0
 while [ -z "$P" ] && [ "$_w" -lt "${AA_WAIT_APP:-0}" ]; do [ $_w = 0 ] && mark "waiting up to ${AA_WAIT_APP}s for AppProjection (head unit still booting)"

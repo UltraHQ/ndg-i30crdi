@@ -524,7 +524,7 @@ rm -f /tmp/.ndg_cantx.logpath   # every plug: a new CAN TX log in this plug's fo
 # The phone reads services / density once per connection, so the AppProjection patches go in as early as possible.
 if [ "$(setv AA_EV_MODEL)" = 1 ]; then
   if [ "$EVOK" = 1 ]; then
-    ( EV_AA_WAIT=240 EV_AA_WATCH=900 sh "$CODE/modules/ev-model/arm.sh" ) >/dev/null 2>&1 </dev/null &
+    ( EV_AA_WAIT=240 EV_AA_WATCH=3600 sh "$CODE/modules/ev-model/arm.sh" ) >/dev/null 2>&1 </dev/null &
     echo "EV model: launched in background (waits <=240 s for AppProjection)" >>"$L"; stamp "EV model launched (background)"
   else echo "EV model: REFUSED - car is $([ "$INSTER" = 0 ] && echo "not an Inster (type $_ct)" || echo "of unknown type (start the car with the stick in)"); its range model is the Inster's" >>"$L"; fi
 fi

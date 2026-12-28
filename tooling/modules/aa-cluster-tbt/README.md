@@ -55,6 +55,11 @@ there) or when its status file `/tmp/.ndg_cantx.json` (rewritten every 2 s) is o
 and writes the reason to the `CANTX_*.log` ("ended unasked (killed by signal 9)", "gave no sign of life ... state, wchan,
 stack"). A SIGTERM (Stop, unplug, a new plug, revert) is a clean exit and is not followed by a restart; `follow.sh stop`
 also sets `/tmp/.ndg_cantx.follow.stop`.
+What it is for (Inster, 2026-12-28, three cold starts): during start-up the head unit's app manager stops the factory
+navigation app and starts it again, sometimes twice. About 5 s after each such stop the follower was killed with
+signal 9. The follower has to carry the name `CANService` (micommanager's allowlist), so it is probably taken for the
+navigation's own helper of that name. The supervisor had it running again within about a second each time and the
+cluster kept its directions for the whole drive.
 The hand-test helpers in `aa-cluster-tbt/_cantx.sh` sit in `# >>> mod:can-tx` blocks, so release strips them.
 
 **Approval scope** (AGENTS.md): the only frames allowed while driving; every frame is logged to `logs/<ts>/CANTX_*.log`.

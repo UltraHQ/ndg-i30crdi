@@ -112,6 +112,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
   wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay
   shim nothing changes.
+- **Android Auto without CarPlay: about 20 s sooner after a cold start** (untested, off by default: needs "Untested
+  features"). The wireless helper was never loaded before 45 s after power-on, in case the head unit restarted the
+  projection app once more; it now goes in from 25 s. A restart after that is still caught and handled.
 - **That restart moved to the first seconds of start-up** (untested, off by default: needs "Untested features"). With
   wireless CarPlay set to start at plug, the audio shim is mounted before the projection app first starts; on the
   Inster it missed that by about one second, so the app was restarted about 49 s after power-on and Android Auto, ready
@@ -331,8 +334,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   arrows for the rest of the drive and the car's own navigation wrote its frames instead. The follower now runs under a
   supervisor: if it is killed, crashes or gives no sign of life for 45 s it is started again (up to six times per plug),
   and the frame log says how it ended (the signal, or what it was waiting in). Stopping it on purpose (Stop, unplug, a
-  new plug) still stops it. Why it stopped on that drive is not known yet: the same sequence replays correctly off the
-  car.
+  new plug) still stops it. Seen on the car since: on three cold starts the follower was killed about 5 s after the
+  head unit stopped and restarted its own navigation app during start-up, was running again a second later, and the
+  cluster kept its directions for the whole drive.
 - **CarPlay worker log: Bluetooth addresses are scrubbed.** The worker's log on the stick named paired devices and the
   car's own Bluetooth address in forms the log filter did not recognise (underscores, a list of numbers), so they stayed
   readable. They are now written as addresses and replaced like everywhere else. Logs from earlier builds still carry
