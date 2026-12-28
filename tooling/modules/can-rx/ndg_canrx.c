@@ -259,7 +259,8 @@ static void car_eval(void){
  * every event also as a "# ADAS ..." comment line in the recording (can_all.log) so each session keeps its history. */
 static const char *p_adas = "/tmp/.ndg_adas.json";
 typedef struct { int ok; int acc_main, acc_mode, vset, gap, obj, objst, alert, info, stopreq, vsmw;
-  double objdist, objrel, objlat; int ldws, syswarn, ldwl, ldwr, hba, fcwreq, act, toiflt; double lkastq;
+  double objdist, objrel, objlat, prev_dist, est_rel; long prev_dist_t; int rel_valid;
+  int ldws, syswarn, ldwl, ldwr, hba, fcwreq, act, toiflt; double lkastq;
   double drvtq; int mdpstoi; int crsw, crmain; uint8_t fca[8]; int fca_ok; long t_lfa_on; int lfa_n; long lfa_ms; } adas_t;
 static adas_t A, A0; static int A0set;
 /* FAST feed: chassis + ADAS numbers for the Speed/ADAS pages, written every 100 ms to a ~300-byte file so the
@@ -312,10 +313,18 @@ static void write_fast(void){
   if (strcmp(fs,"fast")){
     if (fset[SPD]){ spd = fv[SPD]; if (fset[SPDU] && fv[SPDU] == 1.0) spd *= 1.609344; }    /* SPDU 1 = mph */
     if (!wok && fset[WFL] && fset[WFR] && fset[WRL] && fset[WRR]){ w[0]=fv[WFL]; w[1]=fv[WFR]; w[2]=fv[WRL]; w[3]=fv[WRR]; wok=1; } }
+  int has_lead = (A.obj && A.objdist > 0.5 && A.objdist < 195.0);
+  double rel_ms = has_lead ? (A.rel_valid ? A.objrel : A.est_rel) : 0.0;
+  double rel_kmh = rel_ms * 3.6;
+  double lead_kmh = has_lead ? (spd + rel_kmh) : 0.0;
+  if (lead_kmh < 0.0) lead_kmh = 0.0;
+  double hw_s = (has_lead && spd > 5.0) ? (A.objdist / (spd / 3.6)) : 0.0;
+  double ttc_s = (has_lead && rel_ms < -0.5) ? (A.objdist / (-rel_ms)) : 0.0;
+  if (ttc_s > 99.0) ttc_s = 99.0;
   fprintf(o,"{\"T\":%ld,\"fs\":\"%s\",\"steer\":%.1f,\"sok\":%d,\"w\":[%.2f,%.2f,%.2f,%.2f],\"wok\":%d,\"lat\":%.2f,\"lon\":%.2f,\"yaw\":%.2f,\"eok\":%d,\"spd\":%.1f,"
-            "\"acc\":%d,\"acc_main\":%d,\"vset\":%d,\"gap\":%d,\"obj\":%d,\"dist\":%.1f,\"rel\":%.1f,\"olat\":%.1f,\"lfa\":%d,\"lkastq\":%.2f,\"drvtq\":%.2f,\"ldwl\":%d,\"ldwr\":%d,\"phase\":%d,\"p\":",
+            "\"acc\":%d,\"acc_main\":%d,\"vset\":%d,\"gap\":%d,\"obj\":%d,\"dist\":%.1f,\"rel\":%.1f,\"lead\":%.1f,\"hw\":%.2f,\"ttc\":%.1f,\"olat\":%.1f,\"lfa\":%d,\"lkastq\":%.2f,\"drvtq\":%.2f,\"ldwl\":%d,\"ldwr\":%d,\"phase\":%d,\"p\":",
           now_ms(), fs, F.steer, F.ok_s, w[0],w[1],w[2],w[3],wok,F.lat,F.lon,F.yaw,F.ok_e,spd,
-          A.acc_mode,A.acc_main,A.vset,A.gap,A.obj,A.obj?A.objdist:0.0,A.obj?A.objrel*3.6:0.0,A.obj?A.objlat:0.0,A.act,A.lkastq,A.drvtq,A.ldwl,A.ldwr,A.vsmw);
+          A.acc_mode,A.acc_main,A.vset,A.gap,has_lead,has_lead?A.objdist:0.0,rel_kmh,lead_kmh,hw_s,ttc_s,has_lead?A.objlat:0.0,A.act,A.lkastq,A.drvtq,A.ldwl,A.ldwr,A.vsmw);
   fast_power(o);
   fprintf(o,",\"ice\":{\"ok\":%d,\"rpm\":%.0f,\"thr\":%.1f,\"brk\":%.1f,\"bst\":%.2f,\"nm\":%.0f,\"ps\":%.0f,\"gr\":%d,\"gs\":%d}",
           F.ok_ice, F.rpm, F.thr, F.brk_bar, F.boost, F.nm, F.ps, F.gr, F.gs);
@@ -429,8 +438,24 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
                                                                           == 0x598 B6 / 0x595 B0 coolant degC, B6 == 0x4E2 B7 */
     put(COOL_ACT, B(0), "can1:4DE"); put(COOL_T1, (int8_t)B(1), "can1:4DE"); put(COOL_T2, (int8_t)B(2), "can1:4DE"); return;
   case 0x594: NEED(fam == 0); put(BMSSOC, B(5)*0.5, "can1:594"); return; /* BMS1 CR_Bms_Soc_Pc, x0.5 INFERRED */
-  case 0x420: NEED(fam < 2); A.ok=1; A.acc_main=u&1; A.info=(u>>1)&7; A.vset=(u>>8)&0xff; A.obj=(u>>16)&1; A.alert=(u>>17)&3; A.gap=(u>>19)&7;
-              A.objst=(u>>22)&3; A.objdist=((u>>33)&0x7ff)*0.1; A.objrel=((u>>44)&0xfff)*0.1-170.0; A.objlat=((u>>24)&0x1ff)*0.1-20.0;   /* m, m/s, m */ adas_diff(); return;   /* SCC11 */
+  case 0x420: NEED(fam < 2); {
+              unsigned r_dist = (unsigned)((u>>33)&0x7ff), r_rel = (unsigned)((u>>44)&0xfff);
+              A.ok=1; A.acc_main=u&1; A.info=(u>>1)&7; A.vset=(u>>8)&0xff; A.obj=(u>>16)&1; A.alert=(u>>17)&3; A.gap=(u>>19)&7;
+              A.objst=(u>>22)&3; A.objdist=(r_dist < 0x7f0) ? r_dist*0.1 : 204.7;
+              A.objlat=((u>>24)&0x1ff)*0.1-20.0;
+              if (r_rel < 0xffe && r_rel > 0) { A.objrel = r_rel*0.1 - 170.0; A.rel_valid = 1; }
+              else {
+                A.rel_valid = 0; A.objrel = 0.0;
+                long nt = now_ms();
+                if (A.obj && A.objdist < 195.0 && A.prev_dist_t > 0 && nt > A.prev_dist_t && (nt - A.prev_dist_t) <= 1000) {
+                  double dt = (nt - A.prev_dist_t) / 1000.0;
+                  double drel = (A.objdist - A.prev_dist) / dt;
+                  if (drel > -50.0 && drel < 50.0) A.est_rel = A.est_rel * 0.72 + drel * 0.28;
+                } else if (!A.obj || A.objdist >= 195.0) { A.est_rel = 0.0; }
+                if (A.obj && A.objdist < 195.0) { A.prev_dist = A.objdist; A.prev_dist_t = nt; }
+                else { A.prev_dist_t = 0; }
+              }
+              adas_diff(); } return;   /* SCC11 */
   case 0x421: NEED(fam < 2); A.vsmw=(u>>4)&3; A.acc_mode=(u>>13)&3; A.stopreq=(u>>15)&1; adas_diff(); return;              /* SCC12 */
   case 0x340: NEED(fam < 2); A.ldws=(u>>2)&15; A.syswarn=(u>>6)&15; A.ldwl=(u>>10)&3; A.ldwr=(u>>12)&3; A.hba=(u>>14)&1; A.fcwreq=(u>>15)&1;
               A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; adas_diff(); return;          /* LKAS11 */

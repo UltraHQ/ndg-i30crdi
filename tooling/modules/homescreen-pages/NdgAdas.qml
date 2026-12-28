@@ -111,18 +111,37 @@ Item {
                 Item { y: scene.yOf(modelData); width: scene.width; height: 1
                     Rectangle { x: 40; width: scene.width - 80; height: 1; color: "#1F2226" }
                     Text { x: 8; y: -8; color: "#3E4248"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: modelData + " m" } } }
-            // lead vehicle
+            // dynamic safety corridor between ego and lead vehicle (green >=1.8s, amber 1.0..1.8s, red <1.0s)
             Rectangle {
-                id: lead; visible: pg.f.obj === 1; width: 70; height: 44; radius: 10
+                visible: pg.f.obj === 1
+                property real hw: pg.f.hw || 0
+                property real leadY: scene.yOf(pg.dist) + 22
+                x: scene.width / 2 - 42
+                y: leadY
+                width: 84
+                height: Math.max(0, (scene.yBot - 10) - leadY)
+                radius: 10
+                color: (pg.f.ttc > 0 && pg.f.ttc < 3.0) || (hw > 0 && hw < 1.0) ? "#30F06A5B"
+                       : ((hw > 0 && hw < 1.8) ? "#28E5B24C" : "#225BD17A")
+                Behavior on color { ColorAnimation { duration: 180 } }
+            }
+            // lead vehicle with live speed + distance + delta badge
+            Rectangle {
+                id: lead; visible: pg.f.obj === 1; width: 112; height: 52; radius: 14
                 x: scene.width / 2 - width / 2 + Math.max(-140, Math.min(140, -(pg.f.olat || 0) * 50)); y: scene.yOf(pg.dist) - height / 2
                 Behavior on y { NumberAnimation { duration: 120 } }
                 Behavior on x { NumberAnimation { duration: 120 } }
-                color: pg.f.rel < -3 ? "#7A3A2E" : "#2E4C6E"; border.color: pg.f.rel < -3 ? "#F07A6A" : "#7AB8F0"; border.width: 2
-                Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: pg.f.dist !== undefined ? pg.f.dist.toFixed(0) + " m" : "" }
-                Text { anchors.top: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.topMargin: 2; font.family: "HKMC_FONT_R"; font.pixelSize: 14
-                       color: pg.f.rel < -3 ? "#F07A6A" : "#A3A8AE"; text: pg.f.rel !== undefined ? (pg.f.rel >= 0 ? "+" : "") + pg.f.rel.toFixed(0) + " km/h" : "" }
+                color: (pg.f.rel < -10 || (pg.f.ttc > 0 && pg.f.ttc < 3.0)) ? "#5E231E" : "#1F3957"
+                border.color: (pg.f.rel < -10 || (pg.f.ttc > 0 && pg.f.ttc < 3.0)) ? "#F06A5B" : "#64B5F6"; border.width: 2
+                Text { anchors.horizontalCenter: parent.horizontalCenter; y: 5; color: "#FFFFFF"; font.family: "HKMC_FONT_B"; font.pixelSize: 20
+                       text: pg.f.lead !== undefined ? Math.round(pg.f.lead) + " km/h" : "--" }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; y: 28; color: "#B8C7D9"; font.family: "HKMC_FONT_R"; font.pixelSize: 14
+                       text: (pg.f.dist !== undefined ? pg.f.dist.toFixed(0) + " m" : "") + (pg.f.hw > 0 ? (" · " + pg.f.hw.toFixed(1) + " s") : "") }
+                Text { anchors.top: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.topMargin: 3; font.family: "HKMC_FONT_B"; font.pixelSize: 14
+                       color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#9AA7BA")
+                       text: pg.f.rel !== undefined ? ((pg.f.rel >= 0 ? "+" : "") + pg.f.rel.toFixed(0) + " km/h") : "" }
             }
-            Text { visible: !pg.f.obj; anchors.horizontalCenter: parent.horizontalCenter; y: scene.yTop + 10; color: "#3E4248"; font.family: "HKMC_FONT_R"; font.pixelSize: 16; text: "no lead vehicle" }
+            Text { visible: !pg.f.obj; anchors.horizontalCenter: parent.horizontalCenter; y: scene.yTop + 10; color: "#4A5260"; font.family: "HKMC_FONT_R"; font.pixelSize: 17; text: "Freie Fahrt · kein Vordermann" }
             // our car
             // steer is SAS_Angle, + = LEFT (drive-checked: steer > 60 deg -> right-rear wheel faster, i.e. a left
             // turn, 201/201 vs 381/381 samples). QML rotation is clockwise-positive, so a left turn needs a NEGATIVE rotation
@@ -148,30 +167,88 @@ Item {
                 Text { x: 0; y: -18; color: "#4CC26A"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "assist " + (pg.f.lkastq || 0).toFixed(2) + " Nm" }
                 Text { anchors.right: parent.right; y: -18; color: "#5A9BE0"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "you " + (pg.f.drvtq || 0).toFixed(2) + " Nm" } }
         }
-        // ---- cruise dial ----
-        Item {
-            x: 576; y: 0; width: 300; height: 300
-            Rectangle { anchors.centerIn: parent; width: 260; height: 260; radius: 130; color: "transparent"; border.width: 14
-                        border.color: pg.eng ? "#3FA55E" : (pg.f.acc_main ? "#8A6A2A" : "#2A2D32"); Behavior on border.color { ColorAnimation { duration: 300 } } }
-            Text { anchors.centerIn: parent; anchors.verticalCenterOffset: -14; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 84
-                   text: (pg.f.vset > 0 && pg.f.vset < 255) ? pg.f.vset : "--" }
-            Text { anchors.centerIn: parent; anchors.verticalCenterOffset: 46; color: pg.eng ? "#5BD17A" : "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 20
-                   text: pg.eng ? ["▲ accelerating", "● holding", "▼ slowing", "standby"][(pg.f.phase || 0) & 3] : (pg.f.acc_main ? "ready" : "off") }
-            Row { anchors.horizontalCenter: parent.horizontalCenter; y: 262; spacing: 6
-                Repeater { model: 4
-                    Rectangle { width: 40; height: 10; radius: 5; color: index < (pg.f.gap || 0) ? "#5BD17A" : "#2A2D32" } } }
-        }
-        // ---- lane assist summary ----
-        Column { x: 576; y: 310; width: 300; spacing: 8
-            Text { width: 300; elide: Text.ElideRight; color: pg.f.lfa ? "#5BD17A" : "#8A8F96"; font.family: "HKMC_FONT_B"; font.pixelSize: 24; text: pg.f.lfa ? "Lane assist STEERING" : "Lane assist idle" }
-            Text { width: 300; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 17; text: (pg.a.lfa_n || 0) + " interventions · " + (pg.a.lfa_s || 0) + " s this plug" }
-            Text { width: 300; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; color: (pg.a.syswarn || pg.f.ldwl || pg.f.ldwr) ? "#F0B37A" : "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 17
-                   text: "lane system " + (pg.a.ldws !== undefined ? pg.a.ldws : "-") + " · warning " + (pg.a.syswarn || 0) + ((pg.f.ldwl || pg.f.ldwr) ? " · DEPARTURE " + (pg.f.ldwl ? "L" : "R") : "") }
-            Text { width: 300; elide: Text.ElideRight; color: "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "steering " + (pg.f.steer !== undefined ? (Math.abs(pg.f.steer) < 0.5 ? "0°" : Math.abs(pg.f.steer).toFixed(0) + "° " + (pg.f.steer > 0 ? "L" : "R")) : "--") + " · speed " + (pg.f.spd !== undefined ? pg.f.spd.toFixed(0) : "--") + " km/h" }
+        // ---- center column: Lead Vehicle Speed Hero + Cruise & Lane Assist ----
+        Column {
+            x: 576; y: 0; width: 320; spacing: 12
+            // Hero card: Lead vehicle speed, distance, headway & TTC
+            Rectangle {
+                width: 320; height: 218; radius: 18; color: "#151922"
+                border.color: (pg.f.obj === 1 && ((pg.f.ttc > 0 && pg.f.ttc < 3.0) || (pg.f.hw > 0 && pg.f.hw < 1.0))) ? "#F06A5B"
+                              : (pg.f.obj === 1 ? "#3A6EA5" : "#252A34"); border.width: pg.f.obj === 1 ? 2 : 1
+                Text { x: 16; y: 12; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 15; text: "VORDERMANN · RADAR" }
+                Rectangle {
+                    visible: pg.f.obj === 1 && pg.f.ttc > 0 && pg.f.ttc < 5.0
+                    anchors.right: parent.right; anchors.rightMargin: 14; y: 10
+                    width: 86; height: 24; radius: 12; color: "#4A1D19"; border.color: "#F06A5B"; border.width: 1
+                    Text { anchors.centerIn: parent; color: "#F06A5B"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "TTC " + (pg.f.ttc || 0).toFixed(1) + " s" }
+                }
+                Text {
+                    x: 16; y: 38
+                    color: pg.f.obj === 1 ? "#F4F7FA" : "#444B58"
+                    font.family: "HKMC_FONT_B"; font.pixelSize: 66
+                    text: pg.f.obj === 1 ? String(Math.round(pg.f.lead || 0)) : "--"
+                }
+                Text {
+                    x: 150; y: 68; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 22
+                    text: "km/h"
+                }
+                Text {
+                    x: 150; y: 94
+                    color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#A3AEBE")
+                    font.family: "HKMC_FONT_B"; font.pixelSize: 18
+                    text: pg.f.obj === 1 ? ("Δ " + (pg.f.rel >= 0 ? "+" : "") + (pg.f.rel || 0).toFixed(0) + " km/h") : "kein Ziel"
+                }
+                // Distance & Headway pills
+                Row {
+                    x: 16; y: 134; spacing: 10
+                    Rectangle {
+                        width: 138; height: 68; radius: 14; color: "#1C222E"; border.color: "#2B3342"; border.width: 1
+                        Text { x: 12; y: 8; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "Abstand" }
+                        Text { x: 12; y: 28; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 26
+                               text: pg.f.obj === 1 ? (pg.f.dist.toFixed(1) + " m") : "--" }
+                    }
+                    Rectangle {
+                        width: 138; height: 68; radius: 14; color: "#1C222E"
+                        property real hw: pg.f.hw || 0
+                        border.color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#2B3342")
+                        border.width: (pg.f.obj === 1 && hw > 0 && hw < 1.8) ? 2 : 1
+                        Text { x: 12; y: 8; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "Zeitabstand" }
+                        Text { x: 12; y: 28; font.family: "HKMC_FONT_B"; font.pixelSize: 26
+                               color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#5BD17A")
+                               text: (pg.f.obj === 1 && hw > 0) ? (hw.toFixed(1) + " s") : "--" }
+                    }
+                }
+            }
+            // Cruise & Gap compact card
+            Rectangle {
+                width: 320; height: 132; radius: 18; color: "#151922"
+                border.color: pg.eng ? "#3FA55E" : "#252A34"; border.width: pg.eng ? 2 : 1
+                Text { x: 16; y: 12; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 14; text: "TEMPOMAT (SCC)" }
+                Text { x: 16; y: 34; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 44
+                       text: (pg.f.vset > 0 && pg.f.vset < 255) ? (pg.f.vset + " km/h") : "--" }
+                Text { anchors.right: parent.right; anchors.rightMargin: 16; y: 48
+                       color: pg.eng ? "#5BD17A" : "#8A8F96"; font.family: "HKMC_FONT_B"; font.pixelSize: 17
+                       text: pg.eng ? ["▲ BESCHL.", "● HÄLT", "▼ BREMST", "STANDBY"][(pg.f.phase || 0) & 3] : (pg.f.acc_main ? "BEREIT" : "AUS") }
+                Row { x: 16; y: 100; spacing: 8
+                    Repeater { model: 4
+                        Rectangle { width: 66; height: 10; radius: 5; color: index < (pg.f.gap || 0) ? "#5BD17A" : "#262B36" } } }
+            }
+            // Lane assist summary card
+            Rectangle {
+                width: 320; height: 140; radius: 18; color: "#151922"
+                border.color: pg.f.lfa ? "#3FA55E" : "#252A34"; border.width: 1
+                Column { x: 16; y: 12; width: 288; spacing: 6
+                    Text { width: 288; elide: Text.ElideRight; color: pg.f.lfa ? "#5BD17A" : "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 21; text: pg.f.lfa ? "Spurhalte-Assistent AKTIV" : "Spurhalte-Assistent bereit" }
+                    Text { width: 288; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 16; text: (pg.a.lfa_n || 0) + " Eingriffe · " + (pg.a.lfa_s || 0) + " s diese Fahrt" }
+                    Text { width: 288; elide: Text.ElideRight; color: (pg.a.syswarn || pg.f.ldwl || pg.f.ldwr) ? "#F0B37A" : "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 15
+                           text: ((pg.f.ldwl || pg.f.ldwr) ? ("⚠ SPURVERLASSEN " + (pg.f.ldwl ? "LINKS" : "RECHTS")) : ("System " + (pg.a.ldws !== undefined ? pg.a.ldws : "-") + " · Warnung " + (pg.a.syswarn || 0))) }
+                    Text { width: 288; elide: Text.ElideRight; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Lenkwinkel " + (pg.f.steer !== undefined ? (Math.abs(pg.f.steer) < 0.5 ? "0°" : Math.abs(pg.f.steer).toFixed(0) + "° " + (pg.f.steer > 0 ? "L" : "R")) : "--") + " · Ego " + (pg.f.spd !== undefined ? pg.f.spd.toFixed(0) : "--") + " km/h" }
+                }
+            }
         }
         // ---- history ----
         Rectangle {
-            x: 892; y: 0; width: parent.width - 892; height: parent.height; radius: 16; color: "#16181C"; border.color: "#24272C"
+            x: 912; y: 0; width: parent.width - 912; height: parent.height; radius: 16; color: "#151922"; border.color: "#252A34"
             Text { x: 16; y: 12; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 20; text: "History" }
             Text { x: 110; y: 16; width: parent.width - 126; elide: Text.ElideRight; color: "#565B62"; font.family: "HKMC_FONT_R"; font.pixelSize: 14; text: (pg.a.ev ? pg.a.ev.length : 0) + " events · also in can_all.log" }
             ListView {
