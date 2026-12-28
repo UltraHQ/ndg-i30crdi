@@ -8,6 +8,11 @@ CPAAC_FW_SHA="e3603e6b0744cf07724cc5cc79ea01ea3d9207d7eaf37c544c7ce26536ecd7a2 a
 CPAACLOG=/run/iap2bt/cpaac.log
 cpaac_fw_known(){ case " $CPAAC_FW_SHA " in *" ${1:-none} "*) return 0;; esac; return 1; }   # $1 = sha256 of a framework
 ap_pid(){ pidof AppProjection 2>/dev/null | cut -d' ' -f1; }
+restart_ap(){   # kill AppProjection, the launcher relaunches it; prints the new pid (empty if none in 30 s)
+  _old=$(pidof AppProjection 2>/dev/null); for _q in $_old; do kill "$_q" 2>/dev/null; done
+  _i=0; while [ $_i -lt 60 ]; do
+    for _q in $(pidof AppProjection 2>/dev/null); do case " $_old " in *" $_q "*) ;; *) echo "$_q"; return 0;; esac; done
+    sleep 0.5; _i=$((_i+1)); done; return 1; }
 fw_bound(){ grep -q " $FW " /proc/mounts 2>/dev/null; }
 unbind_fw(){ _n=0; while umount -l "$FW" 2>/dev/null; do _n=$((_n+1)); [ "$_n" -ge 8 ] && break; done; [ "$_n" -gt 0 ] && echo "audio shim: unbound $_n framework mount(s)" >>"$L"; return 0; }
 shim_in_ap(){ _p=$(ap_pid); [ -n "$_p" ] && grep -q "/run/.ndg_cp_fw/libCarPlayAppFramework.real.so" "/proc/$_p/maps" 2>/dev/null; }

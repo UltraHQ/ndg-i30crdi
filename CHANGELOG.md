@@ -112,6 +112,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
   wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay
   shim nothing changes.
+- **That restart moved to the first seconds of start-up** (untested, off by default: needs "Untested features"). With
+  wireless CarPlay set to start at plug, the audio shim is mounted before the projection app first starts; on the
+  Inster it missed that by about one second, so the app was restarted about 49 s after power-on and Android Auto, ready
+  at 28 s, waited for it until 60 s. On a fresh boot the restart now happens right where the mount was missed, about
+  10 s after power-on, while the rest of NDG's start-up runs. Not with an Apple device on USB.
 - **80 MHz projection hotspot** (`PROJ_AP_WIDE`, default on): the shared Android Auto / CarPlay hotspot asks for 802.11ac
   80 MHz instead of 20 MHz (about four times the link rate for the video); if the head unit does not bring it up that way
   it restarts at 20 MHz by itself. From addioCable.
@@ -160,9 +165,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
     is left out instead of a fixed 15 °C.
   - The live auxiliary draw (cabin heating / A-C, 12 V electronics, battery heater), smoothed so short spikes do not
     cause reroutes. Works on the Inster and on E-GMP cars, from what the Battery page already decodes. For the drive
-    ahead Maps is told the draw goes back to the car's usual climate draw at that temperature within 15 minutes; with
-    the climate off (under 100 W for about a minute) the measured draw is held instead, so switching the climate off
-    moves the arrival estimate (it did not on the first Inster drive). Allow a minute or two for the change to arrive.
+    ahead Maps is told the draw 15 minutes from now: for the first 5 minutes of a drive (the warm-up) that is the car's
+    usual climate draw at that temperature; after that it moves to what the car has really averaged over the last five
+    minutes, and is all of it 15 minutes in. With the climate off (under 100 W for about a minute) the measured draw is
+    used at once. On the first Inster drives neither switching the climate off nor setting it to maximum moved the
+    arrival estimate, because the forecast always went back to the usual draw. The EV model log is now copied to the
+    stick once a minute for an hour, not just for the first minute.
   - IONIQ 5: usable capacity follows the battery's state of health while the DC peak power stays. No state-of-health
     signal is known for the Inster, which keeps the capacity its BMS reports.
   - A car's own DC charging curve keeps its peak power when the capacity differs from the curve's pack.

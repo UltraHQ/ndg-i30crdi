@@ -121,6 +121,16 @@ EOC
 [ "$(D "$T/l4.bin" "drain, info.get(5)")" = "([], 2)" ] && ok "climate power without the 12 V power: no total, only the table; climate still ON" || ko "l4 $(D "$T/l4.bin" "drain, info")"
 [ "$(D "$T/l5.bin" "drain, 5 in info, info[7]")" = "([(0, 300), (900, 300)], False, 21.0)" ] && ok "40 W climate draw: state left unknown (never sent as OFF); aux 300 W held for the drive, not back to the table (455 W with the climate on)" || ko "l5 $(D "$T/l5.bin" "drain, info")"
 [ "$(D "$T/l6.bin" "top, 7 in info, 8 in info, 5 in info")" = "([1, 2, 4, 7, 8], False, False, False)" ] && ok "ndg_canrx state file 2 min old: nothing counts as measured" || ko "l6 $(D "$T/l6.bin" "top, info")"
+# a sustained draw: 2.6 kW climate + 400 W, outside 12 C (table 600 W). Table for the first 5 min, half-way at 10, all of it from 15
+js "$T/ax_max.json" 2D SOC=67 CAPWH=48999 AMB=12 CLIMW=2600 LDCW=400
+{ echo "json $T/ax_max.json"; echo "clock 1000"; echo sample; echo "model 67 $T/f0.bin"
+  for t in 1100 1200 1300; do echo "clock $t"; echo sample; done; echo "model 67 $T/f5.bin"
+  for t in 1400 1500 1600; do echo "clock $t"; echo sample; done; echo "model 67 $T/f10.bin"
+  for t in 1700 1800 1900 2000; do echo "clock $t"; echo sample; done; echo "model 67 $T/f16.bin"; } > "$T/fc.cmd"
+run fc 'TRY_UNTESTED=1\n' '' 'CARTYPE=AX\n' < "$T/fc.cmd"
+[ "$(D "$T/f0.bin" "drain")$(D "$T/f5.bin" "drain")" = "[(0, 3000), (900, 600)][(0, 3000), (900, 600)]" ] && ok "sustained 3 kW: the first 5 min are the warm-up, 15 min ahead is the table (600 W)" || ko "f0 $(D "$T/f0.bin" "drain") f5 $(D "$T/f5.bin" "drain")"
+[ "$(D "$T/f10.bin" "drain")" = "[(0, 3000), (900, 1800)]" ] && ok "after 10 min: half-way from the table to what the car has drawn" || ko "f10 $(D "$T/f10.bin" "drain")"
+[ "$(D "$T/f16.bin" "drain")" = "[(0, 3000), (900, 3000)]" ] && ok "after 15 min: the forecast is what the car has drawn (3 kW), not the table" || ko "f16 $(D "$T/f16.bin" "drain")"
 run tset 'TRY_UNTESTED=1\n' 'EV_AA_OUTSIDE_TEMP=-3\n' 'CARTYPE=AX\n' <<EOC
 json $T/ax_noamb.json
 model 67 $T/t1.bin

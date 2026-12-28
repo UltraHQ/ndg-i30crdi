@@ -27,7 +27,7 @@
 #   EV_AA_FUEL_FIX (1: add FuelType ELECTRIC if missing)  EV_AA_CONNECTORS ("2,5"=Type2+CCS2, only if none advertised)
 #   EV_AA_LIVE (0 = no live values; see below)
 #   EV_AA_WAIT (s to wait for AppProjection to appear, default 60; boot use: 240)
-#   EV_AA_WATCH (s to keep copying the shim log to the stick in the background, default 900; 0 = off)
+#   EV_AA_WATCH (s to keep copying the shim log to the stick in the background, default 3600; 0 = off)
 # Live values (UNTESTED, off by default): with TRY_UNTESTED=1 in the settings ("Untested features") the shim also sends what
 #   ndg_canrx reads from the car: outside / battery temperature, climate + 12 V + battery heater power, battery health, a
 #   variant's cold-weather road load. AA_EV_LIVE=0 in the settings (or EV_AA_LIVE=0) keeps them off. The shim reads the
@@ -195,8 +195,9 @@ echo "Success markers in $SLOG (copied to $OUT/ev_aa_model.log): 'SENSOR 23 ADVE
 echo "Live: tail -f $SLOG | status: echo status > $FIFO | revert: NDG_REVERT=1 $(basename "$0")" >>"$L"
 grab
 
-# background: keep copying the shim log to the stick + note milestones (stops on unplug / timeout / first model + 60 s)
-WATCH=${EV_AA_WATCH:-900}
+# background: keep copying the shim log to the stick + note milestones (stops on unplug / timeout; every 10 s until the
+# first model + 60 s, then once a minute)
+WATCH=${EV_AA_WATCH:-3600}
 # one watcher only: a re-arm (settings save, CarPlay restart, replug) replaces the previous one instead of adding a second
 # copier + sync every 10 s for the rest of the drive (on-car 2026-12-20: two nav watchers ran side by side)
 _wp=$(cat /tmp/.ndg_evaa_watch.pid 2>/dev/null); [ -n "$_wp" ] && tr '\000' ' ' < "/proc/$_wp/cmdline" 2>/dev/null | grep -q 'ev-model/arm.sh' && kill "$_wp" 2>/dev/null
@@ -208,8 +209,10 @@ if [ "$WATCH" -gt 0 ] 2>/dev/null; then
         grep -q "$m" "$SLOG" 2>/dev/null && { seen="$seen[$m]"; echo "### WATCH +${s}s: $m" >>"$L"; }
       done
       grab
-      case "$seen" in *"[ENERGY MODEL SENT]"*) [ $done_at = 0 ] && done_at=$((s+60)); [ $s -ge $done_at ] && break;; esac
-      sleep 10; s=$((s+10))
+      # after the first model + 60 s: one copy a minute for the rest of the watch (was: stop; the log then could not show
+      # what the live values did later in a drive, e.g. the climate switched on or off)
+      case "$seen" in *"[ENERGY MODEL SENT]"*) [ $done_at = 0 ] && done_at=$((s+60));; esac
+      if [ $done_at != 0 ] && [ $s -ge $done_at ]; then sleep 60; s=$((s+60)); else sleep 10; s=$((s+10)); fi
     done
     grab; echo "### WATCH ended after ${s}s (milestones: ${seen:-none})" >>"$L"; sync ) >/dev/null 2>&1 </dev/null &
   echo $! > /tmp/.ndg_evaa_watch.pid 2>/dev/null

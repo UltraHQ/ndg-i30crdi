@@ -77,11 +77,6 @@ cleanup(){
 # the shim was written against; no restart while an Android Auto or wired session lives in AppProjection; any sign of
 # trouble -> unbound and AppProjection restarted as stock. Stop: kill switch cpaac.off (all hooks pass-through) and the
 # bind removed; the running AppProjection is NOT restarted again (that would end an AA session); the next one is stock.
-restart_ap(){   # kill AppProjection, the launcher relaunches it; prints the new pid (empty if none in 30 s)
-  _old=$(pidof AppProjection 2>/dev/null); for _q in $_old; do kill "$_q" 2>/dev/null; done
-  _i=0; while [ $_i -lt 60 ]; do
-    for _q in $(pidof AppProjection 2>/dev/null); do case " $_old " in *" $_q "*) ;; *) echo "$_q"; return 0;; esac; done
-    sleep 0.5; _i=$((_i+1)); done; return 1; }
 cp_audio_up(){
   _v=$(sv CP_AUDIO_SHIM); [ "${_v:-1}" = 1 ] || { echo "audio shim: off (CP_AUDIO_SHIM=0) - CarPlay video + touch only" >>"$L"; return 0; }
   [ -f "$BIN/libcpaac.so" ] || { echo "audio shim: libcpaac.so not in this build - skipped" >>"$L"; return 0; }
