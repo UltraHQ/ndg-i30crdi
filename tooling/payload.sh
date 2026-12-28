@@ -428,6 +428,9 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/material-cam.sh" ] && [ "$(sed -n 's/^MATERIAL_CAM=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-cam.sh" on
     fi
+    if [ -f "$CODE/modules/core/web-ui.sh" ] && [ "$(sed -n 's/^WEB_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
+      L="$L" NDG_CODE="$CODE" USB_ROOT="$USB" sh "$CODE/modules/core/web-ui.sh" on
+    fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi
   if dbg; then   # developer tool (DEBUG_TOOLS=1)
