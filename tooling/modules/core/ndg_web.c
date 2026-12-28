@@ -196,24 +196,124 @@ static void handle_api_all(int fd) {
     char *fs = read_file_text("/tmp/.ndg_fast.json", 8192);
     char *dg = read_file_text("/tmp/.ndg_diag.json", 32768);
     char *lv = read_file_text("/tmp/.ndg_diag_live.json", 8192);
+    char *ot = read_file_text("/tmp/.ndg_ota_status.json", 1024);
     char setj[4096];
     build_settings_json(setj, sizeof(setj));
 
-    size_t cap = 128000;
+    /* Read installed build version from stick's ndg-build.conf */
+    char ver[64] = "";
+    char *sdir = read_file_text("/tmp/.ndg_stick_dir", 256);
+    if (sdir) {
+        char *nl = strpbrk(sdir, "\r\n");
+        if (nl) *nl = '\0';
+        char bpath[320];
+        snprintf(bpath, sizeof(bpath), "%s/ndg-build.conf", sdir);
+        FILE *bf = fopen(bpath, "r");
+        if (bf) {
+            char line[128];
+            while (fgets(line, sizeof(line), bf)) {
+                if (strncmp(line, "ver=", 4) == 0) {
+                    char *v = line + 4;
+                    char *e = strpbrk(v, "\r\n\"' ");
+                    if (e) *e = '\0';
+                    snprintf(ver, sizeof(ver), "%.63s", v);
+                    break;
+                }
+            }
+            fclose(bf);
+        }
+        free(sdir);
+    }
+
+    size_t cap = 131072;
     char *out = (char *)malloc(cap);
     if (out) {
         int n = snprintf(out, cap,
-            "{\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"settings\":%s}",
+            "{\"ver\":\"%s\",\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"ota\":%s,\"settings\":%s}",
+            ver,
             looks_json(st) ? st : "null",
             looks_json(cn) ? cn : "null",
             looks_json(fs) ? fs : "null",
             looks_json(dg) ? dg : "null",
             looks_json(lv) ? lv : "null",
+            looks_json(ot) ? ot : "null",
             setj);
         if (n > 0) send_resp(fd, "200 OK", "application/json", out, (size_t)n);
         free(out);
     }
-    free(st); free(cn); free(fs); free(dg); free(lv);
+    free(st); free(cn); free(fs); free(dg); free(lv); free(ot);
+}
+
+static void handle_upload(int cfd, const char *hdr, const char *body_start, size_t body_have) {
+    /* Find Content-Length (case-insensitive) */
+    long clen = -1;
+    const char *p = hdr;
+    while (p && *p) {
+        if (strncasecmp(p, "Content-Length:", 15) == 0) {
+            clen = strtol(p + 15, NULL, 10);
+            break;
+        }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    if (clen < 4096 || clen > 16 * 1024 * 1024) {
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"ZIP Groesse ungueltig (4KB..16MB)\"}", 49);
+        return;
+    }
+
+    struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    int ofd = open("/tmp/.ndg_ota.zip", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (ofd < 0) {
+        send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"kann /tmp/.ndg_ota.zip nicht schreiben\"}", 55);
+        return;
+    }
+
+    unsigned char magic[4] = {0, 0, 0, 0};
+    size_t written = 0;
+    if (body_have > 0) {
+        size_t w = body_have > (size_t)clen ? (size_t)clen : body_have;
+        for (size_t i = 0; i < w && i < 4; i++) magic[i] = (unsigned char)body_start[i];
+        if (write_all(ofd, body_start, w) < 0) { close(ofd); unlink("/tmp/.ndg_ota.zip"); send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"write failed\"}", 29); return; }
+        written += w;
+    }
+
+    char buf[8192];
+    while (written < (size_t)clen) {
+        size_t need = (size_t)clen - written;
+        if (need > sizeof(buf)) need = sizeof(buf);
+        ssize_t n = read(cfd, buf, need);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            close(ofd); unlink("/tmp/.ndg_ota.zip");
+            send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"Upload abgebrochen\"}", 35);
+            return;
+        }
+        for (size_t i = 0; i < (size_t)n && written + i < 4; i++) magic[written + i] = (unsigned char)buf[i];
+        if (write_all(ofd, buf, (size_t)n) < 0) { close(ofd); unlink("/tmp/.ndg_ota.zip"); send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"write failed\"}", 29); return; }
+        written += (size_t)n;
+    }
+    close(ofd);
+
+    if (magic[0] != 'P' || magic[1] != 'K' || magic[2] != 0x03 || magic[3] != 0x04) {
+        unlink("/tmp/.ndg_ota.zip");
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"Keine gueltige ZIP-Datei\"}", 39);
+        return;
+    }
+
+    FILE *sf = fopen("/tmp/.ndg_ota_status.json", "w");
+    if (sf) {
+        fprintf(sf, "{\"state\":\"installing\",\"msg\":\"ZIP empfangen (%zu KB), installiere auf USB...\"}\n", written / 1024);
+        fclose(sf);
+    }
+    if (trigger_tap("core.ota-update") != 0) {
+        send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"ota-update tap fehlt\"}", 37);
+        return;
+    }
+    char resp[96];
+    int rn = snprintf(resp, sizeof(resp), "{\"ok\":1,\"bytes\":%zu}", written);
+    send_resp(cfd, "200 OK", "application/json", resp, (size_t)rn);
 }
 
 static void handle_client(int cfd) {
@@ -221,10 +321,18 @@ static void handle_client(int cfd) {
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    char req[2048];
-    ssize_t n = read(cfd, req, sizeof(req) - 1);
-    if (n <= 0) return;
-    req[n] = '\0';
+    char req[4096];
+    size_t got = 0;
+    char *hend = NULL;
+    while (got < sizeof(req) - 1) {
+        ssize_t n = read(cfd, req + got, sizeof(req) - 1 - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+        req[got] = '\0';
+        hend = strstr(req, "\r\n\r\n");
+        if (hend) break;
+    }
+    if (got == 0) return;
 
     char method[16] = "", target[512] = "";
     if (sscanf(req, "%15s %511s", method, target) != 2) {
@@ -234,6 +342,13 @@ static void handle_client(int cfd) {
 
     char *q = strchr(target, '?');
     if (q) *q++ = '\0';
+
+    if (strcmp(target, "/api/upload") == 0 && strcmp(method, "POST") == 0) {
+        const char *bstart = hend ? (hend + 4) : (req + got);
+        size_t bhave = hend ? (got - (size_t)(bstart - req)) : 0;
+        handle_upload(cfd, req, bstart, bhave);
+        return;
+    }
 
     if (strcmp(target, "/") == 0 || strcmp(target, "/index.html") == 0) {
         send_resp(cfd, "200 OK", "text/html; charset=utf-8", NDG_WEB_INDEX_HTML, strlen(NDG_WEB_INDEX_HTML));
