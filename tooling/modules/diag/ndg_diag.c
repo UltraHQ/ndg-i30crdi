@@ -1025,7 +1025,8 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
     }
 
     /* 7-DCT TCU (0x7E1 / 0x7E9, Hyundai D7UF1 / 954A22D000):
-     * 10 03 Extended Session + 22 01 A5: p[6..7]=TCU temp (°C), p[12..13]=Clutch K1 (°C), p[14..15]=Clutch K2 (°C) */
+     * 10 03 Extended Session + 22 01 A4: p[29..30]=Clutch K1 (°C), p[31..32]=Clutch K2 (°C)
+     * (Verified on-car: 46/46 °C cool, 68/68 °C warm; 22 01 A5 p[6..15] were fast actuator values.) */
     int dct_ok = 0;
     int dct_k1_c = -999, dct_k2_c = -999, dct_tcu_c = -999;
     {
@@ -1033,18 +1034,16 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
         const uint8_t ext[2] = { 0x10, 0x03 };
         int dn = isotp_txrx(s, 0x7E1, 0x7E9, ext, 2, dresp, sizeof(dresp), 250);
         if (dn >= 2 && dresp[0] == 0x50) {
-            const uint8_t ra5[3] = { 0x22, 0x01, 0xA5 };
-            dn = isotp_txrx(s, 0x7E1, 0x7E9, ra5, 3, dresp, sizeof(dresp), 280);
-            if (dn >= 19 && dresp[0] == 0x62 && dresp[1] == 0x01 && dresp[2] == 0xA5) {
+            const uint8_t ra4[3] = { 0x22, 0x01, 0xA4 };
+            dn = isotp_txrx(s, 0x7E1, 0x7E9, ra4, 3, dresp, sizeof(dresp), 280);
+            if (dn >= 36 && dresp[0] == 0x62 && dresp[1] == 0x01 && dresp[2] == 0xA4) {
                 const uint8_t *p = dresp + 3;
-                int16_t tcu = (int16_t)((p[6] << 8) | p[7]);
-                int16_t k1  = (int16_t)((p[12] << 8) | p[13]);
-                int16_t k2  = (int16_t)((p[14] << 8) | p[15]);
-                if (k1 >= -40 && k1 <= 400 && k2 >= -40 && k2 <= 400) {
+                int16_t k1 = (int16_t)((p[29] << 8) | p[30]);
+                int16_t k2 = (int16_t)((p[31] << 8) | p[32]);
+                if (k1 >= -40 && k1 <= 350 && k2 >= -40 && k2 <= 350) {
                     dct_ok = 1;
                     dct_k1_c = k1;
                     dct_k2_c = k2;
-                    if (tcu >= -40 && tcu <= 200) dct_tcu_c = tcu;
                 }
             }
         }
@@ -1292,9 +1291,32 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "--self-test") == 0) {
         return self_test();
     }
+    if (argc >= 5 && strcmp(argv[1], "raw") == 0) {
+        uint32_t tx = (uint32_t)strtoul(argv[2], NULL, 16);
+        uint32_t rx = (uint32_t)strtoul(argv[3], NULL, 16);
+        const char *hs = argv[4];
+        uint8_t req[32]; int rlen = 0;
+        while (hs[0] && hs[1] && rlen < (int)sizeof(req)) {
+            char b[3] = { hs[0], hs[1], 0 };
+            req[rlen++] = (uint8_t)strtoul(b, NULL, 16);
+            hs += 2;
+        }
+        if (dbus_init() < 0) { fprintf(stderr, "dbus err: %s\n", g_dbus_err); return 1; }
+        if (argc >= 6 && strcmp(argv[5], "ext") == 0) {
+            uint8_t er[32]; const uint8_t e[2] = { 0x10, 0x03 };
+            isotp_txrx(0, tx, rx, e, 2, er, sizeof(er), 250);
+        }
+        uint8_t resp[256];
+        int n = isotp_txrx(0, tx, rx, req, rlen, resp, sizeof(resp), 350);
+        printf("%03X %s -> (%dB)", tx, argv[4], n > 0 ? n : 0);
+        for (int i = 0; i < n; i++) printf(" %02X", resp[i]);
+        printf("\n");
+        if (g_dfd >= 0) close(g_dfd);
+        return n > 0 ? 0 : 1;
+    }
     if (argc < 2 || (strcmp(argv[1], "scan") != 0 && strcmp(argv[1], "clear") != 0
                      && strcmp(argv[1], "live") != 0 && strcmp(argv[1], "probe") != 0)) {
-        fprintf(stderr, "usage: %s scan|clear|live|probe [can1] [out.json] [all|0x7E0]\n", argv[0]);
+        fprintf(stderr, "usage: %s scan|clear|live|probe|raw [can1] [out.json] [all|0x7E0]\n", argv[0]);
         return 2;
     }
     const char *mode = argv[1];
