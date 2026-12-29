@@ -210,11 +210,6 @@ killp_needed(){ [ -f /tmp/.ndg_menu.state ] || [ -f /tmp/.ndg_runner.pid ] || [ 
 BIN="$CODE/bin"; [ -d "$BIN" ] || BIN="$CODE"
 
 # ============================================================ 0. STARTUP NOTICE (deadline: before the notice is first drawn) - FIRST
-# Bind Material 3 Welcome Greeting ("Guten Morgen, Emre"), Standby Clock & Statusbar BEFORE AppStandbyClock (~6 s) compiles them
-# and BEFORE startup-confirm/arm.sh wraps idButtonConfirm with its auto-press Timer.
-if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv MATERIAL_UI)" != 0 ] && [ -f "$CODE/modules/core/material-ui.sh" ]; then
-  L="$L" sh "$CODE/modules/core/material-ui.sh" early </dev/null; stamp "material-ui early welcome & media card bound"
-fi
 # press the start-up safety notice's Confirm as soon as the car enables it. The app compiles that screen when it first
 # shows it, so the overlay must be bound before then (AppStandbyClock starts ~6 s after boot; SINON starts us ~5.8 s).
 # : was behind the AA probe -> bound at ~14 s = always too late. Default ON.
