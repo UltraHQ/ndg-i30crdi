@@ -167,101 +167,97 @@ Item {
                 Text { x: 0; y: -18; color: "#4CC26A"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "assist " + (pg.f.lkastq || 0).toFixed(2) + " Nm" }
                 Text { anchors.right: parent.right; y: -18; color: "#5A9BE0"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "you " + (pg.f.drvtq || 0).toFixed(2) + " Nm" } }
         }
-        // ---- center column: Lead Vehicle Speed Hero + Cruise & Lane Assist ----
+        // ---- right column (full width, History removed): Lead Vehicle Hero + Cruise & Lane Assist ----
         Column {
-            x: 576; y: 0; width: 320; spacing: 12
-            // Hero card: Lead vehicle speed, distance, headway & TTC
+            id: rightCol
+            x: 576; y: 0; width: parent.width - 576; height: parent.height; spacing: 14
+            // Hero card: Lead vehicle speed, distance, headway, ego speed & TTC
             Rectangle {
-                width: 320; height: 218; radius: 18; color: "#151922"
+                width: rightCol.width; height: 248; radius: 20; color: "#141923"
                 border.color: (pg.f.obj === 1 && ((pg.f.ttc > 0 && pg.f.ttc < 3.0) || (pg.f.hw > 0 && pg.f.hw < 1.0))) ? "#F06A5B"
-                              : (pg.f.obj === 1 ? "#3A6EA5" : "#252A34"); border.width: pg.f.obj === 1 ? 2 : 1
-                Text { x: 16; y: 12; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 15; text: "VORDERMANN · RADAR" }
+                              : (pg.f.obj === 1 ? "#64B5F6" : "#24FFFFFF"); border.width: pg.f.obj === 1 ? 2 : 1
+                Text { x: 22; y: 16; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "VORDERMANN · RADAR" }
                 Rectangle {
                     visible: pg.f.obj === 1 && pg.f.ttc > 0 && pg.f.ttc < 5.0
-                    anchors.right: parent.right; anchors.rightMargin: 14; y: 10
-                    width: 86; height: 24; radius: 12; color: "#4A1D19"; border.color: "#F06A5B"; border.width: 1
-                    Text { anchors.centerIn: parent; color: "#F06A5B"; font.family: "HKMC_FONT_B"; font.pixelSize: 13; text: "TTC " + (pg.f.ttc || 0).toFixed(1) + " s" }
+                    anchors.right: parent.right; anchors.rightMargin: 20; y: 12
+                    width: 112; height: 30; radius: 15; color: "#4A1D19"; border.color: "#F06A5B"; border.width: 1
+                    Text { anchors.centerIn: parent; color: "#F06A5B"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "TTC " + (pg.f.ttc || 0).toFixed(1) + " s" }
                 }
-                Text {
-                    x: 16; y: 38
-                    color: pg.f.obj === 1 ? "#F4F7FA" : "#444B58"
-                    font.family: "HKMC_FONT_B"; font.pixelSize: 66
-                    text: pg.f.obj === 1 ? String(Math.round(pg.f.lead || 0)) : "--"
-                }
-                Text {
-                    x: 150; y: 68; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 22
-                    text: "km/h"
-                }
-                Text {
-                    x: 150; y: 94
-                    color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#A3AEBE")
-                    font.family: "HKMC_FONT_B"; font.pixelSize: 18
-                    text: pg.f.obj === 1 ? ("Δ " + (pg.f.rel >= 0 ? "+" : "") + (pg.f.rel || 0).toFixed(0) + " km/h") : "kein Ziel"
-                }
-                // Distance & Headway pills
                 Row {
-                    x: 16; y: 134; spacing: 10
+                    x: 22; y: 46; spacing: 18
+                    Text {
+                        color: pg.f.obj === 1 ? "#F4F7FA" : "#444B58"
+                        font.family: "HKMC_FONT_B"; font.pixelSize: 78
+                        text: pg.f.obj === 1 ? String(Math.round(pg.f.lead || 0)) : "--"
+                    }
+                    Column {
+                        y: 16; spacing: 4
+                        Text { color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 26; text: "km/h" }
+                        Text {
+                            color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#A3AEBE")
+                            font.family: "HKMC_FONT_B"; font.pixelSize: 21
+                            text: pg.f.obj === 1 ? ("Δ " + (pg.f.rel >= 0 ? "+" : "") + (pg.f.rel || 0).toFixed(0) + " km/h") : "kein Ziel erfasst"
+                        }
+                    }
+                }
+                // 3 spacious metric pills: Abstand, Zeitabstand, Ego Speed
+                Row {
+                    x: 22; y: 152; width: parent.width - 44; spacing: 12
+                    property real pw: Math.floor((width - 24) / 3)
                     Rectangle {
-                        width: 138; height: 68; radius: 14; color: "#1C222E"; border.color: "#2B3342"; border.width: 1
-                        Text { x: 12; y: 8; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "Abstand" }
-                        Text { x: 12; y: 28; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 26
+                        width: parent.pw; height: 78; radius: 16; color: "#1A212E"; border.color: "#2B3548"; border.width: 1
+                        Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Abstand" }
+                        Text { x: 16; y: 34; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
                                text: pg.f.obj === 1 ? (pg.f.dist.toFixed(1) + " m") : "--" }
                     }
                     Rectangle {
-                        width: 138; height: 68; radius: 14; color: "#1C222E"
+                        width: parent.pw; height: 78; radius: 16; color: "#1A212E"
                         property real hw: pg.f.hw || 0
-                        border.color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#2B3342")
+                        border.color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#2B3548")
                         border.width: (pg.f.obj === 1 && hw > 0 && hw < 1.8) ? 2 : 1
-                        Text { x: 12; y: 8; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 13; text: "Zeitabstand" }
-                        Text { x: 12; y: 28; font.family: "HKMC_FONT_B"; font.pixelSize: 26
+                        Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Zeitabstand" }
+                        Text { x: 16; y: 34; font.family: "HKMC_FONT_B"; font.pixelSize: 30
                                color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#5BD17A")
                                text: (pg.f.obj === 1 && hw > 0) ? (hw.toFixed(1) + " s") : "--" }
                     }
+                    Rectangle {
+                        width: parent.pw; height: 78; radius: 16; color: "#1A212E"; border.color: "#2B3548"; border.width: 1
+                        Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Eigene Geschw." }
+                        Text { x: 16; y: 34; color: "#90CAF9"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
+                               text: pg.f.spd !== undefined ? (pg.f.spd.toFixed(0) + " km/h") : "--" }
+                    }
                 }
             }
-            // Cruise & Gap compact card
-            Rectangle {
-                width: 320; height: 132; radius: 18; color: "#151922"
-                border.color: pg.eng ? "#3FA55E" : "#252A34"; border.width: pg.eng ? 2 : 1
-                Text { x: 16; y: 12; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 14; text: "TEMPOMAT (SCC)" }
-                Text { x: 16; y: 34; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 44
-                       text: (pg.f.vset > 0 && pg.f.vset < 255) ? (pg.f.vset + " km/h") : "--" }
-                Text { anchors.right: parent.right; anchors.rightMargin: 16; y: 48
-                       color: pg.eng ? "#5BD17A" : "#8A8F96"; font.family: "HKMC_FONT_B"; font.pixelSize: 17
-                       text: pg.eng ? ["▲ BESCHL.", "● HÄLT", "▼ BREMST", "STANDBY"][(pg.f.phase || 0) & 3] : (pg.f.acc_main ? "BEREIT" : "AUS") }
-                Row { x: 16; y: 100; spacing: 8
-                    Repeater { model: 4
-                        Rectangle { width: 66; height: 10; radius: 5; color: index < (pg.f.gap || 0) ? "#5BD17A" : "#262B36" } } }
-            }
-            // Lane assist summary card
-            Rectangle {
-                width: 320; height: 140; radius: 18; color: "#151922"
-                border.color: pg.f.lfa ? "#3FA55E" : "#252A34"; border.width: 1
-                Column { x: 16; y: 12; width: 288; spacing: 6
-                    Text { width: 288; elide: Text.ElideRight; color: pg.f.lfa ? "#5BD17A" : "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 21; text: pg.f.lfa ? "Spurhalte-Assistent AKTIV" : "Spurhalte-Assistent bereit" }
-                    Text { width: 288; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 16; text: (pg.a.lfa_n || 0) + " Eingriffe · " + (pg.a.lfa_s || 0) + " s diese Fahrt" }
-                    Text { width: 288; elide: Text.ElideRight; color: (pg.a.syswarn || pg.f.ldwl || pg.f.ldwr) ? "#F0B37A" : "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 15
-                           text: ((pg.f.ldwl || pg.f.ldwr) ? ("⚠ SPURVERLASSEN " + (pg.f.ldwl ? "LINKS" : "RECHTS")) : ("System " + (pg.a.ldws !== undefined ? pg.a.ldws : "-") + " · Warnung " + (pg.a.syswarn || 0))) }
-                    Text { width: 288; elide: Text.ElideRight; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Lenkwinkel " + (pg.f.steer !== undefined ? (Math.abs(pg.f.steer) < 0.5 ? "0°" : Math.abs(pg.f.steer).toFixed(0) + "° " + (pg.f.steer > 0 ? "L" : "R")) : "--") + " · Ego " + (pg.f.spd !== undefined ? pg.f.spd.toFixed(0) : "--") + " km/h" }
+            // Bottom row: Tempomat (SCC) & Spurhalte-Assistent side-by-side
+            Row {
+                width: rightCol.width; height: Math.max(210, rightCol.height - 262); spacing: 14
+                property real cw: Math.floor((width - 14) / 2)
+                Rectangle {
+                    width: parent.cw; height: parent.height; radius: 20; color: "#141923"
+                    border.color: pg.eng ? "#5BD17A" : "#24FFFFFF"; border.width: pg.eng ? 2 : 1
+                    Text { x: 20; y: 16; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "TEMPOMAT (SCC)" }
+                    Text { x: 20; y: 48; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 54
+                           text: (pg.f.vset > 0 && pg.f.vset < 255) ? (pg.f.vset + " km/h") : "--" }
+                    Text { x: 20; y: 118; color: pg.eng ? "#5BD17A" : "#8A97AA"; font.family: "HKMC_FONT_B"; font.pixelSize: 22
+                           text: pg.eng ? ["▲ BESCHLEUNIGT", "● HÄLT TEMPO", "▼ BREMST", "STANDBY"][(pg.f.phase || 0) & 3] : (pg.f.acc_main ? "BEREIT" : "AUS") }
+                    Text { x: 20; y: parent.height - 54; color: "#7B8798"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Abstandsstufe" }
+                    Row { x: 20; y: parent.height - 28; width: parent.width - 40; spacing: 10
+                        Repeater { model: 4
+                            Rectangle { width: Math.floor((parent.width - 30) / 4); height: 12; radius: 6; color: index < (pg.f.gap || 0) ? "#5BD17A" : "#262D3B" } } }
+                }
+                Rectangle {
+                    width: parent.cw; height: parent.height; radius: 20; color: "#141923"
+                    border.color: pg.f.lfa ? "#5BD17A" : "#24FFFFFF"; border.width: pg.f.lfa ? 2 : 1
+                    Column { x: 20; y: 16; width: parent.width - 40; spacing: 12
+                        Text { color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "SPURHALTE-ASSISTENT" }
+                        Text { width: parent.width; elide: Text.ElideRight; color: pg.f.lfa ? "#5BD17A" : "#CBD5E4"; font.family: "HKMC_FONT_B"; font.pixelSize: 28; text: pg.f.lfa ? "AKTIV" : "Bereit" }
+                        Text { width: parent.width; elide: Text.ElideRight; color: "#A3B0C2"; font.family: "HKMC_FONT_R"; font.pixelSize: 19; text: (pg.a.lfa_n || 0) + " Eingriffe · " + (pg.a.lfa_s || 0) + " s" }
+                        Text { width: parent.width; elide: Text.ElideRight; color: (pg.a.syswarn || pg.f.ldwl || pg.f.ldwr) ? "#F0B37A" : "#7B8798"; font.family: "HKMC_FONT_R"; font.pixelSize: 18
+                               text: ((pg.f.ldwl || pg.f.ldwr) ? ("⚠ SPURVERLASSEN " + (pg.f.ldwl ? "LINKS" : "RECHTS")) : ("System " + (pg.a.ldws !== undefined ? pg.a.ldws : "-") + " · Warnung " + (pg.a.syswarn || 0))) }
+                        Text { width: parent.width; elide: Text.ElideRight; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 18; text: "Lenkwinkel: " + (pg.f.steer !== undefined ? (Math.abs(pg.f.steer) < 0.5 ? "0°" : Math.abs(pg.f.steer).toFixed(0) + "° " + (pg.f.steer > 0 ? "L" : "R")) : "--") }
+                    }
                 }
             }
-        }
-        // ---- history ----
-        Rectangle {
-            x: 912; y: 0; width: parent.width - 912; height: parent.height; radius: 16; color: "#151922"; border.color: "#252A34"
-            Text { x: 16; y: 12; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 20; text: "History" }
-            Text { x: 110; y: 16; width: parent.width - 126; elide: Text.ElideRight; color: "#565B62"; font.family: "HKMC_FONT_R"; font.pixelSize: 14; text: (pg.a.ev ? pg.a.ev.length : 0) + " events · also in can_all.log" }
-            ListView {
-                id: histL
-                x: 16; y: 44; width: parent.width - 32; height: parent.height - 56; clip: true
-                model: pg.a.ev ? pg.a.ev.filter(function(e) { return e.indexOf("(inferred)") < 0 }) : []
-                delegate: Item { width: parent ? parent.width : 400; height: 30
-                    Rectangle { width: 6; height: 6; radius: 3; y: 10
-                                color: modelData.indexOf("WARN") >= 0 || modelData.indexOf("FAULT") >= 0 || modelData.indexOf("FCA") >= 0 || modelData.indexOf("departure") >= 0 ? "#F0A040"
-                                       : (modelData.indexOf("ENGAGED") >= 0 ? "#5BD17A" : "#565B62") }
-                    Text { x: 14; width: parent.width - 14; elide: Text.ElideRight; font.family: "HKMC_FONT_R"; font.pixelSize: 16; color: "#C9CDD2"; text: modelData } }
-            }
-            NdgScrollHint { flick: histL; bg: "#16181C"; moreText: "More" }
         }
     }
     NdgStatusFooter { x: 0; y: pg.height - 22; msg: (pg.hub ? pg.hub.status() : "") + (pg.fresh ? "" : "  ·  no ADAS data yet (can1 0x420/0x340)") + "  ·  cruise phase = inferred from SCC12" }
