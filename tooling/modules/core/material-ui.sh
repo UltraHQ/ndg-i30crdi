@@ -1710,12 +1710,30 @@ do_on() {
   if [ "$_aw_changed" = 1 ]; then
     reload_app AppAssistantWindow
   fi
+  # Ensure AppStandbyClock always picks up the Material 3 Welcome / Standby Clock QML even if it
+  # won the early boot race (waits until boot agreement is dismissed so boot confirm is never interrupted).
+  if [ ! -f /tmp/.ndg_sbc_reloaded ] && [ -d "$SBC_BASE" ]; then
+    : > /tmp/.ndg_sbc_reloaded
+    (
+      ensure_dbus || exit 0
+      _w=0
+      while [ $_w -lt 25 ]; do
+        _ag=$(dbus-send --session --print-reply --reply-timeout=1000 \
+          --dest=com.lge.hkmc.avn.appfunc.AppStandbyClock \
+          /com/lge/hkmc/avn/appfunc/standby \
+          com.lge.hkmc.avn.appfunc.appInterface.askCheckAgreementDisplay 2>/dev/null)
+        case "$_ag" in *"boolean true"*) sleep 1; _w=$((_w + 1)) ;; *) break ;; esac
+      done
+      reload_app AppStandbyClock
+    ) >/dev/null 2>&1 </dev/null &
+  fi
   echo "material-ui: ON (Material 3 Welcome Greeting, Standby Clock, System Popups & Right-Side Next-Track Card; Top Bar stock)" >>"$L"
 }
 
 do_off() {
   _pop_changed=0
   _aw_changed=0
+  _sbc_changed=0
   for _f in QVerticalButton.qml QHorizontalButton.qml PopupItem.qml; do
     unbind_one "$POP_BASE/$_f" && _pop_changed=1
   done
@@ -1729,13 +1747,17 @@ do_off() {
     unbind_one "$STT_BASE/$_stf"
   done
   for _sbf in components/QHMI_ToggleButton.qml components/QHMI_ProfileImage.qml Screen_AppStandbyClock_Digital.qml Screen_AppStandbyClock_Confirm_Profile.qml Screen_AppStandbyClock_Confirm.qml; do
-    unbind_one "$SBC_BASE/$_sbf"
+    unbind_one "$SBC_BASE/$_sbf" && _sbc_changed=1
   done
+  rm -f /tmp/.ndg_sbc_reloaded
   if [ "$_pop_changed" = 1 ]; then
     reload_app NotificationManager
   fi
   if [ "$_aw_changed" = 1 ]; then
     reload_app AppAssistantWindow
+  fi
+  if [ "$_sbc_changed" = 1 ]; then
+    reload_app AppStandbyClock
   fi
   echo "material-ui: OFF (stock System Popups, Standby Clock, Welcome Screen & Right-Side Media Card restored)" >>"$L"
 }
