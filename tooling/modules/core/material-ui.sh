@@ -1408,7 +1408,10 @@ Item {
     // Elevated Material 3 frosted dark card container
     Rectangle {
         anchors.fill: parent
-        anchors.margins: 18
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.topMargin: 14
+        anchors.bottomMargin: 8
         radius: 28
         color: "#C412161F"
         border.color: "#22FFFFFF"
@@ -1606,6 +1609,7 @@ Item {
         color: "#2B3240"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: -16
 
         Rectangle {
             id: progress_fill
