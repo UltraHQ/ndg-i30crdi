@@ -400,9 +400,11 @@ Item {
                     max: 100; fill: "#5BD17A"
                 }
                 NdgRow {
-                    label: "48 V Pack · Temperatur"
+                    label: "48 V Pack · Strom · Temp"
                     value: (pg.live && pg.live.bms_v !== undefined)
-                           ? (pg.f1(pg.live.bms_v, 2) + " V" + (pg.live.bms_temp !== undefined ? ("  ·  " + pg.f1(pg.live.bms_temp, 1) + " °C") : ""))
+                           ? (pg.f1(pg.live.bms_v, 2) + " V"
+                              + (pg.live.bms_curr_a !== undefined ? ("  ·  " + (pg.live.bms_curr_a > 0 ? "+" : "") + pg.f1(pg.live.bms_curr_a, 1) + " A") : "")
+                              + (pg.live.bms_temp !== undefined ? ("  ·  " + pg.f1(pg.live.bms_temp, 1) + " °C") : ""))
                            : "--"
                     src: "220200/04"
                 }

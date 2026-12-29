@@ -1055,7 +1055,7 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
      *   22 02 03: p[6..29] = 12x uint16 BE cell voltages in mV (3616..3631 mV)
      *   22 02 04: p[4..11] = 4x int16 BE cell temps * 0.1 °C (8.9 °C), p[24..25]*0.01 = SOH % */
     int bms_ok = 0; uint32_t bms_tx = 0;
-    double bms_soc = -1, bms_v = -1, bms_cmin = -1, bms_cmax = -1, bms_temp = -999, bms_soh = -1;
+    double bms_soc = -1, bms_v = -1, bms_cmin = -1, bms_cmax = -1, bms_temp = -999, bms_soh = -1, bms_curr_a = -9999;
     int bms_cdelta_mv = -1;
     {
         uint8_t bresp[128];
@@ -1097,17 +1097,29 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
                 }
             }
 
+            /* 22 02 04 (verified on-car via NTC voltage correlation):
+             *   p[4..11]  = 4x int16 BE 48V pack current * 0.1 A (+ = charge, - = discharge)
+             *   p[12..15] = 2x int16 BE 48V cell temps (max/min) * 0.1 °C
+             *   p[24..25] = uint16 BE SOH * 0.01 % */
             const uint8_t r204[3] = { 0x22, 0x02, 0x04 };
             bn = isotp_txrx(s, 0x7E4, 0x7EC, r204, 3, bresp, sizeof(bresp), 280);
             if (bn >= 29 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x04) {
                 const uint8_t *p = bresp + 3;
-                double tsum = 0; int tcnt = 0;
+                double asum = 0; int acnt = 0;
                 for (int k = 0; k < 4; k++) {
-                    int16_t tr = (int16_t)((p[4 + k * 2] << 8) | p[5 + k * 2]);
-                    double tc = tr * 0.1;
-                    if (tc >= -40.0 && tc <= 90.0) { tsum += tc; tcnt++; }
+                    int16_t ar = (int16_t)((p[4 + k * 2] << 8) | p[5 + k * 2]);
+                    double ca = ar * 0.1;
+                    if (ca >= -300.0 && ca <= 300.0) { asum += ca; acnt++; }
                 }
-                if (tcnt > 0) bms_temp = tsum / tcnt;
+                if (acnt > 0) bms_curr_a = asum / acnt;
+                int16_t t1 = (int16_t)((p[12] << 8) | p[13]);
+                int16_t t2 = (int16_t)((p[14] << 8) | p[15]);
+                double tc1 = t1 * 0.1, tc2 = t2 * 0.1;
+                if (tc1 >= -40.0 && tc1 <= 90.0 && tc2 >= -40.0 && tc2 <= 90.0) {
+                    bms_temp = (tc1 + tc2) * 0.5;
+                } else if (tc1 >= -40.0 && tc1 <= 90.0) {
+                    bms_temp = tc1;
+                }
                 double soh = ((uint16_t)((p[24] << 8) | p[25])) * 0.01;
                 if (soh >= 50.0 && soh <= 105.0) bms_soh = soh > 100.0 ? 100.0 : soh;
             }
@@ -1157,6 +1169,7 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
         if (bms_cmin >= 0) fprintf(f, ",\"bms_cmin\":%.3f,\"bms_cmax\":%.3f,\"bms_cdelta_mv\":%d",
                                    bms_cmin, bms_cmax, bms_cdelta_mv);
         if (bms_temp > -500) fprintf(f, ",\"bms_temp\":%.1f", bms_temp);
+        if (bms_curr_a > -9000) fprintf(f, ",\"bms_curr_a\":%.1f", bms_curr_a);
         if (bms_soh >= 0) fprintf(f, ",\"bms_soh\":%.1f", bms_soh);
     }
     fprintf(f, "}\n");

@@ -292,7 +292,7 @@ static const char NDG_WEB_INDEX_HTML[] =
 "$('uExhEgr').textContent=(L.exh_kgh!==undefined?f(L.exh_kgh,1)+' kg/h':'--')+' · '+(L.egr_pct!==undefined?f(L.egr_pct,0)+' %':'--');"
 "$('uBmsSoc').textContent=L.bms_soc!==undefined?(f(L.bms_soc,1)+' %'+(L.bms_soh!==undefined?' · SOH '+f(L.bms_soh,1)+' %':'')):'--';"
 "$('uBmsBar').style.width=(L.bms_soc!==undefined?Math.min(100,Math.max(0,L.bms_soc)):0)+'%';"
-"$('uBmsV').textContent=L.bms_v!==undefined?(f(L.bms_v,2)+' V'+(L.bms_temp!==undefined?' · '+f(L.bms_temp,1)+' °C':'')):'--';"
+"$('uBmsV').textContent=L.bms_v!==undefined?(f(L.bms_v,2)+' V'+(L.bms_curr_a!==undefined?' · '+(L.bms_curr_a>0?'+':'')+f(L.bms_curr_a,1)+' A':'')+(L.bms_temp!==undefined?' · '+f(L.bms_temp,1)+' °C':'')):'--';"
 "$('uBmsCell').textContent=L.bms_cmin!==undefined?(Number(L.bms_cmin).toFixed(3)+' / '+Number(L.bms_cmax).toFixed(3)+' V ('+L.bms_cdelta_mv+' mV)'):'--';"
 "$('uDct').textContent=L.dct_ok?(L.dct_k1+' °C / '+L.dct_k2+' °C'+(L.dct_tcu!==undefined?' · '+L.dct_tcu+' °C':'')):'--';"
 "$('uBoostRail').textContent=(L.boost_act!==undefined?(f(L.boost_act,2)+'/'+f(L.boost_cmd,2)+' bar'):'--')+' · '+(L.rail_bar!==undefined?Math.round(L.rail_bar)+' bar':'--');"
