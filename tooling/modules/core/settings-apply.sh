@@ -148,6 +148,10 @@ fi
 if [ -f "$NDG_MODS/core/material-cam.sh" ]; then
   if [ "$(get MATERIAL_CAM)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-cam.sh" off; else L="$L" sh "$NDG_MODS/core/material-cam.sh" on; fi
 fi
+# MATERIAL_UI: Material 3 System UI Overhaul (Welcome greeting, Popups, Statusbar, Standby Clock & Side Panel)
+if [ -f "$NDG_MODS/core/material-ui.sh" ]; then
+  if [ "$(get MATERIAL_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-ui.sh" off; else L="$L" sh "$NDG_MODS/core/material-ui.sh" on; fi
+fi
 # WEB_UI: Mobile Material 3 Web Interface on Wireless AA Wi-Fi (http://10.10.0.1:8080)
 if [ -f "$NDG_MODS/core/web-ui.sh" ]; then
   if [ "$(get WEB_UI)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/web-ui.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/web-ui.sh" on; fi

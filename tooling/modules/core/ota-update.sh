@@ -53,7 +53,7 @@ if [ ! -s "$SRC/payload.sh" ] || [ ! -s "$SRC/ndg_runner.sh" ] || [ ! -d "$SRC/m
   cleanup; exit 1
 fi
 
-NEWVER=$(sed -n 's/^ver=//p' "$SRC/ndg-build.conf" 2>/dev/null | head -n 1)
+NEWVER=$(sed -n 's/^NDG_VER=//p; s/^ver=//p' "$SRC/ndg-build.conf" 2>/dev/null | head -n 1)
 [ -n "$NEWVER" ] || NEWVER="neu"
 
 set_stat "installing" "Kopiere $NEWVER auf USB-Stick (Einstellungen bleiben erhalten)..."
@@ -69,16 +69,28 @@ for _dir in bin modules homescreen-pages payloads; do
 done
 sync
 
-# Refresh RAM hub pages & modules immediately so UI/diag updates take effect right away
+# Refresh RAM hub pages & RAM runtime (/tmp/.ndg_rt) immediately so UI/diag/Material updates take effect right away
 if [ -d /tmp/.ndg_hs ] && [ -d "$USB_ROOT/homescreen-pages" ]; then
   for _f in "$USB_ROOT"/homescreen-pages/Ndg*.qml "$USB_ROOT"/homescreen-pages/*.js "$USB_ROOT"/homescreen-pages/*.json; do
     [ -f "$_f" ] && cp -f "$_f" /tmp/.ndg_hs/ 2>/dev/null
   done
 fi
-if [ -d /tmp/.ndg_code ] && [ "/tmp/.ndg_code" != "$USB_ROOT" ]; then
-  cp -rf "$USB_ROOT/bin/." /tmp/.ndg_code/bin/ 2>/dev/null || true
-  cp -rf "$USB_ROOT/modules/." /tmp/.ndg_code/modules/ 2>/dev/null || true
-fi
+for _rt in /tmp/.ndg_rt /tmp/.ndg_code; do
+  if [ -d "$_rt" ] && [ "$_rt" != "$USB_ROOT" ]; then
+    cp -rf "$USB_ROOT/bin/." "$_rt/bin/" 2>/dev/null || true
+    cp -rf "$USB_ROOT/modules/." "$_rt/modules/" 2>/dev/null || true
+    cp -rf "$USB_ROOT/homescreen-pages/." "$_rt/homescreen-pages/" 2>/dev/null || true
+    for _c in ndg-build.conf ndg-settings.default.conf ndg-support.conf; do
+      [ -f "$USB_ROOT/$_c" ] && cp -f "$USB_ROOT/$_c" "$_rt/$_c" 2>/dev/null || true
+    done
+  fi
+done
+
+# Apply updated Material OSD / System UI modules live in background if enabled
+(
+  [ -f "$USB_ROOT/modules/core/material-vol.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-vol.sh" apply
+  [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
+) >/dev/null 2>&1 &
 
 cleanup
 set_stat "done" "Update auf $NEWVER erfolgreich auf USB installiert! (QML live aktualisiert; voller Neustart bei naechster Zuendung)"

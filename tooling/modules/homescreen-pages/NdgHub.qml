@@ -220,7 +220,7 @@ Item {
     }
 
     // leave the top status bar (y < 90) to the vendor; swallow touches below it
-    Rectangle { x: 0; y: 90; width: parent.width; height: parent.height - 90; color: "#0B0B0D" }
+    Rectangle { x: 0; y: 90; width: parent.width; height: parent.height - 90; color: "#0B0E14" }
     MouseArea { x: 0; y: 90; width: parent.width; height: parent.height - 90 }
 
     // ---- sidebar: grouped + scrollable; Close pinned below. Entries = ndg_nav.json pages whose module is in this build and
@@ -242,21 +242,21 @@ Item {
         id: navF; x: 24; y: 96; width: 300; height: parent.height - 96 - 62 - (hub.buildName !== "" ? 24 : 0); clip: true
         contentWidth: width; contentHeight: nav.height; boundsBehavior: Flickable.StopAtBounds
         Column {
-            id: nav; width: 300; spacing: 4
+            id: nav; width: 300; spacing: 5
             Repeater {
                 model: hub.navShown
                 Item {
                     width: 300; height: modelData.h ? 30 : 46
-                    Text { visible: !!modelData.h; x: 6; y: 10; color: "#5BD17A"; opacity: 0.8; font.family: "HKMC_FONT_B"; font.pixelSize: 14; font.letterSpacing: 2; text: modelData.h || "" }
+                    Text { visible: !!modelData.h; x: 10; y: 10; color: "#64B5F6"; opacity: 0.9; font.family: "HKMC_FONT_B"; font.pixelSize: 13; font.letterSpacing: 2; text: modelData.h || "" }
                     Rectangle {
-                        visible: !modelData.h; anchors.fill: parent; radius: 10
-                        color: hub.page === modelData.p ? "#1F3626" : (navMa.pressed ? "#26282D" : "#16171B")
-                        border.color: hub.page === modelData.p ? "#5BD17A" : "#26282D"; border.width: hub.page === modelData.p ? 2 : 1
-                        Rectangle { visible: hub.page === modelData.p; x: 0; y: 10; width: 4; height: parent.height - 20; radius: 2; color: "#5BD17A" }
-                        Text { anchors.verticalCenter: parent.verticalCenter; x: 20; color: hub.page === modelData.p ? "#FFFFFF" : "#D7DADD"
-                               font.family: hub.page === modelData.p ? "HKMC_FONT_B" : "HKMC_FONT_R"; font.pixelSize: 22; text: modelData.t || "" }
+                        visible: !modelData.h; anchors.fill: parent; radius: 23
+                        color: hub.page === modelData.p ? "#1E3A5F" : (navMa.pressed ? "#202838" : "#121722")
+                        border.color: hub.page === modelData.p ? "#64B5F6" : "#1FFFFFFF"; border.width: hub.page === modelData.p ? 2 : 1
+                        Behavior on color { ColorAnimation { duration: 110 } }
+                        Text { anchors.verticalCenter: parent.verticalCenter; x: 22; color: hub.page === modelData.p ? "#FFFFFF" : "#CBD5E4"
+                               font.family: hub.page === modelData.p ? "HKMC_FONT_B" : "HKMC_FONT_R"; font.pixelSize: 21; text: modelData.t || "" }
                         Text { property string tr: modelData.h ? "ok" : (hub.isUnt(modelData.m) && hub.tier(modelData.m) !== "no" ? "try" : hub.tier(modelData.m))   // untested = 1 (untmods): tagged on every car
-                               visible: tr === "try" || tr === "no" || tr === "theory"; anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; anchors.rightMargin: 12
+                               visible: tr === "try" || tr === "no" || tr === "theory"; anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; anchors.rightMargin: 14
                                color: tr === "no" ? "#8A8F96" : (tr === "theory" ? "#E07A5F" : "#D9A441"); font.family: "HKMC_FONT_R"; font.pixelSize: 14
                                text: tr === "no" ? "locked" : (tr === "theory" ? "theory" : "untested") }
                         MouseArea { id: navMa; anchors.fill: parent; onClicked: { hub.page = modelData.p; hub.navMsg = "" } }
@@ -267,13 +267,13 @@ Item {
     }
     // scroll hint when more entries are below/above
     Rectangle { x: 24; y: navF.y + navF.height - 18; width: 300; height: 18; visible: navF.contentY + navF.height < navF.contentHeight - 4
-                gradient: Gradient { GradientStop { position: 0; color: "#000B0B0D" } GradientStop { position: 1; color: "#FF0B0B0D" } } }
-    Text { visible: hub.buildName !== ""; x: 30; y: parent.height - 80; color: "#5C6168"; font.family: "HKMC_FONT_R"; font.pixelSize: 15
+                gradient: Gradient { GradientStop { position: 0; color: "#000B0E14" } GradientStop { position: 1; color: "#FF0B0E14" } } }
+    Text { visible: hub.buildName !== ""; x: 32; y: parent.height - 80; color: "#5E6B7E"; font.family: "HKMC_FONT_R"; font.pixelSize: 15
            text: hub.buildName + (hub.bj && hub.bj.ver ? "  ·  " + hub.bj.ver : "") }
     Rectangle {
-        x: 24; y: parent.height - 56; width: 300; height: 46; radius: 10; color: closeMa.pressed ? "#3A1E1E" : "#21161A"
-        border.color: "#6E3A36"; border.width: 1
-        Text { anchors.verticalCenter: parent.verticalCenter; x: 20; color: "#F0B0A8"; font.family: "HKMC_FONT_R"; font.pixelSize: 22; text: "◀  Close" }
+        x: 24; y: parent.height - 56; width: 300; height: 46; radius: 23; color: closeMa.pressed ? "#472125" : "#25161B"
+        border.color: "#7A3E42"; border.width: 1
+        Text { anchors.verticalCenter: parent.verticalCenter; x: 22; color: "#F6B8B0"; font.family: "HKMC_FONT_B"; font.pixelSize: 21; text: "◀  Schließen" }
         MouseArea { id: closeMa; anchors.fill: parent; onClicked: hub.closeRequested() }
     }
 

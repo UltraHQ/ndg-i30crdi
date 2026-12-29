@@ -12,9 +12,10 @@ Row {
         model: tr.tabs
         Rectangle {
             width: Math.max(tr.pillW, tl.width + 40); height: 44; radius: 22
-            color: tr.current === index ? "#2F3238" : (tma.pressed ? "#26282D" : "#1B1C20")
-            border.color: tr.current === index ? "#C9CDD2" : "#33363C"; border.width: tr.current === index ? 2 : 1
-            Text { id: tl; anchors.centerIn: parent; text: modelData; color: tr.current === index ? "#FFFFFF" : "#B5BAC0"
+            color: tr.current === index ? "#23426E" : (tma.pressed ? "#222B3A" : "#151A24")
+            border.color: tr.current === index ? "#64B5F6" : "#29FFFFFF"; border.width: tr.current === index ? 2 : 1
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Text { id: tl; anchors.centerIn: parent; text: modelData; color: tr.current === index ? "#FFFFFF" : "#A8B5C8"
                    font.family: tr.current === index ? "HKMC_FONT_B" : "HKMC_FONT_R"; font.pixelSize: 20 }
             MouseArea { id: tma; anchors.fill: parent; onClicked: tr.picked(index) }
         }

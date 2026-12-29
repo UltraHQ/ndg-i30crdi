@@ -494,26 +494,398 @@ Item {
     Component.onCompleted: showAnim.start()
 }
 EOF
+
+  # Centered Material 3 Toast / Alert Pill (used for osdGeneral.qml & osdAlert.qml)
+  cat > "$D/osdGeneralToast.qml" <<'EOF'
+import QtQuick 2.0
+import AppStatusbar_Enum 1.0
+import "component"
+
+Item {
+    id: root
+    x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
+
+    property int priority: AppOSDEngine.getPriority()
+    property string rawB: AppOSDEngine.getStringB()
+    property string msgStr: {
+        var s = rawB + AppOSDEngine.language
+        if (s === "Auto defog system On") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AUTO_DEFOG_ON_OSD")
+        if (s === "Auto defog system Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AUTO_DEFOG_OFF_OSD")
+        if (s === "Smart ventilation On") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_SMART_VENTILATION_ON_OSD")
+        if (s === "Smart ventilation Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_SMART_VENTILATION_OFF_OSD")
+        if (s === "Air clean system On") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AIR_CLEAN_ON_OSD")
+        if (s === "Air clean system Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AIR_CLEAN_OFF_OSD")
+        return qsTr(rawB) + AppOSDEngine.language
+    }
+    property bool isWarn: priority === 1 || priority === 2
+    property int maxPillW: DEVICE_WIDTH === 1920 ? 1160 : 900
+    property int pillW: Math.min(maxPillW, Math.max(360, msgTxt.implicitWidth + (icon.visible ? 102 : 64)))
+
+    function getThemeIcon() {
+        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
+        return AppOSDEngine.OSDIconFile(AppOSDEngine.getInfo())
+    }
+
+    Item {
+        id: wrap
+        anchors.fill: parent
+        y: -14; opacity: 0.0
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            color: "#55000000"
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 10; width: root.pillW; height: 64; radius: 32
+            color: "#EB15181E"
+            border.color: root.isWarn ? "#77F06A5B" : "#34FFFFFF"
+            border.width: 1
+
+            Rectangle {
+                id: iconChip
+                visible: icon.visible
+                anchors.left: parent.left; anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 42; height: 42; radius: 21
+                color: root.isWarn ? "#33F06A5B" : "#2264B5F6"
+
+                QThemeImage {
+                    id: icon
+                    anchors.centerIn: parent
+                    width: 26; height: 26
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    themeSource: root.getThemeIcon()
+                    visible: source != ""
+                }
+            }
+
+            Text {
+                id: msgTxt
+                anchors.left: iconChip.visible ? iconChip.right : parent.left
+                anchors.leftMargin: iconChip.visible ? 14 : 26
+                anchors.right: parent.right; anchors.rightMargin: 26
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: iconChip.visible ? Text.AlignLeft : Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                font.family: "FONT_BOLD"
+                font.pixelSize: lineCount > 1 ? 21 : 25
+                color: root.priority === 1 ? "#FF8A7A" : "#F4F7FA"
+                textFormat: Text.PlainText
+                text: root.msgStr
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
+    }
+    Component.onCompleted: showAnim.start()
+}
+EOF
+
+  # Material 3 Radio / DAB & 2-Line Source+Message Pill (osdGeneralDAB.qml & osdGeneral_2_line.qml)
+  cat > "$D/osdGeneralSourceLine.qml" <<'EOF'
+import QtQuick 2.0
+import AppStatusbar_Enum 1.0
+import "component"
+
+Item {
+    id: root
+    x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
+
+    property int priority: AppOSDEngine.getPriority()
+    property string srcStr: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
+    property string bodyStr: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
+    property bool isFocusEvt: AppOSDEngine.getEvent() === 41
+    property int pillW: DEVICE_WIDTH === 1920 ? 1140 : 880
+
+    function getIcon(index) {
+        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
+        return AppOSDEngine.OSDIconFile(index)
+    }
+
+    Item {
+        id: wrap
+        anchors.fill: parent
+        y: -14; opacity: 0.0
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            color: "#55000000"
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 10; width: root.pillW; height: 64; radius: 32
+            color: "#EB15181E"
+            border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
+            border.width: 1
+
+            Rectangle {
+                id: srcChip
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: 40; radius: 20
+                width: Math.min(DEVICE_WIDTH === 1920 ? 270 : 210, Math.max(96, srcLabel.implicitWidth + (infoIcon.visible ? 44 : 28)))
+                color: root.priority === 1 ? "#38F06A5B" : "#2264B5F6"
+                border.color: root.priority === 1 ? "#55F06A5B" : "#4464B5F6"
+                border.width: 1
+
+                QThemeImage {
+                    id: infoIcon
+                    anchors.left: parent.left; anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24; height: 24
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    themeSource: root.getIcon(AppOSDEngine.getInfo())
+                    visible: source != ""
+                }
+
+                Text {
+                    id: srcLabel
+                    anchors.left: infoIcon.visible ? infoIcon.right : parent.left
+                    anchors.leftMargin: infoIcon.visible ? 8 : 14
+                    anchors.right: parent.right; anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    font.family: "FONT_BOLD"
+                    font.pixelSize: 20
+                    color: root.priority === 1 ? "#F06A5B" : "#90CAF9"
+                    textFormat: Text.PlainText
+                    text: root.srcStr
+                }
+            }
+
+            QThemeImage {
+                id: rightIcon
+                anchors.right: parent.right; anchors.rightMargin: 20
+                anchors.verticalCenter: parent.verticalCenter
+                width: visible ? 28 : 0; height: 28
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                themeSource: AppOSDEngine.OSDIconFile(AppOSDEngine.getIcon1())
+                visible: source != ""
+            }
+
+            Text {
+                anchors.left: srcChip.right; anchors.leftMargin: 18
+                anchors.right: rightIcon.visible ? rightIcon.left : parent.right
+                anchors.rightMargin: rightIcon.visible ? 14 : 24
+                anchors.verticalCenter: parent.verticalCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                font.family: ConstantModel.CubeR
+                font.pixelSize: lineCount > 1 ? 20 : 25
+                font.bold: true
+                color: root.isFocusEvt ? "#64B5F6" : "#F4F7FA"
+                textFormat: Text.PlainText
+                text: root.bodyStr
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
+    }
+    Component.onCompleted: showAnim.start()
+}
+EOF
+
+  # Material 3 Centered Dual-String Pill (osdGeneralCenter.qml)
+  cat > "$D/osdGeneralCenter.qml" <<'EOF'
+import QtQuick 2.0
+import AppStatusbar_Enum 1.0
+import "component"
+
+Item {
+    id: root
+    x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
+    property int priority: AppOSDEngine.getPriority()
+    property string strB: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
+    property string strC: qsTr(AppOSDEngine.getStringC()) + AppOSDEngine.language
+    property int maxPillW: DEVICE_WIDTH === 1920 ? 1160 : 900
+    property int pillW: Math.min(maxPillW, Math.max(360, cRow.width + 56))
+
+    function getThemeIcon() {
+        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
+        return AppOSDEngine.OSDIconFile(AppOSDEngine.getInfo())
+    }
+
+    Item {
+        id: wrap
+        anchors.fill: parent
+        y: -14; opacity: 0.0
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            color: "#55000000"
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 10; width: root.pillW; height: 64; radius: 32
+            color: "#EB15181E"
+            border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
+            border.width: 1
+
+            Row {
+                id: cRow
+                anchors.centerIn: parent
+                spacing: 14
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.family: "FONT_BOLD"; font.pixelSize: 24
+                    color: root.priority === 1 ? "#FF8A7A" : "#F4F7FA"
+                    textFormat: Text.PlainText; text: root.strB
+                }
+                QThemeImage {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 26; height: 26; fillMode: Image.PreserveAspectFit; smooth: true
+                    themeSource: root.getThemeIcon()
+                    visible: source != ""
+                }
+                Text {
+                    visible: root.strC !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.family: "FONT_BOLD"; font.pixelSize: 24
+                    color: "#90CAF9"
+                    textFormat: Text.PlainText; text: root.strC
+                }
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
+    }
+    Component.onCompleted: showAnim.start()
+}
+EOF
+
+  # Material 3 Audio Off Pill (osdAVOff.qml)
+  cat > "$D/osdAVOff.qml" <<'EOF'
+import QtQuick 2.0
+import AppStatusbar_Enum 1.0
+import "component"
+
+Item {
+    id: root
+    x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
+    property int priority: AppOSDEngine.getPriority()
+    property bool hasPrev: AppOSDEngine.isPreviousAudioSourceAvOff
+    property string strA: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
+    property string strB: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
+    property int pillW: hasPrev ? (DEVICE_WIDTH === 1920 ? 960 : 760) : Math.min(820, Math.max(320, singleTxt.implicitWidth + 64))
+
+    Item {
+        id: wrap
+        anchors.fill: parent
+        y: -14; opacity: 0.0
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            color: "#55000000"
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 10; width: root.pillW; height: 64; radius: 32
+            color: "#EB15181E"
+            border.color: "#34FFFFFF"
+            border.width: 1
+
+            Rectangle {
+                id: chipA
+                visible: root.hasPrev
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: 40; radius: 20
+                width: visible ? Math.min(240, Math.max(96, chipATxt.implicitWidth + 28)) : 0
+                color: "#26F06A5B"
+                border.color: "#4AF06A5B"; border.width: 1
+                Text {
+                    id: chipATxt
+                    anchors.centerIn: parent
+                    font.family: "FONT_BOLD"; font.pixelSize: 20
+                    color: "#FF9E92"; textFormat: Text.PlainText; text: root.strA
+                }
+            }
+
+            Text {
+                visible: root.hasPrev
+                anchors.left: chipA.right; anchors.leftMargin: 18
+                anchors.right: parent.right; anchors.rightMargin: 24
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideRight; font.family: ConstantModel.CubeR; font.pixelSize: 24; font.bold: true
+                color: "#F4F7FA"; textFormat: Text.PlainText; text: root.strB
+            }
+
+            Text {
+                id: singleTxt
+                visible: !root.hasPrev
+                anchors.centerIn: parent
+                width: parent.width - 48
+                horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                font.family: "FONT_BOLD"; font.pixelSize: 25
+                color: "#F4F7FA"; textFormat: Text.PlainText; text: root.strA
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
+    }
+    Component.onCompleted: showAnim.start()
+}
+EOF
 }
 
 do_on() {
   [ -d "$BASE" ] || { echo "material-vol: $BASE not found (non-new2.0 GUI), skipping" >>"$L"; return 0; }
   write_qml
   _changed=0
-  for _f in mainVolume.qml osdVolume.qml; do
-    _t="$BASE/$_f"
-    [ -f "$_t" ] || continue
+  for _pair in \
+    "mainVolume.qml:mainVolume.qml" \
+    "osdVolume.qml:osdVolume.qml" \
+    "osdGeneralMedia.qml:osdGeneralMedia_A.qml" \
+    "osdGeneralMedia.qml:osdGeneralMedia_B.qml" \
+    "osdGeneralMedia.qml:osdGeneralMedia_Usb.qml" \
+    "osdGeneralToast.qml:osdGeneral.qml" \
+    "osdGeneralToast.qml:osdAlert.qml" \
+    "osdGeneralSourceLine.qml:osdGeneralDAB.qml" \
+    "osdGeneralSourceLine.qml:osdGeneral_2_line.qml" \
+    "osdGeneralCenter.qml:osdGeneralCenter.qml" \
+    "osdAVOff.qml:osdAVOff.qml"
+  do
+    _src="$D/${_pair%%:*}"
+    _t="$BASE/${_pair#*:}"
+    [ -s "$_src" ] && [ -f "$_t" ] || continue
     if is_mnt "$_t"; then continue; fi
-    if mount --bind "$D/$_f" "$_t" 2>>"$L"; then
-      echo "$_t" >> "$MSTATE"
-      _changed=1
-    fi
-  done
-  for _f in osdGeneralMedia_A.qml osdGeneralMedia_B.qml osdGeneralMedia_Usb.qml; do
-    _t="$BASE/$_f"
-    [ -f "$_t" ] || continue
-    if is_mnt "$_t"; then continue; fi
-    if mount --bind "$D/osdGeneralMedia.qml" "$_t" 2>>"$L"; then
+    if mount --bind "$_src" "$_t" 2>>"$L"; then
       echo "$_t" >> "$MSTATE"
       _changed=1
     fi
@@ -521,12 +893,12 @@ do_on() {
   if [ "$_changed" = 1 ]; then
     restart_osd
   fi
-  echo "material-vol: ON (Material 3 volume & media pills bound on $BASE)" >>"$L"
+  echo "material-vol: ON (Material 3 volume, media, radio/DAB, alert & general OSD pills bound on $BASE)" >>"$L"
 }
 
 do_off() {
   _changed=0
-  for _f in mainVolume.qml osdVolume.qml osdGeneralMedia_A.qml osdGeneralMedia_B.qml osdGeneralMedia_Usb.qml; do
+  for _f in mainVolume.qml osdVolume.qml osdGeneralMedia_A.qml osdGeneralMedia_B.qml osdGeneralMedia_Usb.qml osdGeneral.qml osdAlert.qml osdGeneralDAB.qml osdGeneral_2_line.qml osdGeneralCenter.qml osdAVOff.qml; do
     _t="$BASE/$_f"
     if is_mnt "$_t"; then
       umount "$_t" 2>>"$L" || umount -l "$_t" 2>>"$L"
@@ -536,7 +908,7 @@ do_off() {
   if [ "$_changed" = 1 ]; then
     restart_osd
   fi
-  echo "material-vol: OFF (stock volume & media OSD restored)" >>"$L"
+  echo "material-vol: OFF (stock volume & general OSDs restored)" >>"$L"
 }
 
 case "${1:-apply}" in
