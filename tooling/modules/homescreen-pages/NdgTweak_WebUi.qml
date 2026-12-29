@@ -9,6 +9,7 @@ NdgCard {
     property var hub: null
     property string apSsid: ""
     property string apPsk: ""
+    property string webStat: ""
     property bool webUp: false
     width: pg ? pg.cw : 1000; height: 215; title: "Phone Web Interface"; note: "http://10.10.0.1:8080 · RAM-only"
     help: "Runs a RAM-only Material 3 web app on 10.10.0.1:8080 (firewall locked to 10.10.0.0/24). Because Android isolates Wireless-AA Wi-Fi from Chrome, connect once to the normal Wi-Fi entry using the SSID & password shown below and choose 'Stay connected' (no internet)."
@@ -26,12 +27,15 @@ NdgCard {
     function refreshInfo() {
         readTxt("/run/ndg_projection_ap/ssid", function(s) { cc.apSsid = s })
         readTxt("/run/ndg_projection_ap/psk", function(s) { cc.apPsk = s })
-        readTxt("/tmp/.ndg_web.pid", function(s) { cc.webUp = s !== "" })
+        readTxt("/tmp/.ndg_web_status", function(s) {
+            cc.webStat = s
+            cc.webUp = s.indexOf("alive=1") >= 0 && s.indexOf("listen=1") >= 0
+        })
     }
     Timer { interval: 3000; running: cc.visible; repeat: true; triggeredOnStart: true; onTriggered: cc.refreshInfo() }
 
-    Text { x: 0; y: 0; width: parent.width - 100; elide: Text.ElideRight; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 21
-           text: (cc.webUp ? "● Aktiv: " : "○ Gestoppt: ") + "http://10.10.0.1:8080" }
+    Text { x: 0; y: 0; width: parent.width - 100; elide: Text.ElideRight; color: cc.webUp ? "#7CE09B" : "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 21
+           text: (cc.webUp ? "● Aktiv: " : "○ Status: ") + "http://10.10.0.1:8080" + (cc.webStat !== "" && !cc.webUp ? (" (" + cc.webStat + ")") : "") }
     NdgToggle { x: parent.width - 86; y: -8; on: cc.pg ? cc.pg.setting("WEB_UI", 1) === 1 : true; onToggled: if (cc.pg) cc.pg.pick("WEB_UI", on ? 0 : 1) }
 
     Rectangle {
