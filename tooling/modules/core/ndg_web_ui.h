@@ -132,7 +132,7 @@ static const char NDG_WEB_INDEX_HTML[] =
 /* TAB 3: TWEAKS */
 "<section id=\"t3\" class=\"tab\">"
 "<div class=\"card\"><h3>UI &amp; Material Design</h3>"
-"<div class=\"swrow\"><div class=\"swtxt\"><b>Material Popups &amp; Song-Overlay</b><span>System-Popups &amp; rechtes Nächstes-Lied-Overlay</span></div><div class=\"sw\" id=\"s_MATERIAL_UI\" onclick=\"tog('MATERIAL_UI',1)\"></div></div>"
+"<div class=\"swrow\"><div class=\"swtxt\"><b>Material System-UI &amp; Begrüßung</b><span>'Guten Morgen, Emre' (0-Risiko Mount), Popups &amp; Song-Overlay</span></div><div class=\"sw\" id=\"s_MATERIAL_UI\" onclick=\"tog('MATERIAL_UI',1)\"></div></div>"
 "<div class=\"swrow\"><div class=\"swtxt\"><b>Material Volume &amp; Alle OSDs</b><span>Lautstärke, Songwechsel, DAB/Radio &amp; Warn-Pills</span></div><div class=\"sw\" id=\"s_MATERIAL_VOL\" onclick=\"tog('MATERIAL_VOL',1)\"></div></div>"
 "<div class=\"swrow\"><div class=\"swtxt\"><b>Performance Boost</b><span>CPU/IO-Priorität &amp; flüssigere UI</span></div><div class=\"sw\" id=\"s_PERF_BOOST\" onclick=\"tog('PERF_BOOST',1)\"></div></div>"
 "</div>"

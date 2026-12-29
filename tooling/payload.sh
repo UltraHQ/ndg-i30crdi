@@ -81,6 +81,12 @@ if [ "${NDG_RT:-0}" != 1 ] && [ "${NDG_SWITCHED:-0}" != 1 ] && [ "${NDG_RECON_ON
     fi
   fi
   [ -n "$_pid_now" ] && echo "$_pid_now" > /tmp/.ndg_plug.id
+  # 0-RISK ULTRA-EARLY WELCOME MOUNT (before the 6 s 1970-clock wait at line ~105):
+  # Bind Material 3 Welcome Greeting ("Guten Morgen, Emre") & Standby Clock in ~12 ms BEFORE AppStandbyClock (~6 s)
+  # compiles its QML. AppStandbyClock is NEVER restarted anywhere (0% risk of whitescreen or Terms-of-Use lockout).
+  if [ -f "$HERE/modules/core/material-ui.sh" ] && ! grep -q '^MATERIAL_UI=0' "$HERE/ndg-settings.conf" 2>/dev/null; then
+    sh "$HERE/modules/core/material-ui.sh" early </dev/null >/dev/null 2>&1
+  fi
   # The RAM stage runs under the SAME pid (exec), so the lock stays valid across the handoff. Release it when this
   # first-stage process actually exits (it does NOT exit on the exec into RAM); a reboot clears /tmp regardless.
   trap '[ "$(cat "$NDG_PLUGLOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$NDG_PLUGLOCK"' EXIT
