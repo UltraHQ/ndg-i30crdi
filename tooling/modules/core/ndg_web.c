@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <utime.h>
 
@@ -316,6 +318,123 @@ static void handle_upload(int cfd, const char *hdr, const char *body_start, size
     send_resp(cfd, "200 OK", "application/json", resp, (size_t)rn);
 }
 
+static size_t json_escape(const char *src, size_t slen, char *dst, size_t dcap) {
+    size_t j = 0;
+    for (size_t i = 0; i < slen && j + 6 < dcap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') { dst[j++] = '\\'; dst[j++] = (char)c; }
+        else if (c == '\n') { dst[j++] = '\\'; dst[j++] = 'n'; }
+        else if (c == '\r') { dst[j++] = '\\'; dst[j++] = 'r'; }
+        else if (c == '\t') { dst[j++] = '\\'; dst[j++] = 't'; }
+        else if (c < 0x20) { j += (size_t)snprintf(dst + j, dcap - j, "\\u%04x", c); }
+        else { dst[j++] = (char)c; }
+    }
+    dst[j] = '\0';
+    return j;
+}
+
+static void handle_exec(int cfd, const char *hdr, const char *body_start, size_t body_have) {
+    long clen = -1;
+    const char *p = hdr;
+    while (p && *p) {
+        if (strncasecmp(p, "Content-Length:", 15) == 0) { clen = strtol(p + 15, NULL, 10); break; }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    if (clen <= 0 || clen > 8192) {
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"Snippet leer oder >8KB\"}", 39);
+        return;
+    }
+
+    char cmd[8193];
+    size_t got = 0;
+    if (body_have > 0) {
+        size_t cp = body_have > (size_t)clen ? (size_t)clen : body_have;
+        memcpy(cmd, body_start, cp);
+        got = cp;
+    }
+    while (got < (size_t)clen) {
+        ssize_t n = read(cfd, cmd + got, (size_t)clen - got);
+        if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
+        got += (size_t)n;
+    }
+    cmd[got] = '\0';
+
+    int sfd = open("/tmp/.ndg_exec.sh", O_WRONLY | O_CREAT | O_TRUNC, 0700);
+    if (sfd < 0) {
+        send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"write script failed\"}", 36);
+        return;
+    }
+    write_all(sfd, cmd, got);
+    write_all(sfd, "\n", 1);
+    close(sfd);
+
+    int pfd[2];
+    if (pipe(pfd) < 0) {
+        send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"pipe failed\"}", 28);
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"fork failed\"}", 28);
+        return;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execl("/bin/sh", "sh", "/tmp/.ndg_exec.sh", (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+
+    size_t out_cap = 32768;
+    char *raw = (char *)malloc(out_cap);
+    size_t out_len = 0;
+    int timed_out = 0;
+    struct timeval tv_start, tv_now;
+    gettimeofday(&tv_start, NULL);
+    const int limit_ms = 18000;
+
+    if (raw) {
+        while (out_len < out_cap - 1) {
+            gettimeofday(&tv_now, NULL);
+            int el = (int)((tv_now.tv_sec - tv_start.tv_sec) * 1000 + (tv_now.tv_usec - tv_start.tv_usec) / 1000);
+            int rem = limit_ms - el;
+            if (rem <= 0) { timed_out = 1; break; }
+            struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
+            int pr = poll(&pf, 1, rem > 500 ? 500 : rem);
+            if (pr > 0) {
+                ssize_t n = read(pfd[0], raw + out_len, out_cap - 1 - out_len);
+                if (n <= 0) break;
+                out_len += (size_t)n;
+            } else if (pr < 0 && errno != EINTR) {
+                break;
+            }
+        }
+    }
+    close(pfd[0]);
+    if (timed_out) kill(-pid, SIGKILL);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    int rc = WIFEXITED(st) ? WEXITSTATUS(st) : (timed_out ? 124 : 1);
+
+    size_t jcap = out_len * 6 + 128;
+    char *jbuf = (char *)malloc(jcap);
+    if (jbuf) {
+        int h = snprintf(jbuf, jcap, "{\"ok\":1,\"rc\":%d,\"timeout\":%d,\"out\":\"", rc, timed_out);
+        size_t pos = (h > 0) ? (size_t)h : 0;
+        if (raw) pos += json_escape(raw, out_len, jbuf + pos, jcap - pos - 4);
+        pos += (size_t)snprintf(jbuf + pos, jcap - pos, "\"}");
+        send_resp(cfd, "200 OK", "application/json", jbuf, pos);
+        free(jbuf);
+    }
+    free(raw);
+}
+
 static void handle_client(int cfd) {
     struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
     setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -347,6 +466,12 @@ static void handle_client(int cfd) {
         const char *bstart = hend ? (hend + 4) : (req + got);
         size_t bhave = hend ? (got - (size_t)(bstart - req)) : 0;
         handle_upload(cfd, req, bstart, bhave);
+        return;
+    }
+    if (strcmp(target, "/api/exec") == 0 && strcmp(method, "POST") == 0) {
+        const char *bstart = hend ? (hend + 4) : (req + got);
+        size_t bhave = hend ? (got - (size_t)(bstart - req)) : 0;
+        handle_exec(cfd, req, bstart, bhave);
         return;
     }
 
