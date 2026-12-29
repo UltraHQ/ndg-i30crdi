@@ -86,8 +86,17 @@ for _rt in /tmp/.ndg_rt /tmp/.ndg_code; do
   fi
 done
 
-# Apply updated Material OSD / System UI modules live in background if enabled
+# Unmount any retired instant-ui / camera binds from earlier versions, then apply updated Material modules
 (
+  for _old in \
+    /app/share/AppHomeScreen/qml_new2.0/component/QMainScreenAnimation.qml \
+    /app/share/AppHomeScreen/qml_new2.0/component/common/QPopupAnimationItem.qml \
+    /app/share/AppCamera/qml/CameraMainRVM.qml \
+    /app/share/AppCamera/qml/component/PDW_New.qml \
+    /app/share/AppCamera/qml/component/MButton_New.qml
+  do
+    grep -Fq " $_old " /proc/mounts 2>/dev/null && { umount "$_old" 2>/dev/null || umount -l "$_old" 2>/dev/null; }
+  done
   [ -f "$USB_ROOT/modules/core/material-vol.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-vol.sh" apply
   [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
 ) >/dev/null 2>&1 &

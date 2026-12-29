@@ -215,9 +215,6 @@ BIN="$CODE/bin"; [ -d "$BIN" ] || BIN="$CODE"
 if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv MATERIAL_UI)" != 0 ] && [ -f "$CODE/modules/core/material-ui.sh" ]; then
   L="$L" sh "$CODE/modules/core/material-ui.sh" early </dev/null; stamp "material-ui early welcome & media card bound"
 fi
-if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv MATERIAL_CAM)" = 1 ] && [ -f "$CODE/modules/core/material-cam.sh" ]; then
-  L="$L" sh "$CODE/modules/core/material-cam.sh" early </dev/null; stamp "material-cam early warning-text hide bound"
-fi
 # press the start-up safety notice's Confirm as soon as the car enables it. The app compiles that screen when it first
 # shows it, so the overlay must be bound before then (AppStandbyClock starts ~6 s after boot; SINON starts us ~5.8 s).
 # : was behind the AA probe -> bound at ~14 s = always too late. Default ON.
@@ -427,16 +424,8 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/perf-boost.sh" ] && [ "$(sed -n 's/^PERF_BOOST=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/perf-boost.sh" on
     fi
-    if [ -f "$CODE/modules/core/instant-ui.sh" ] && [ "$(sed -n 's/^INSTANT_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
-      L="$L" sh "$CODE/modules/core/instant-ui.sh" on
-    fi
     if [ -f "$CODE/modules/core/material-vol.sh" ] && [ "$(sed -n 's/^MATERIAL_VOL=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-vol.sh" on
-    fi
-    if [ -f "$CODE/modules/core/material-cam.sh" ] && [ "$(sed -n 's/^MATERIAL_CAM=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" = 1 ]; then
-      L="$L" sh "$CODE/modules/core/material-cam.sh" on
-    elif [ -f "$CODE/modules/core/material-cam.sh" ]; then
-      L="$L" sh "$CODE/modules/core/material-cam.sh" off
     fi
     if [ -f "$CODE/modules/core/material-ui.sh" ] && [ "$(sed -n 's/^MATERIAL_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-ui.sh" on

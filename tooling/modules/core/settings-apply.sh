@@ -135,20 +135,12 @@ if [ "$(get USB_LOGGING)" = 0 ]; then : > /tmp/.ndg_nolog_pref; else rm -f /tmp/
 if [ -f "$NDG_MODS/core/perf-boost.sh" ]; then
   if [ "$(get PERF_BOOST)" = 0 ]; then L="$L" sh "$NDG_MODS/core/perf-boost.sh" off; else L="$L" sh "$NDG_MODS/core/perf-boost.sh" on; fi
 fi
-# INSTANT_UI: 0 ms screen/popup transitions & zero touch-lock
-if [ -f "$NDG_MODS/core/instant-ui.sh" ]; then
-  if [ "$(get INSTANT_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/instant-ui.sh" off; else L="$L" sh "$NDG_MODS/core/instant-ui.sh" on; fi
-fi
 
 # MATERIAL_VOL: Material 3 volume & media pill OSD with smooth fade & bar easing
 if [ -f "$NDG_MODS/core/material-vol.sh" ]; then
   if [ "$(get MATERIAL_VOL)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-vol.sh" off; else L="$L" sh "$NDG_MODS/core/material-vol.sh" on; fi
 fi
-# MATERIAL_CAM: hide reverse camera top safety warning text only (0 = stock default, never restarts AppCamera)
-if [ -f "$NDG_MODS/core/material-cam.sh" ]; then
-  if [ "$(get MATERIAL_CAM)" = 1 ]; then L="$L" sh "$NDG_MODS/core/material-cam.sh" on; else L="$L" sh "$NDG_MODS/core/material-cam.sh" off; fi
-fi
-# MATERIAL_UI: Material 3 System UI Overhaul (Welcome greeting, Popups, Statusbar, Standby Clock & Side Panel)
+# MATERIAL_UI: Material 3 System UI Overhaul (Welcome greeting, Popups, Standby Clock & Right-Side Next-Track Card)
 if [ -f "$NDG_MODS/core/material-ui.sh" ]; then
   if [ "$(get MATERIAL_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-ui.sh" off; else L="$L" sh "$NDG_MODS/core/material-ui.sh" on; fi
 fi
