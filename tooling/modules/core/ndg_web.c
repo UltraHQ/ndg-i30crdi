@@ -194,45 +194,54 @@ static void build_settings_json(char *out, size_t cap) {
 
 static void handle_api_all(int fd) {
     char *st = read_file_text("/tmp/.ndg_state.json", 32768);
+    if (!looks_json(st)) { free(st); st = read_file_text("/tmp/.ndg_ui.json", 32768); }
     char *cn = read_file_text("/tmp/.ndg_can.json", 32768);
     char *fs = read_file_text("/tmp/.ndg_fast.json", 8192);
     char *dg = read_file_text("/tmp/.ndg_diag.json", 32768);
     char *lv = read_file_text("/tmp/.ndg_diag_live.json", 8192);
     char *ot = read_file_text("/tmp/.ndg_ota_status.json", 1024);
+    char *md = read_file_text("/tmp/.ndg_macdev.json", 1024);
     char setj[4096];
     build_settings_json(setj, sizeof(setj));
 
-    /* Read installed build version from stick's ndg-build.conf */
+    /* Read installed build version from stick's or RAM's ndg-build.conf */
     char ver[64] = "";
     char *sdir = read_file_text("/tmp/.ndg_stick_dir", 256);
+    const char *bpaths[3] = { NULL, "/tmp/.ndg_rt/ndg-build.conf", "/tmp/.ndg_code/ndg-build.conf" };
+    char sbpath[320];
     if (sdir) {
         char *nl = strpbrk(sdir, "\r\n");
         if (nl) *nl = '\0';
-        char bpath[320];
-        snprintf(bpath, sizeof(bpath), "%s/ndg-build.conf", sdir);
-        FILE *bf = fopen(bpath, "r");
-        if (bf) {
-            char line[128];
-            while (fgets(line, sizeof(line), bf)) {
-                if (strncmp(line, "ver=", 4) == 0) {
-                    char *v = line + 4;
-                    char *e = strpbrk(v, "\r\n\"' ");
-                    if (e) *e = '\0';
-                    snprintf(ver, sizeof(ver), "%.63s", v);
-                    break;
-                }
-            }
-            fclose(bf);
-        }
-        free(sdir);
+        snprintf(sbpath, sizeof(sbpath), "%s/ndg-build.conf", sdir);
+        bpaths[0] = sbpath;
     }
+    for (int bi = 0; bi < 3 && !ver[0]; bi++) {
+        if (!bpaths[bi]) continue;
+        FILE *bf = fopen(bpaths[bi], "r");
+        if (!bf) continue;
+        char line[128];
+        while (fgets(line, sizeof(line), bf)) {
+            char *v = NULL;
+            if (strncmp(line, "NDG_VER=", 8) == 0) v = line + 8;
+            else if (strncmp(line, "ver=", 4) == 0) v = line + 4;
+            if (v) {
+                char *e = strpbrk(v, "\r\n\"' ");
+                if (e) *e = '\0';
+                snprintf(ver, sizeof(ver), "%.63s", v);
+                break;
+            }
+        }
+        fclose(bf);
+    }
+    free(sdir);
 
     size_t cap = 131072;
     char *out = (char *)malloc(cap);
     if (out) {
         int n = snprintf(out, cap,
-            "{\"ver\":\"%s\",\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"ota\":%s,\"settings\":%s}",
+            "{\"ver\":\"%s\",\"macdev\":%s,\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"ota\":%s,\"settings\":%s}",
             ver,
+            looks_json(md) ? md : "null",
             looks_json(st) ? st : "null",
             looks_json(cn) ? cn : "null",
             looks_json(fs) ? fs : "null",
@@ -243,7 +252,7 @@ static void handle_api_all(int fd) {
         if (n > 0) send_resp(fd, "200 OK", "application/json", out, (size_t)n);
         free(out);
     }
-    free(st); free(cn); free(fs); free(dg); free(lv); free(ot);
+    free(st); free(cn); free(fs); free(dg); free(lv); free(ot); free(md);
 }
 
 static void handle_upload(int cfd, const char *hdr, const char *body_start, size_t body_have) {
@@ -258,8 +267,8 @@ static void handle_upload(int cfd, const char *hdr, const char *body_start, size
         p = strchr(p, '\n');
         if (p) p++;
     }
-    if (clen < 4096 || clen > 16 * 1024 * 1024) {
-        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"ZIP Groesse ungueltig (4KB..16MB)\"}", 49);
+    if (clen < 4096 || clen > 24 * 1024 * 1024) {
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"ZIP Groesse ungueltig (4KB..24MB)\"}", 49);
         return;
     }
 

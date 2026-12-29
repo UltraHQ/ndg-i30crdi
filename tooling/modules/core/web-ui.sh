@@ -1,6 +1,6 @@
 #!/bin/sh
-# RAM-only Mobile WebUI daemon (ndg_web) for Wireless Android Auto Wi-Fi (http://10.10.0.1:8080).
-# Opens iptables port 8080 & 80 ONLY on wlan0 for the local Wireless AA subnet (10.10.0.0/24).
+# RAM-only Mac Dev WebUI daemon (ndg_web) for the dedicated Mac Dev Hotspot (http://10.10.0.1 / :8080).
+# Opens iptables port 8080 & 80 ONLY on wlan0 for the local 10.10.0.0/24 subnet.
 L="${L:-/dev/null}"
 PIDF=/tmp/.ndg_web.pid
 STATF=/tmp/.ndg_web_status
@@ -82,7 +82,6 @@ case "${1:-apply}" in
   on|1|start) do_on ;;
   off|0|stop) do_off ;;
   *)
-    _v=$(sed -n 's/^WEB_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)
-    if [ "${_v:-1}" = "1" ]; then do_on; else do_off; fi
+    if [ -f /run/ndg_macdev_ap/active ]; then do_on; else do_off; fi
     ;;
 esac

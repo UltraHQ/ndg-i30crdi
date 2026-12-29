@@ -10,6 +10,10 @@
 # The same rule covers a new plug in the same boot: the plug's early start restarts the previous session's instance unless
 # a phone is connected on it (that one keeps running and keeps logging into the previous session's folder).
 D="$(dirname "$0")"
+if [ -f /run/ndg_macdev_ap/active ]; then
+  echo "Mac Dev & Debug Mode is active (owns wlan0) - turn Mac Dev Mode OFF first to start Wireless Android Auto."
+  exit 0
+fi
 . "$D/_aa_state.sh"
 op=$(aa_owner_pid)
 if [ -n "$op" ]; then

@@ -85,6 +85,16 @@ for _rt in /tmp/.ndg_rt /tmp/.ndg_code; do
     done
   fi
 done
+# Seed any newly shipped tap endpoints in /tmp/.ndg_tap so new actions work immediately without rebooting
+if [ -d /tmp/.ndg_tap ]; then
+  for _tf in "$USB_ROOT"/modules/*/*.sh; do
+    [ -f "$_tf" ] || continue
+    _ta=${_tf##*/}; _ta=${_ta%.sh}
+    case "$_ta" in _*) continue ;; esac
+    _tm=${_tf%/*}; _tm=${_tm##*/}
+    [ -e "/tmp/.ndg_tap/$_tm.$_ta" ] || echo tap > "/tmp/.ndg_tap/$_tm.$_ta" 2>/dev/null
+  done
+fi
 
 # Unmount any retired instant-ui / camera binds from earlier versions, then apply updated Material modules
 (
