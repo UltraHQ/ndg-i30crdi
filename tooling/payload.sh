@@ -213,7 +213,10 @@ BIN="$CODE/bin"; [ -d "$BIN" ] || BIN="$CODE"
 # Bind Material 3 Welcome Greeting ("Guten Morgen, Emre"), Standby Clock & Statusbar BEFORE AppStandbyClock (~6 s) compiles them
 # and BEFORE startup-confirm/arm.sh wraps idButtonConfirm with its auto-press Timer.
 if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv MATERIAL_UI)" != 0 ] && [ -f "$CODE/modules/core/material-ui.sh" ]; then
-  L="$L" sh "$CODE/modules/core/material-ui.sh" early </dev/null; stamp "material-ui early welcome & statusbar bound"
+  L="$L" sh "$CODE/modules/core/material-ui.sh" early </dev/null; stamp "material-ui early welcome & media card bound"
+fi
+if [ "$SUBRUN" != 1 ] && [ "${NDG_RT:-0}" != 1 ] && [ "$(setv MATERIAL_CAM)" = 1 ] && [ -f "$CODE/modules/core/material-cam.sh" ]; then
+  L="$L" sh "$CODE/modules/core/material-cam.sh" early </dev/null; stamp "material-cam early warning-text hide bound"
 fi
 # press the start-up safety notice's Confirm as soon as the car enables it. The app compiles that screen when it first
 # shows it, so the overlay must be bound before then (AppStandbyClock starts ~6 s after boot; SINON starts us ~5.8 s).
@@ -430,14 +433,16 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/material-vol.sh" ] && [ "$(sed -n 's/^MATERIAL_VOL=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-vol.sh" on
     fi
-    if [ -f "$CODE/modules/core/material-cam.sh" ] && [ "$(sed -n 's/^MATERIAL_CAM=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
+    if [ -f "$CODE/modules/core/material-cam.sh" ] && [ "$(sed -n 's/^MATERIAL_CAM=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" = 1 ]; then
       L="$L" sh "$CODE/modules/core/material-cam.sh" on
+    elif [ -f "$CODE/modules/core/material-cam.sh" ]; then
+      L="$L" sh "$CODE/modules/core/material-cam.sh" off
     fi
     if [ -f "$CODE/modules/core/material-ui.sh" ] && [ "$(sed -n 's/^MATERIAL_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-ui.sh" on
     fi
     if [ -f "$CODE/modules/core/web-ui.sh" ] && [ "$(sed -n 's/^WEB_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
-      L="$L" NDG_CODE="$CODE" USB_ROOT="$USB" sh "$CODE/modules/core/web-ui.sh" on
+      L="$L" NDG_CODE="$CODE" USB_ROOT="$HERE" sh "$CODE/modules/core/web-ui.sh" on
     fi
     stamp "hub bound"
   else echo "  skip: hub pages not on the stick" >>"$L"; fi

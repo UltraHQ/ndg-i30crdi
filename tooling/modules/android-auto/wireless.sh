@@ -432,7 +432,10 @@ mark "S4 AP-ENABLED shared AP ready $PJ_SSID bssid=$(ndg_hash "$BSSID" mac) (AA 
 sec "S5 firewall: :5288 only from the AP subnet; DHCP on $W0"
 iptables -I INPUT 1 -p tcp --dport 5288 -j DROP
 iptables -I INPUT 1 -i "$W0" -p tcp --dport 5288 -s 10.10.0.0/24 -j ACCEPT
-iptables -S INPUT 2>/dev/null | head -5 >>"$L"
+if [ -f "$NDG_MODS/core/web-ui.sh" ] && [ "$(sed -n 's/^WEB_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
+  L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/web-ui.sh" on
+fi
+iptables -S INPUT 2>/dev/null | head -8 >>"$L"
 
 # >>> mod:ssh
 # ---- optional SSH on the AA hotspot (AA_AP_SSH=1). Same patched dropbear + key-only auth as payload.sh's home SSH. ----

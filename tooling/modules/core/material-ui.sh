@@ -19,6 +19,7 @@ SBC_BASE=/app/share/AppStandbyClock/new_qml
 STT_BASE=/app/share/Statusbar/qml_new2.0
 POP_BASE=/app/share/SystemPopup/qml_new2.0/Component/common
 AW_BASE=/app/share/AssistantWindow/qml
+MW_BASE=/app/plugins/MediaWidget/qml_new_gui/qml_new2.0/common
 
 is_mnt() { grep -Fq " $1 " /proc/mounts 2>/dev/null; }
 
@@ -1063,233 +1064,11 @@ QRootScreen {
 }
 EOF
 
-  # 6. Material 3 Top Statusbar (Statusbar/qml_new2.0)
-  if [ -f "$STT_BASE/main.qml" ] && ! is_mnt "$STT_BASE/main.qml"; then
-    awk '
-      /QThemeImage[[:space:]]*\{/ && !done_bg {
-        in_bg=1
-        print "    Rectangle {"
-        print "        id: bgr"
-        print "        width: ST_DEVICE_WIDTH - AppStatusbarModel.backgroundX"
-        print "        height: main.height"
-        print "        x: AppStatusbarModel.backgroundX"
-        print "        color: AppStatusbarModel.dayNightMode ? \"#F2E8ECF2\" : \"#F20F131A\""
-        print "        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: AppStatusbarModel.dayNightMode ? \"#22000000\" : \"#24FFFFFF\" }"
-        print "    }"
-        next
-      }
-      in_bg {
-        if (/\}/) { in_bg=0; done_bg=1 }
-        next
-      }
-      { print }
-    ' "$STT_BASE/main.qml" > "$D/stt/main.qml"
-  fi
-
-  cat > "$D/stt/QButton.qml" <<'EOF'
-import QtQuick 2.0
-import "common"
-QItem {
-    id: root
-    property var    icons:          ["","","",""]
-    property alias  label:          text.text
-    property alias  labelSize:      text.font.pixelSize
-    property alias  labelColor:     text.color
-    property alias  labelFont :     text.font.family
-    property alias  txtBold :       text.font.bold
-    property int    labelYOffset :  0
-    readonly property int _NORMAL: 0
-    readonly property int _FOCUSED: 1
-    readonly property int _PRESSED: 2
-    readonly property int _SELECTED: 3
-    property bool usingMirror: false
-    property bool btnPress : false
-
-    property real widthLeftMultiple: 1.0
-    property real widthRightMultiple: 1.0
-    property real heightTopMultiple: 1.0
-    property real heightBottomMultiple: 1.0
-
-    property int widthLeftExtent: 0
-    property int widthRightExtent: 0
-    property int heightTopExtent: 0
-    property int heightBottomExtent: 0
-
-    width: icon.width
-    height: icon.height
-    signal btnPressed()
-    signal btnReleased()
-
-    Rectangle {
-        visible: icons[_NORMAL] !== ""
-        anchors.centerIn: parent
-        width: Math.max(54, Math.min(parent.width - 6, 86))
-        height: 52
-        radius: 26
-        color: (btnPress && mouseArea.pressed && mouseArea.containsMouse) ? "#3664B5F6" : "#12FFFFFF"
-        border.color: (btnPress && mouseArea.pressed && mouseArea.containsMouse) ? "#64B5F6" : "#1EFFFFFF"
-        border.width: 1
-        Behavior on color { ColorAnimation { duration: 100 } }
-    }
-
-    QThemeImage {
-        id: icon
-        anchors.centerIn: parent
-        themeSource: (btnPress && mouseArea.pressed && mouseArea.containsMouse) ? icons[_PRESSED] : icons[_NORMAL]
-    }
-
-    QText {
-        id: text
-        z: 3
-        anchors.centerIn: parent
-        anchors.verticalCenterOffset: labelYOffset
-        horizontalAlignment: Text.AlignHCenter
-    }
-
-    MouseArea {
-        id: mouseArea
-        width: widthLeftExtent + (widthLeftMultiple + widthRightMultiple) * (parent.width / 2) + widthRightExtent
-        height: heightTopExtent + (heightTopMultiple + heightBottomMultiple) * (parent.height / 2) + heightBottomExtent
-        anchors {
-            left: parent.left
-            leftMargin: (1 - widthLeftMultiple) * parent.width / 2 - widthLeftExtent
-            top: parent.top
-            topMargin: (1 - heightTopMultiple) * parent.height / 2 - heightTopExtent
-        }
-        enabled: root.enabled
-        onPressed: { btnPress = true; btnPressed() }
-        onExited: btnPress = false
-        onCanceled: btnPress = false
-        onReleased: {
-            if (mouseArea.containsMouse && btnPress) {
-                btnPress = false
-                btnReleased()
-            }
-        }
-    }
-}
-EOF
-
-  cat > "$D/stt/QMenuButton.qml" <<'EOF'
-import QtQuick 2.0
-import "common"
-
-QItem {
-    id: root
-    property var    icons: []
-    property alias  label:          text.text
-    property alias  labelColor:     text.color
-    property alias  labelWidth :    text.width
-    property alias  labelSize:      text.font.pixelSize
-    property alias  labelFont :     text.font.family
-    property alias  txtBold :       text.font.bold
-    property int    labelYOffset :  0
-
-    property int sourceX: 0
-    property int sourceY: 0
-    readonly property int _NORMAL: 0
-    readonly property int _FOCUSED: 1
-    readonly property int _PRESSED: 2
-    readonly property int _SELECTED: 3
-    readonly property int _DISABLE: 4
-
-    property int iconWidth: 0
-    property int iconHeight: 0
-
-    property bool usingMirror: false
-    property bool btnPress : false
-    property bool btnSelected : false
-    property bool isCheck: false
-    property bool isDisable: false
-
-    property real widthLeftMultiple: 1.0
-    property real widthRightMultiple: 1.0
-    property real heightTopMultiple: 1.0
-    property real heightBottomMultiple: 1.0
-
-    property int widthLeftExtent: 0
-    property int widthRightExtent: 0
-    property int heightTopExtent: 0
-    property int heightBottomExtent: 0
-
-    signal btnPressed()
-    signal btnReleased()
-
-    function cancelTouch() {
-        if (mouses.pressed) btnPress = false
-    }
-
-    width: ST_DEVICE_WIDTH !== 1920 ? 123 : 180
-    height: SttBar_ConstantModel.BUTTON_AREA_HEIGHT
-
-    Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 10, 124)
-        height: 52
-        radius: 26
-        opacity: isDisable ? 0.35 : 1.0
-        color: (btnPress && mouses.pressed && mouses.containsMouse) ? "#3664B5F6" : (btnSelected ? "#2664B5F6" : "#12FFFFFF")
-        border.color: (btnPress && mouses.pressed && mouses.containsMouse) || btnSelected ? "#64B5F6" : "#1EFFFFFF"
-        border.width: 1
-        Behavior on color { ColorAnimation { duration: 100 } }
-    }
-
-    QText {
-        id: text
-        z: 3
-        anchors.centerIn: parent
-        anchors.verticalCenterOffset: labelYOffset
-        horizontalAlignment: Text.AlignHCenter
-    }
-
-    QThemeImage {
-        id: icon
-        anchors.centerIn: parent
-        themeSource: isDisable ? icons[_DISABLE] : ((btnPress && mouses.pressed && mouses.containsMouse) ? icons[_PRESSED] : (btnSelected ? icons[_SELECTED] : icons[_NORMAL]))
-    }
-
-    MouseArea {
-        id: mouses
-        width: widthLeftExtent + widthRightExtent + (widthLeftMultiple + widthRightMultiple) * (parent.width / 2)
-        height: heightTopExtent + heightBottomExtent + (heightTopMultiple + heightBottomMultiple) * (parent.height / 2)
-        anchors {
-            left: parent.left
-            leftMargin: (1 - widthLeftMultiple) * parent.width / 2 - widthLeftExtent
-            top: parent.top
-            topMargin: (1 - heightTopMultiple) * parent.height / 2 - heightTopExtent
-        }
-        enabled: root.enabled
-        onPressed: {
-            if (!isCheck) {
-                btnPress = true
-                btnPressed()
-                isCheck = true
-                listMenuTimer.start()
-            }
-        }
-        onReleased: {
-            if (mouses.containsMouse && btnPress) {
-                btnPress = false
-                btnReleased()
-            }
-        }
-        onExited: btnPress = false
-        onCanceled: btnPress = false
-    }
-
-    Timer {
-        id: listMenuTimer
-        interval: 400
-        repeat: false
-        running: true
-        onTriggered: { isCheck = false }
-    }
-}
-EOF
+  # Statusbar stays 100% stock (user preference)
 }
 
 write_late_qml() {
-  mkdir -p "$D/pop" "$D/aw"
+  mkdir -p "$D/pop" "$D/aw" "$D/mw"
 
   # 7. SystemPopup Material 3 Dialog Frame (QVerticalButton.qml) — styles all 45+ popups & call dialogs!
   cat > "$D/pop/QVerticalButton.qml" <<'EOF'
@@ -1562,10 +1341,330 @@ EOF
       ' "$AW_BASE/$_awf" > "$D/aw/$_awf"
     fi
   done
+  # 11. Right-Side Next-Track / Now-Playing Slide-In Card (MediaWidget/qml_new_gui/qml_new2.0/common)
+  # Replaces the square PNG-framed right-side media OSD with a sleek Material 3 rounded dark glass card,
+  # rounded album art (OpacityMask radius 26), clean tonal source pill, and smooth Material pill progress bar.
+  cat > "$D/mw/QHMI_WidgetContainer_AW.qml" <<'EOF'
+import MW.Def 1.0
+import QtQuick 2.0
+import QtGraphicalEffects 1.0
+import MediaWidgetQMLConst 1.0
+import "../../../Js/Translations.js" as STRING_SS
+
+Item {
+    id: root
+    property bool fullSize: false
+    property url imageSource: ""
+    property bool isSearchFile: false
+    property bool isCoverArt: false
+    property bool isLastMediaSource: (MediaWidgetModelAW.scanning === MediaWidgetQMLConst.AW_SCANNING_MEDIA_NOT_AVAILABLE)
+    property bool isCarPlay: false
+    property bool isAndroidAuto: false
+    property string modeName: ""
+    property bool isIncommingCall: false
+    property bool isShowCoverArt: true
+    property string dayNightSuffixAW: MediaWidgetModelAW.dayNightSuffix
+    property bool isNewGui: true
+    property bool isGenesisGui: false
+    property bool isSoundOfNature: false
+
+    height: fullSize ? 720 : 630
+    width: 640
+
+    // Deep Material 3 dark base + subtle blurred album art backdrop
+    Item {
+        id: item_BG
+        height: fullSize ? 720 : 630
+        width: 640
+
+        Rectangle {
+            id: bg
+            anchors.fill: parent
+            color: "#0C0F16"
+        }
+
+        Image {
+            id: album_art
+            source: isCoverArt ? imageSource : ""
+            width: 640
+            height: fullSize ? 720 : 630
+            cache: false
+            opacity: isCoverArt ? 0.32 : 0.0
+            fillMode: Image.PreserveAspectCrop
+            visible: !isLastMediaSource && !isSoundOfNature && isCoverArt
+        }
+    }
+
+    GaussianBlur {
+        id: cover_art_blur
+        anchors.fill: item_BG
+        source: !isSoundOfNature ? item_BG : ""
+        radius: 32
+        samples: 20
+        deviation: 12
+        visible: !isLastMediaSource && !isSoundOfNature && root.isCoverArt
+    }
+
+    // Elevated Material 3 frosted dark card container
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 18
+        radius: 28
+        color: "#C412161F"
+        border.color: "#22FFFFFF"
+        border.width: 1
+    }
+
+    // Soft elevation shadow behind rounded album cover
+    Rectangle {
+        visible: !isLastMediaSource && !isSoundOfNature && isShowCoverArt && isCoverArt
+        anchors.centerIn: coverArtBox
+        anchors.verticalCenterOffset: 8
+        width: 242; height: 242; radius: 28
+        color: "#77000000"
+    }
+
+    // Rounded Material 3 album artwork
+    Item {
+        id: coverArtBox
+        width: 244; height: 244
+        anchors {
+            top: parent.top
+            topMargin: {
+                if ((MediaWidgetModelAW.disableFeature || MediaWidgetModelAW.isPhoneProjectionIsRunning || isLastMediaSource)) {
+                    if (isIncommingCall) return fullSize ? 168 : 124
+                    return fullSize ? 220 : 176
+                }
+                if (MediaWidgetModelAW.isAVOFF) return fullSize ? 216 : 152
+                if (!MediaWidgetModelAW.isSSOSD && !MediaWidgetModelAW.disableFeature) return fullSize ? 168 : 124
+                return fullSize ? 210 : 148
+            }
+            horizontalCenter: parent.horizontalCenter
+        }
+        visible: !isLastMediaSource && !isSoundOfNature && isShowCoverArt
+
+        Image {
+            id: cover_art
+            anchors.fill: parent
+            source: isLastMediaSource ? ("image://" + ImageProviderID + RESOURCE.split_bg_me_acc + dayNightSuffixAW) : imageSource
+            fillMode: isCoverArt ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+            cache: false
+            smooth: true
+            visible: !isCoverArt
+        }
+
+        Rectangle {
+            id: artMask
+            anchors.fill: parent
+            radius: 26
+            color: "black"
+            visible: false
+        }
+
+        OpacityMask {
+            anchors.fill: parent
+            source: cover_art
+            maskSource: artMask
+            visible: isCoverArt
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 26
+            color: "transparent"
+            border.color: "#2EFFFFFF"
+            border.width: 1
+            visible: isCoverArt
+        }
+    }
+
+    Image {
+        id: shadow_effect_sound_nature
+        source: "image://" + ImageProviderID + RESOURCE.split_bg_sound_shw + dayNightSuffixAW
+        anchors {
+            top: parent.top
+            topMargin: fullSize ? 145 : 101
+            horizontalCenter: parent.horizontalCenter
+        }
+        z: 100
+        visible: isSoundOfNature && !isLastMediaSource
+    }
+
+    Image {
+        id: coverArt_SoN
+        source: imageSource
+        anchors {
+            top: parent.top
+            topMargin: fullSize ? 228 : 184
+            horizontalCenter: parent.horizontalCenter
+        }
+        z: 100
+        visible: isSoundOfNature
+    }
+
+    // Material 3 Tonal Source Pill Chip at top
+    Rectangle {
+        visible: !isLastMediaSource && root.modeName !== ""
+        z: 10
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: fullSize ? 68 : 44
+        height: 40; radius: 20
+        width: Math.min(480, Math.max(140, pluginName.implicitWidth + 40))
+        color: "#1EFFFFFF"
+        border.color: "#28FFFFFF"
+        border.width: 1
+
+        Text {
+            id: pluginName
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, 440)
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: root.modeName
+            font.pixelSize: 21
+            font.family: CONST.HKMC_FONT_B
+            color: "#D8E2F0"
+        }
+    }
+
+    Text {
+        id: txt_reconnect_last_media_source
+        text: STRING_SS.getTextAW("STR_PROJ_CM_LAST_MEDIA_CONNECT_PLAY_2LINE")
+        width: 540
+        font.pixelSize: 34
+        font.family: CONST.HKMC_FONT_R
+        elide: Text.ElideRight
+        wrapMode: Text.WordWrap
+        color: "#DCE4F0"
+        lineHeightMode: Text.FixedHeight
+        lineHeight: (lineCount > 1) ? 44 : 1
+        anchors.centerIn: parent
+        horizontalAlignment: Text.AlignHCenter
+        visible: isLastMediaSource
+    }
+}
+EOF
+
+  cat > "$D/mw/QHMI_PlayingProgressSP.qml" <<'EOF'
+import QtQuick 2.0
+import MW.Def 1.0
+
+Item {
+    id: root
+    width: 640
+    height: 28
+
+    property int position: 0
+    property int totalTime: 0
+    property int roundCoef: 1000
+    property bool isNotSupportVideo: false
+    property string dayNightSuffixPlayingProgressSP: ""
+    property bool isNewGuiPlayingProgressSP: false
+    property bool isGenesisGui: false
+    property int progressbar_width: 340
+    property int progressbar_value: 0
+
+    onPositionChanged: updatePosition(position)
+    onTotalTimeChanged: { updatePosition(position); updateTotalTime() }
+
+    function initialize() { updatePosition(position); updateTotalTime() }
+    function updatePosition(pos) { moveCircle(pos); txt_position.text = convertTime(pos) }
+    function updateTotalTime() { txt_total_time.text = convertTime(totalTime) }
+
+    function convertTime(ms) {
+        var t = Math.floor(ms / 1000)
+        var delta = 1000 - (ms - t * 1000)
+        if ((delta < 50) && (delta > 0)) t = t + 1
+        var hour = Math.floor(t / 3600)
+        var min = Math.floor((t % 3600) / 60)
+        var sec = Math.floor(t % 60)
+        var str = min + ":" + (sec < 10 ? "0" + sec : sec)
+        if (hour > 0) str = hour + ":" + (min < 10 ? "0" + str : str)
+        return str
+    }
+
+    function moveCircle(ms) {
+        var distance = 0
+        var roundPos = Math.floor(ms / roundCoef) * roundCoef
+        var delta = 1000 - (ms - roundPos)
+        if ((delta < 50) && (delta > 0)) roundPos = roundPos + 1000
+        var roundTotal = Math.floor(totalTime / roundCoef) * roundCoef
+        if (roundTotal > 0) {
+            distance = Math.floor(roundPos * progressbar_width / roundTotal)
+            if (distance > progressbar_width) distance = progressbar_width
+            if (distance < 0) distance = 0
+        }
+        progressbar_value = distance
+    }
+
+    Rectangle {
+        id: progress_background
+        width: progressbar_width
+        height: 8
+        radius: 4
+        color: "#2B3240"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+
+        Rectangle {
+            id: progress_fill
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            radius: 4
+            width: progressbar_value > 0 ? Math.max(8, progressbar_value) : 0
+            color: "#EDF2FA"
+            Behavior on width { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+        }
+    }
+
+    Text {
+        id: txt_position
+        text: convertTime(position)
+        anchors.right: progress_background.left
+        anchors.rightMargin: 16
+        anchors.verticalCenter: progress_background.verticalCenter
+        width: 112
+        horizontalAlignment: Text.AlignRight
+        font.family: CONST.HKMC_FONT_R
+        font.pixelSize: 22
+        color: "#9AA8BC"
+        visible: !root.isNotSupportVideo
+    }
+
+    Text {
+        id: txt_total_time
+        text: convertTime(totalTime)
+        anchors.left: progress_background.right
+        anchors.leftMargin: 16
+        anchors.verticalCenter: progress_background.verticalCenter
+        width: 112
+        horizontalAlignment: Text.AlignLeft
+        font.family: CONST.HKMC_FONT_R
+        font.pixelSize: 22
+        color: "#9AA8BC"
+        visible: !root.isNotSupportVideo
+    }
+
+    Component.onCompleted: initialize()
+}
+EOF
+
+  # Patch QHMI_PlayingInfoSP.qml cleanly in RAM: remove Text.Outline halo for crisp Material 3 typography
+  if [ -f "$MW_BASE/QHMI_PlayingInfoSP.qml" ] && ! is_mnt "$MW_BASE/QHMI_PlayingInfoSP.qml"; then
+    sed -e 's/text\.style:[[:space:]]*!isAdvanceMode ? Text\.Outline : Text\.Normal/text.style: Text.Normal/g' \
+        -e 's/CONST\.GENERAL_COLOR_ALBUM_INFO/"#9AA8BC"/g' \
+        "$MW_BASE/QHMI_PlayingInfoSP.qml" > "$D/mw/QHMI_PlayingInfoSP.qml"
+  fi
 }
 
 do_early() {
   write_early_qml
+  # Always ensure legacy Statusbar mounts are removed (keep Top Bar 100% stock)
+  for _stf in main.qml QButton.qml QMenuButton.qml; do
+    unbind_one "$STT_BASE/$_stf"
+  done
   if [ -d "$SBC_BASE" ]; then
     bind_one "$D/sbc/QHMI_ToggleButton.qml" "$SBC_BASE/components/QHMI_ToggleButton.qml"
     bind_one "$D/sbc/QHMI_ProfileImage.qml" "$SBC_BASE/components/QHMI_ProfileImage.qml"
@@ -1573,17 +1672,13 @@ do_early() {
     bind_one "$D/sbc/Screen_AppStandbyClock_Confirm.qml" "$SBC_BASE/Screen_AppStandbyClock_Confirm.qml"
     bind_one "$D/sbc/Screen_AppStandbyClock_Digital.qml" "$SBC_BASE/Screen_AppStandbyClock_Digital.qml"
   fi
-  if [ -d "$STT_BASE" ]; then
-    [ -s "$D/stt/main.qml" ] && bind_one "$D/stt/main.qml" "$STT_BASE/main.qml"
-    bind_one "$D/stt/QButton.qml" "$STT_BASE/QButton.qml"
-    bind_one "$D/stt/QMenuButton.qml" "$STT_BASE/QMenuButton.qml"
-  fi
 }
 
 do_on() {
   do_early
   write_late_qml
   _pop_changed=0
+  _aw_changed=0
   if [ -d "$POP_BASE" ]; then
     for _f in QVerticalButton.qml QHorizontalButton.qml PopupItem.qml; do
       if ! is_mnt "$POP_BASE/$_f" && bind_one "$D/pop/$_f" "$POP_BASE/$_f"; then
@@ -1593,34 +1688,52 @@ do_on() {
   fi
   if [ -d "$AW_BASE" ]; then
     for _awf in Screen_AppAW4G.qml Screen_AppAW.qml; do
-      [ -s "$D/aw/$_awf" ] && bind_one "$D/aw/$_awf" "$AW_BASE/$_awf"
+      if [ -s "$D/aw/$_awf" ] && ! is_mnt "$AW_BASE/$_awf" && bind_one "$D/aw/$_awf" "$AW_BASE/$_awf"; then
+        _aw_changed=1
+      fi
+    done
+  fi
+  if [ -d "$MW_BASE" ]; then
+    for _mwf in QHMI_WidgetContainer_AW.qml QHMI_PlayingProgressSP.qml QHMI_PlayingInfoSP.qml; do
+      if [ -s "$D/mw/$_mwf" ] && ! is_mnt "$MW_BASE/$_mwf" && bind_one "$D/mw/$_mwf" "$MW_BASE/$_mwf"; then
+        _aw_changed=1
+      fi
     done
   fi
   if [ "$_pop_changed" = 1 ]; then
     reload_app NotificationManager
   fi
-  echo "material-ui: ON (Material 3 Welcome Greeting, Standby Clock, System Popups, Statusbar & Side Panel bound)" >>"$L"
+  if [ "$_aw_changed" = 1 ]; then
+    reload_app AppAssistantWindow
+  fi
+  echo "material-ui: ON (Material 3 Welcome Greeting, Standby Clock, System Popups & Right-Side Next-Track Card; Top Bar stock)" >>"$L"
 }
 
 do_off() {
   _pop_changed=0
+  _aw_changed=0
   for _f in QVerticalButton.qml QHorizontalButton.qml PopupItem.qml; do
     unbind_one "$POP_BASE/$_f" && _pop_changed=1
   done
   for _awf in Screen_AppAW4G.qml Screen_AppAW.qml; do
-    unbind_one "$AW_BASE/$_awf"
+    unbind_one "$AW_BASE/$_awf" && _aw_changed=1
+  done
+  for _mwf in QHMI_WidgetContainer_AW.qml QHMI_PlayingProgressSP.qml QHMI_PlayingInfoSP.qml; do
+    unbind_one "$MW_BASE/$_mwf" && _aw_changed=1
   done
   for _stf in main.qml QButton.qml QMenuButton.qml; do
     unbind_one "$STT_BASE/$_stf"
   done
-  # Only unbind Confirm screens if startup-confirm isn't actively stacked on top, or lazy-unmount cleanly
   for _sbf in components/QHMI_ToggleButton.qml components/QHMI_ProfileImage.qml Screen_AppStandbyClock_Digital.qml Screen_AppStandbyClock_Confirm_Profile.qml Screen_AppStandbyClock_Confirm.qml; do
     unbind_one "$SBC_BASE/$_sbf"
   done
   if [ "$_pop_changed" = 1 ]; then
     reload_app NotificationManager
   fi
-  echo "material-ui: OFF (stock System Popups, Statusbar, Standby Clock & Welcome Screen restored)" >>"$L"
+  if [ "$_aw_changed" = 1 ]; then
+    reload_app AppAssistantWindow
+  fi
+  echo "material-ui: OFF (stock System Popups, Standby Clock, Welcome Screen & Right-Side Media Card restored)" >>"$L"
 }
 
 case "${1:-apply}" in

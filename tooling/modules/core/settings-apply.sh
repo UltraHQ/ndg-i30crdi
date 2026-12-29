@@ -144,9 +144,9 @@ fi
 if [ -f "$NDG_MODS/core/material-vol.sh" ]; then
   if [ "$(get MATERIAL_VOL)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-vol.sh" off; else L="$L" sh "$NDG_MODS/core/material-vol.sh" on; fi
 fi
-# MATERIAL_CAM: Material 3 reverse camera UI + safety warning text removed
+# MATERIAL_CAM: hide reverse camera top safety warning text only (0 = stock default, never restarts AppCamera)
 if [ -f "$NDG_MODS/core/material-cam.sh" ]; then
-  if [ "$(get MATERIAL_CAM)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-cam.sh" off; else L="$L" sh "$NDG_MODS/core/material-cam.sh" on; fi
+  if [ "$(get MATERIAL_CAM)" = 1 ]; then L="$L" sh "$NDG_MODS/core/material-cam.sh" on; else L="$L" sh "$NDG_MODS/core/material-cam.sh" off; fi
 fi
 # MATERIAL_UI: Material 3 System UI Overhaul (Welcome greeting, Popups, Statusbar, Standby Clock & Side Panel)
 if [ -f "$NDG_MODS/core/material-ui.sh" ]; then
