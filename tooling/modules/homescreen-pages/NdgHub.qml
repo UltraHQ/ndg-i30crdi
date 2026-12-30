@@ -50,7 +50,7 @@ Item {
     // FAST feed (ndg_canrx /tmp/.ndg_fast.json, rewritten every 100 ms, ~300 B): steering, wheels, g, ADAS numbers.
     // Polled at 100 ms only while a page that animates them is open (the car's QML JS runs interpreter-only).
     property var f: ({})
-    property bool fastOn: page === "NdgSpeed.qml" || page === "NdgAdas.qml" || page === "NdgBattery.qml" || page === "NdgEngine.qml" || page === "NdgDiag.qml"
+    property bool fastOn: page === "NdgSpeed.qml" || page === "NdgAdas.qml" || page === "NdgBattery.qml" || page === "NdgEngine.qml" || page === "NdgDiag.qml" || lcdCareActive
     // the fast (high-rate can1) CAN data was never seen on this car (ndg_canrx FAST_SEEN 0, after 10 s of CAN data): the
     // pages fall back to the slow feed (can0 / vendor values, on change). "" = fine or no CAN data yet. One short line.
     function fastNote() {
@@ -315,6 +315,33 @@ Item {
     Text {
         visible: pageLoader.status === Loader.Error
         x: 370; y: 140; color: "#FF6B6B"; font.family: "HKMC_FONT_R"; font.pixelSize: 26; text: "page failed to load: " + hub.page
+    }
+
+    // ---- Full-screen IPS LCD Burn-In / Image-Retention Conditioning overlay (Tools -> LCD-Pflege) ----
+    property bool lcdCareActive: false
+    property int lcdCareMode: 0
+    property int lcdCareSec: 300
+    function startLcdCare(mode, sec) {
+        hub.lcdCareMode = mode
+        hub.lcdCareSec = sec
+        hub.lcdCareActive = true
+    }
+    Loader {
+        id: lcdCareLoader
+        anchors.fill: parent
+        z: 2000
+        source: hub.lcdCareActive ? "NdgLcdCareOverlay.qml" : ""
+        onLoaded: {
+            if (item) {
+                item.hub = hub
+                item.mode = hub.lcdCareMode
+                item.totalSec = hub.lcdCareSec
+            }
+        }
+    }
+    Connections {
+        target: lcdCareLoader.item
+        onFinished: hub.lcdCareActive = false
     }
 
     // ---- "?" chip explanations (NdgProv calls hub.showTip via its parent chain). Tap the note or wait 8 s to close. ----
