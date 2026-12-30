@@ -1,10 +1,11 @@
 #!/bin/sh
 # RAM-only Speed-Dependent Real Hardware Volume Daemon supervisor (ndg_speedvol).
-# Stages a copy of /usr/bin/dbus-send named AppEngineerMode (on micommanager's allowlist)
-# and runs ndg_speedvol in the background whenever SPEED_VOL is 1..3.
+# Stages ndg_speedvol directly as /tmp/.ndg_svol_bin/AppEngineerMode (so /proc/<pid>/exe
+# matches micommanager_userspace's allowlist natively for direct binary AF_UNIX D-Bus calls).
 L="${L:-/dev/null}"
 PIDF=/tmp/.ndg_speedvol.pid
 BIN_DIR=/tmp/.ndg_svol_bin
+STAGE="$BIN_DIR/AppEngineerMode"
 
 find_bin() {
   for _b in "${NDG_CODE:-}/bin/ndg_speedvol" /tmp/.ndg_rt/bin/ndg_speedvol "${USB_ROOT:-}/bin/ndg_speedvol" /tmp/.ndg_code/bin/ndg_speedvol; do
@@ -13,36 +14,44 @@ find_bin() {
   return 1
 }
 
-do_on() {
-  mkdir -p "$BIN_DIR"
-  if [ ! -x "$BIN_DIR/AppEngineerMode" ] && [ -f /usr/bin/dbus-send ]; then
-    cp -f /usr/bin/dbus-send "$BIN_DIR/AppEngineerMode" 2>>"$L" && chmod 0755 "$BIN_DIR/AppEngineerMode" 2>>"$L"
-  fi
-  if [ -f "$PIDF" ]; then
-    _p=$(cat "$PIDF" 2>/dev/null)
-    if [ -n "$_p" ] && [ -d "/proc/$_p" ]; then
-      echo "speed-vol: already running (pid $_p)" >>"$L"
-      return 0
-    fi
-  fi
-  _bin=$(find_bin) || {
-    echo "speed-vol: ndg_speedvol binary not found" >>"$L"
-    return 1
-  }
-  cp -f "$_bin" "$BIN_DIR/ndg_speedvol" 2>>"$L" && chmod 0755 "$BIN_DIR/ndg_speedvol" 2>>"$L"
-  printf '0\n' > /tmp/.ndg_svol_quiet 2>/dev/null
-  "$BIN_DIR/ndg_speedvol" >/tmp/.ndg_speedvol.err 2>&1 </dev/null &
-  echo $! > "$PIDF"
-  echo "speed-vol: ON (pid $!)" >>"$L"
-}
-
-do_off() {
+kill_staged() {
   if [ -f "$PIDF" ]; then
     _p=$(cat "$PIDF" 2>/dev/null)
     [ -n "$_p" ] && kill "$_p" 2>/dev/null
     rm -f "$PIDF"
   fi
-  for _p in $(pidof ndg_speedvol 2>/dev/null); do kill "$_p" 2>/dev/null; done
+  for _d in /proc/[0-9]*; do
+    _exe=$(readlink "$_d/exe" 2>/dev/null)
+    case "$_exe" in
+      "$BIN_DIR/"*) kill "${_d#/proc/}" 2>/dev/null ;;
+    esac
+  done
+}
+
+do_on() {
+  mkdir -p "$BIN_DIR"
+  _bin=$(find_bin) || {
+    echo "speed-vol: ndg_speedvol binary not found" >>"$L"
+    return 1
+  }
+  if [ -f "$PIDF" ]; then
+    _p=$(cat "$PIDF" 2>/dev/null)
+    if [ -n "$_p" ] && [ -d "/proc/$_p" ] && cmp -s "$_bin" "$STAGE" 2>/dev/null; then
+      echo "speed-vol: already running (pid $_p)" >>"$L"
+      return 0
+    fi
+  fi
+  kill_staged
+  rm -f "$BIN_DIR/ndg_speedvol" "$STAGE" 2>/dev/null
+  cp -f "$_bin" "$STAGE" 2>>"$L" && chmod 0755 "$STAGE" 2>>"$L"
+  printf '0\n' > /tmp/.ndg_svol_quiet 2>/dev/null
+  "$STAGE" >/tmp/.ndg_speedvol.err 2>&1 </dev/null &
+  echo $! > "$PIDF"
+  echo "speed-vol: ON (pid $!)" >>"$L"
+}
+
+do_off() {
+  kill_staged
   rm -f /tmp/.ndg_svol_quiet
   printf '{"on":0,"mode":0,"spd":0,"base":0,"boost":0,"cur":0,"known":0,"paused":0}\n' > /tmp/.ndg_svol_status.json
   echo "speed-vol: OFF" >>"$L"

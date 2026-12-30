@@ -2,16 +2,15 @@
  * ndg_speedvol — RAM-only Speed-Dependent Real Hardware Volume Daemon for Hyundai Gen5W-L (i30 CRDi).
  *
  * Replaces the factory EQ-distorting SDVC with true hardware/DSP volume steps (0..45) via MICOM
- * (com.lge.car.micom /Audio SetCurrentModeVolume), calibrated for 0..210 km/h with:
- *   - Non-linear aerodynamic speed curve (3 strength profiles: 1=Sanft, 2=Mittel, 3=Stark)
+ * (com.lge.car.micom /com/lge/car/micom com.lge.car.micom.audio.SetCurrentModeVolume), calibrated for 0..210 km/h:
+ *   - Direct binary AF_UNIX D-Bus client (zero subprocesses, zero text-parsing bugs; staged as AppEngineerMode)
+ *   - Instant startup volume query via AskVolumeInfo (byte 0x22 = volumeType, byte 0x34 = volumeLevel, verified in AppOSDManager)
+ *   - Non-linear aerodynamic speed curve (3 strength profiles: 1=Sanft +5, 2=Mittel +9, 3=Stark +13)
  *   - EMA speed smoothing (~2.5 s) + asymmetric hysteresis (+3 km/h up, -6 km/h down) -> zero hunting
- *   - Real-time manual volume tracking via dbus-monitor (NotifyAudioVolumeStep):
- *       user turns knob/steering wheel -> base_vol updates to (new_vol - current_boost) immediately!
- *   - Silent OSD suppression: writes epoch-ms deadline to /tmp/.ndg_svol_quiet before each auto-step
- *       so material-vol's mainVolume.qml suppresses the volume bar on auto-steps while showing it
- *       normally on every manual adjustment.
- *   - Safety: never raises volume from 0 (muted/silent), caps at 42, pauses during phone/VR/navi
- *       volume events, and respects a 4 s manual cooldown so it never fights the user's hand.
+ *   - Real-time manual volume tracking via NotifyAudioVolumeStep / NotifyAudioVolumeStepChangeEvent across all
+ *     Gen5W media sources (FM/AM/DAB 0x1x, USB/Nature 0x3x, BT/CarPlay/Android Auto 0x6x, Aux 0x7x, Main 0x80/0x8a)
+ *   - Automatic source-switch sync (e.g. Radio -> Wireless Android Auto) and automatic pause during Phone/Navi/VR audio
+ *   - Silent OSD suppression via /tmp/.ndg_svol_quiet so auto-steps stay invisible while manual knob turns show the OSD.
  *
  * Usage:
  *   ndg_speedvol [--self-test]
@@ -23,13 +22,15 @@
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <sys/wait.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,7 +39,10 @@
 #define CONF_FILE   "/tmp/.ndg_settings.conf"
 #define FAST_JSON   "/tmp/.ndg_fast.json"
 #define CAN_JSON    "/tmp/.ndg_can.json"
-#define DBUS_BIN    "/tmp/.ndg_svol_bin/AppEngineerMode"
+
+#define MICOM_DEST  "com.lge.car.micom"
+#define MICOM_PATH  "/com/lge/car/micom"
+#define MICOM_IFACE "com.lge.car.micom.audio"
 
 #define VOL_MAX_CAP 42
 #define QUIET_MS    950
@@ -125,10 +129,9 @@ static int read_speed_kmh(double *out) {
 
 /*
  * Non-linear speed-to-boost curve for 0..210 km/h (aerodynamic wind noise grows ~v^2).
- * Returns exact continuous boost value (0.0 .. max_boost):
- *   mode 1 (Sanft):  0 at <=45 km/h, +5.0 at 210 km/h
- *   mode 2 (Mittel): 0 at <=40 km/h, +9.0 at 210 km/h
- *   mode 3 (Stark):  0 at <=35 km/h, +13.0 at 210 km/h
+ *   mode 1 (Sanft):  0 at <=40 km/h, +5.0 at 210 km/h
+ *   mode 2 (Mittel): 0 at <=35 km/h, +9.0 at 210 km/h
+ *   mode 3 (Stark):  0 at <=30 km/h, +13.0 at 210 km/h
  */
 static double curve_boost_raw(int mode, double spd) {
     double v0, vmax = 210.0, max_b;
@@ -140,17 +143,10 @@ static double curve_boost_raw(int mode, double spd) {
     if (spd <= v0) return 0.0;
     double x = (spd - v0) / (vmax - v0);
     if (x > 1.0) x = 1.0;
-    /* Blend linear (tyre noise) + quadratic (wind noise at Autobahn speeds) */
     double shaped = 0.55 * x + 0.45 * x * x;
     return shaped * max_b;
 }
 
-/*
- * Compute target integer boost with asymmetric hysteresis to eliminate hunting:
- *   - To step UP   from cur_boost -> cur_boost + 1: raw_boost >= cur_boost + 0.72
- *   - To step DOWN from cur_boost -> cur_boost - 1: raw_boost <= cur_boost - 0.35
- * (Roughly +3..5 km/h upward margin and -6..10 km/h downward margin.)
- */
 static int compute_target_boost(int mode, double spd, int cur_boost) {
     if (mode <= 0) return 0;
     double raw = curve_boost_raw(mode, spd);
@@ -160,136 +156,391 @@ static int compute_target_boost(int mode, double spd, int cur_boost) {
     return b;
 }
 
-/* Run staged dbus-send (named AppEngineerMode for micommanager allowlist) */
+/*
+ * Classify Gen5W volumeType IDs (verified in AppOSDManager @ 0x3d380 & jump table 0xcf2c8):
+ *   Media / Entertainment:
+ *     0x00..0x3f : Main / FM / AM / DAB / DMB / Disc / USB Music / USB Video / Sounds of Nature
+ *     0x60..0x7f : Bluetooth Audio (0x61/0x62), CarPlay Media (0x65/0x66), Android Auto Media (0x68..0x6b), Aux/iPod (0x71)
+ *     0x80, 0x82, 0x8a, 0x8b : Main Media / Dial / Encoder
+ *   Non-Media (excluded -> auto-volume pauses while active!):
+ *     0x40..0x4f : Phone Call / Ringtone / Handsfree
+ *     0x50..0x5f : Navigation Guidance / Traffic Announcement / Warning
+ *     0x81,0x83,0x85,0x87, 0x90..0xff : Voice Recognition / TTS / UVO / eCall / DriverTalk
+ */
+static int is_media_vol_type(int vt) {
+    if (vt < 0) return 0;
+    if (vt <= 0x3f) return 1;
+    if (vt >= 0x60 && vt <= 0x7f) return 1;
+    if (vt == 0x80 || vt == 0x82 || vt == 0x8a || vt == 0x8b) return 1;
+    return 0;
+}
+
+/* Return coarse source group (0x10..0x70) for detecting source switches (e.g. DAB -> Android Auto), or -1 for generic dial codes */
+static int media_source_group(int vt) {
+    if (vt >= 0x10 && vt <= 0x3f) return vt & 0xF0;
+    if (vt >= 0x60 && vt <= 0x7f) return vt; /* distinguish BT 0x61 vs CarPlay 0x65 vs Android Auto 0x68 */
+    return -1;
+}
+
+/* Extract (vtype, vlevel) from raw AskVolumeInfo payload (AppOSDManager @ 0x43e91 & 0x43f5e) */
+static int decode_ask_volume_info(const uint8_t *ay, int len, int *vtype_out, int *vlevel_out) {
+    if (!ay || len <= 0) return -1;
+    if (len > 0x34) {
+        int vt = ay[0x22];
+        int vl = ay[0x34];
+        if (vl >= 0 && vl <= 45) {
+            if (vtype_out) *vtype_out = vt;
+            if (vlevel_out) *vlevel_out = vl;
+            return 0;
+        }
+    }
+    if (len >= 2 && ay[1] <= 45) {
+        if (vtype_out) *vtype_out = ay[0];
+        if (vlevel_out) *vlevel_out = ay[1];
+        return 0;
+    }
+    if (len == 1 && ay[0] <= 45) {
+        if (vtype_out) *vtype_out = 0x80;
+        if (vlevel_out) *vlevel_out = ay[0];
+        return 0;
+    }
+    return -1;
+}
+
+/* ==================== Minimal Binary AF_UNIX D-Bus Client ==================== */
+static int g_dfd = -1;
+static uint32_t g_dserial = 1;
+
+typedef struct { uint8_t *b; size_t n, cap; } DBuf;
+static void db_put(DBuf *b, const void *p, size_t n) {
+    if (b->n + n > b->cap) { b->cap = (b->n + n) * 2 + 64; b->b = realloc(b->b, b->cap); }
+    memcpy(b->b + b->n, p, n); b->n += n;
+}
+static void db_pad(DBuf *b, size_t a) { static const uint8_t z[8] = {0}; while (b->n % a) db_put(b, z, 1); }
+static void db_u32(DBuf *b, uint32_t v) { db_pad(b, 4); db_put(b, &v, 4); }
+static void db_str(DBuf *b, const char *s) { db_u32(b, (uint32_t)strlen(s)); db_put(b, s, strlen(s) + 1); }
+static void db_sig(DBuf *b, const char *s) { uint8_t l = (uint8_t)strlen(s); db_put(b, &l, 1); db_put(b, s, l + 1); }
+static void db_hfield(DBuf *h, uint8_t code, const char *sig, const char *val) {
+    db_pad(h, 8); db_put(h, &code, 1); db_sig(h, sig);
+    if (sig[0] == 'g') db_sig(h, val); else db_str(h, val);
+}
+static void db_close(void) {
+    if (g_dfd >= 0) { close(g_dfd); g_dfd = -1; }
+}
+static int db_wr(const void *p, size_t n) {
+    const uint8_t *c = (const uint8_t *)p;
+    while (n) {
+        ssize_t k = write(g_dfd, c, n);
+        if (k < 0) { if (errno == EINTR) continue; db_close(); return -1; }
+        c += k; n -= (size_t)k;
+    }
+    return 0;
+}
+static int db_rd(void *p, size_t n, int tmo) {
+    uint8_t *c = (uint8_t *)p;
+    while (n) {
+        struct pollfd pf = { .fd = g_dfd, .events = POLLIN };
+        int pr = poll(&pf, 1, tmo);
+        if (pr <= 0) return -1;
+        ssize_t k = read(g_dfd, c, n);
+        if (k <= 0) { if (k < 0 && errno == EINTR) continue; db_close(); return -1; }
+        c += k; n -= (size_t)k;
+    }
+    return 0;
+}
+static uint32_t db_send_call(const char *dest, const char *path, const char *iface,
+                             const char *member, const uint8_t *ay, size_t ayn) {
+    if (g_dfd < 0) return 0;
+    DBuf body = {0}, h = {0}, m = {0};
+    if (ay) { db_u32(&body, (uint32_t)ayn); db_put(&body, ay, ayn); }
+    db_hfield(&h, 1, "o", path);
+    db_hfield(&h, 2, "s", iface);
+    db_hfield(&h, 3, "s", member);
+    db_hfield(&h, 6, "s", dest);
+    if (ay) db_hfield(&h, 8, "g", "ay");
+    uint32_t serial = g_dserial++;
+    uint8_t fix[4] = { 'l', 1, 0, 1 };
+    db_put(&m, fix, 4);
+    uint32_t bl = (uint32_t)body.n; db_put(&m, &bl, 4);
+    db_put(&m, &serial, 4);
+    uint32_t hl = (uint32_t)h.n; db_put(&m, &hl, 4);
+    db_put(&m, h.b, h.n); db_pad(&m, 8);
+    if (body.n) db_put(&m, body.b, body.n);
+    int r = db_wr(m.b, m.n);
+    free(body.b); free(h.b); free(m.b);
+    return r < 0 ? 0 : serial;
+}
+static uint32_t db_send_call_str(const char *dest, const char *path, const char *iface,
+                                 const char *member, const char *arg) {
+    if (g_dfd < 0) return 0;
+    DBuf body = {0}, h = {0}, m = {0};
+    db_str(&body, arg);
+    db_hfield(&h, 1, "o", path);
+    db_hfield(&h, 2, "s", iface);
+    db_hfield(&h, 3, "s", member);
+    db_hfield(&h, 6, "s", dest);
+    db_hfield(&h, 8, "g", "s");
+    uint32_t serial = g_dserial++;
+    uint8_t fix[4] = { 'l', 1, 0, 1 };
+    db_put(&m, fix, 4);
+    uint32_t bl = (uint32_t)body.n; db_put(&m, &bl, 4);
+    db_put(&m, &serial, 4);
+    uint32_t hl = (uint32_t)h.n; db_put(&m, &hl, 4);
+    db_put(&m, h.b, h.n); db_pad(&m, 8);
+    db_put(&m, body.b, body.n);
+    int r = db_wr(m.b, m.n);
+    free(body.b); free(h.b); free(m.b);
+    return r < 0 ? 0 : serial;
+}
+
+typedef void (*vol_sig_cb)(int vt, int vl);
+
+/* Read and dispatch D-Bus messages until timeout or matching reply serial (>0).
+ * Any NotifyAudioVolumeStep / NotifyAudioVolumeStepChangeEvent signals are dispatched immediately via cb. */
+static int db_pump(uint32_t wait_serial, uint8_t *out_ay, int out_cap, int tmo_ms, vol_sig_cb cb) {
+    if (g_dfd < 0) return -1;
+    int64_t until = now_mono_ms() + tmo_ms;
+    for (;;) {
+        int64_t left = until - now_mono_ms();
+        if (left <= 0) return wait_serial ? -1 : 0;
+        struct pollfd pf = { .fd = g_dfd, .events = POLLIN };
+        int pr = poll(&pf, 1, (int)left);
+        if (pr < 0) { if (errno == EINTR) continue; db_close(); return -1; }
+        if (pr == 0) return wait_serial ? -1 : 0;
+
+        uint8_t fx[16];
+        if (db_rd(fx, 16, 1000) < 0) return -1;
+        if (fx[0] != 'l') { db_close(); return -1; }
+        uint32_t bl = 0, hl = 0;
+        memcpy(&bl, fx + 4, 4);
+        memcpy(&hl, fx + 12, 4);
+        size_t pad = (8 - ((16 + hl) % 8)) % 8;
+        size_t rest = hl + pad + bl;
+        if (rest > (1u << 18)) { db_close(); return -1; }
+        uint8_t *x = malloc(rest + 1);
+        if (!x || db_rd(x, rest, 1000) < 0) { free(x); db_close(); return -1; }
+
+        uint32_t rs = 0;
+        char member[96] = "";
+        char sig_body[16] = "";
+        size_t o = 0;
+        while (o < hl) {
+            o = (o + 7) & ~(size_t)7;
+            if (o >= hl) break;
+            uint8_t code = x[o++], sl = x[o++];
+            char sig = (char)x[o]; o += sl + 1;
+            if (sig == 'u') {
+                o = (o + 3) & ~(size_t)3;
+                uint32_t v; memcpy(&v, x + o, 4); o += 4;
+                if (code == 5) rs = v;
+            } else if (sig == 's' || sig == 'o') {
+                o = (o + 3) & ~(size_t)3;
+                uint32_t l; memcpy(&l, x + o, 4); o += 4;
+                if (code == 3 && l < sizeof(member)) { memcpy(member, x + o, l); member[l] = 0; }
+                o += l + 1;
+            } else if (sig == 'g') {
+                uint8_t l = x[o++];
+                if (code == 8 && l < sizeof(sig_body)) { memcpy(sig_body, x + o, l); sig_body[l] = 0; }
+                o += l + 1;
+            } else {
+                break;
+            }
+        }
+
+        /* Dispatch live volume signals immediately */
+        if (fx[1] == 4 && cb && bl >= 4 && strcmp(sig_body, "ay") == 0 &&
+            (strcmp(member, "NotifyAudioVolumeStep") == 0 ||
+             strcmp(member, "NotifyAudioVolumeStepChangeEvent") == 0 ||
+             strcmp(member, "NotifySetAudioVolume") == 0)) {
+            size_t bo = hl + pad;
+            uint32_t aylen = 0;
+            memcpy(&aylen, x + bo, 4);
+            if (bo + 4 + aylen <= rest && aylen >= 2) {
+                uint8_t b0 = x[bo + 4];
+                uint8_t b1 = x[bo + 5];
+                if (b1 <= 45) cb((int)b0, (int)b1);
+            }
+        }
+
+        if (wait_serial > 0 && (fx[1] == 2 || fx[1] == 3) && rs == wait_serial) {
+            if (fx[1] == 2) {
+                int cp = 0;
+                if (out_ay && out_cap > 0 && bl >= 4 && strcmp(sig_body, "ay") == 0) {
+                    size_t bo = hl + pad;
+                    uint32_t aylen = 0;
+                    memcpy(&aylen, x + bo, 4);
+                    if (bo + 4 + aylen <= rest) {
+                        cp = (int)aylen < out_cap ? (int)aylen : out_cap;
+                        memcpy(out_ay, x + bo + 4, (size_t)cp);
+                    }
+                }
+                free(x);
+                return cp;
+            }
+            free(x);
+            return -2; /* D-Bus method error */
+        }
+        free(x);
+    }
+}
+
+static int dbus_init(void) {
+    if (g_dfd >= 0) return 0;
+    g_dfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (g_dfd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/var/run/dbus/system_bus_socket");
+    socklen_t al = sizeof(a);
+    const char *e = getenv("DBUS_SYSTEM_BUS_ADDRESS");
+    if (e) {
+        const char *v; char tmp[100];
+        if ((v = strstr(e, "unix:path="))) {
+            snprintf(tmp, sizeof(tmp), "%s", v + 10); tmp[strcspn(tmp, ",;")] = 0;
+            snprintf(a.sun_path, sizeof(a.sun_path), "%s", tmp);
+        } else if ((v = strstr(e, "unix:abstract="))) {
+            snprintf(tmp, sizeof(tmp), "%s", v + 14); tmp[strcspn(tmp, ",;")] = 0;
+            memset(a.sun_path, 0, sizeof(a.sun_path)); memcpy(a.sun_path + 1, tmp, strlen(tmp));
+            al = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(tmp));
+        }
+    }
+    if (connect(g_dfd, (struct sockaddr *)&a, al) < 0) { db_close(); return -1; }
+    char uid[16], hex[40] = "", line[256];
+    snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
+    for (char *p = uid; *p; p++) snprintf(hex + strlen(hex), sizeof(hex) - strlen(hex), "%02x", (unsigned char)*p);
+    char auth[96];
+    int n = snprintf(auth, sizeof(auth), "AUTH EXTERNAL %s\r\n", hex);
+    if (db_wr("\0", 1) < 0 || db_wr(auth, (size_t)n) < 0) { db_close(); return -1; }
+    size_t k = 0;
+    while (k < sizeof(line) - 1) { if (db_rd(line + k, 1, 2000) < 0) break; if (line[k++] == '\n') break; }
+    line[k] = 0;
+    if (strncmp(line, "OK ", 3) != 0 || db_wr("BEGIN\r\n", 7) < 0) { db_close(); return -1; }
+    uint32_t s = db_send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", NULL, 0);
+    if (!s || db_pump(s, NULL, 0, 2000, NULL) < 0) { db_close(); return -1; }
+    uint32_t sm = db_send_call_str("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "AddMatch", "type='signal',interface='com.lge.car.micom.audio'");
+    if (sm) (void)db_pump(sm, NULL, 0, 1000, NULL);
+    return 0;
+}
+
+/* ==================== State & MICOM Audio Operations ==================== */
+static int g_vol_known = 0;
+static int g_cur_vol = 10;
+static int g_base_vol = 10;
+static int g_cur_boost = 0;
+static int g_paused_zero = 0;
+static int g_last_src_grp = -1;
+static int g_nonmedia_active = 0;
+static int64_t g_self_step_until = 0;
+static int64_t g_manual_cooldown_until = 0;
+static int64_t g_nonmedia_until = 0;
+
+static void on_volume_signal(int vt, int vl) {
+    int64_t tnow = now_mono_ms();
+    if (!is_media_vol_type(vt)) {
+        /* Phone call / Navi TTS / VR volume event: pause auto-stepping so we never alter call/TTS volume */
+        g_nonmedia_active = 1;
+        g_nonmedia_until = tnow + 5000;
+        return;
+    }
+    g_nonmedia_active = 0;
+    int grp = media_source_group(vt);
+    int src_switched = (grp >= 0 && g_last_src_grp >= 0 && grp != g_last_src_grp);
+    if (grp >= 0) g_last_src_grp = grp;
+
+    g_cur_vol = vl;
+    g_vol_known = 1;
+
+    if (src_switched) {
+        /* Audio source switched (e.g. DAB -> Android Auto): adopt the new source's stored volume as base */
+        g_cur_boost = 0;
+        g_base_vol = vl;
+        g_paused_zero = (vl == 0);
+        g_manual_cooldown_until = tnow + 2000;
+        return;
+    }
+
+    if (tnow > g_self_step_until) {
+        /* Manual knob / steering wheel change by user */
+        if (vl == 0) {
+            g_paused_zero = 1;
+            g_cur_boost = 0;
+            g_base_vol = 0;
+        } else {
+            g_paused_zero = 0;
+            g_base_vol = vl - g_cur_boost;
+            if (g_base_vol < 1) g_base_vol = 1;
+            if (g_base_vol > VOL_MAX_CAP) g_base_vol = VOL_MAX_CAP;
+        }
+        g_manual_cooldown_until = tnow + 3500;
+    }
+}
+
+static int micom_ask_volume_info(int *vt_out, int *vl_out) {
+    if (dbus_init() < 0) return -1;
+    uint8_t ay[128];
+    uint32_t s = db_send_call(MICOM_DEST, MICOM_PATH, MICOM_IFACE, "AskVolumeInfo", NULL, 0);
+    if (!s) return -1;
+    int n = db_pump(s, ay, (int)sizeof(ay), 1200, on_volume_signal);
+    if (n <= 0) return -1;
+    return decode_ask_volume_info(ay, n, vt_out, vl_out);
+}
+
 static int micom_set_volume(int vol) {
     if (vol < 0) vol = 0;
     if (vol > VOL_MAX_CAP) vol = VOL_MAX_CAP;
+    if (dbus_init() < 0) return -1;
 
     /* Arm silent OSD suppression BEFORE sending D-Bus call so AppOSDManager never pops up */
     char qbuf[48];
     snprintf(qbuf, sizeof(qbuf), "%lld\n", (long long)(now_epoch_ms() + QUIET_MS));
     write_atomic(QUIET_FILE, qbuf);
 
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            close(devnull);
-        }
-        char arg[32];
-        snprintf(arg, sizeof(arg), "array:byte:%d", vol);
-        const char *bin = (access(DBUS_BIN, X_OK) == 0) ? DBUS_BIN : "/usr/bin/dbus-send";
-        execl(bin, "AppEngineerMode",
-              "--system", "--type=method_call",
-              "--dest=com.lge.car.micom", "/Audio",
-              "com.lge.car.micom.audio.SetCurrentModeVolume",
-              arg, (char *)NULL);
-        _exit(127);
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+    uint8_t b = (uint8_t)vol;
+    uint32_t s = db_send_call(MICOM_DEST, MICOM_PATH, MICOM_IFACE, "SetCurrentModeVolume", &b, 1);
+    if (!s) return -1;
+    return (db_pump(s, NULL, 0, 800, on_volume_signal) >= 0) ? 0 : -1;
 }
 
-/* Parse hex bytes from dbus-send "array of bytes [ ... ]" and extract byte 52 (0x34 = active mode volume,
- * verified in AppOSDManager @ 0x43f5e). Returns -1 if payload has <= 52 bytes or invalid value. */
-static int parse_ask_volume_info_byte52(const char *buf) {
-    const char *p = strstr(buf, "array of bytes [");
-    if (!p) return -1;
-    p += 16;
-    int idx = 0;
-    while (*p && *p != ']') {
-        while (*p && isspace((unsigned char)*p)) p++;
-        if (*p == ']' || !*p) break;
-        if (isxdigit((unsigned char)p[0]) && isxdigit((unsigned char)p[1])) {
-            unsigned int b = 0;
-            if (sscanf(p, "%2x", &b) == 1) {
-                if (idx == 52) return (b <= 45) ? (int)b : -1;
-                idx++;
-            }
-            p += 2;
-        } else {
-            p++;
-        }
+static void sync_from_ask(void) {
+    int vt = -1, vl = -1;
+    if (micom_ask_volume_info(&vt, &vl) != 0) return;
+    if (!is_media_vol_type(vt)) {
+        g_nonmedia_active = 1;
+        g_nonmedia_until = now_mono_ms() + 2500;
+        return;
     }
-    return -1;
+    g_nonmedia_active = 0;
+    int grp = media_source_group(vt);
+    if (!g_vol_known) {
+        g_cur_vol = vl;
+        g_base_vol = vl;
+        g_cur_boost = 0;
+        g_paused_zero = (vl == 0);
+        g_vol_known = 1;
+        if (grp >= 0) g_last_src_grp = grp;
+    } else if (grp >= 0 && g_last_src_grp >= 0 && grp != g_last_src_grp) {
+        /* Source changed silently without a volume step signal */
+        g_last_src_grp = grp;
+        g_cur_vol = vl;
+        g_base_vol = vl;
+        g_cur_boost = 0;
+        g_paused_zero = (vl == 0);
+    } else if (grp >= 0 && g_last_src_grp < 0) {
+        g_last_src_grp = grp;
+    }
 }
 
-/* Ask MICOM for initial active-mode volume via AskVolumeInfo (byte 52 / 0x34) */
-static int micom_ask_current_volume(void) {
-    int pfd[2];
-    if (pipe(pfd) < 0) return -1;
-    pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); return -1; }
-    if (pid == 0) {
-        close(pfd[0]);
-        dup2(pfd[1], STDOUT_FILENO);
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
-        close(pfd[1]);
-        const char *bin = (access(DBUS_BIN, X_OK) == 0) ? DBUS_BIN : "/usr/bin/dbus-send";
-        execl(bin, "AppEngineerMode",
-              "--system", "--print-reply", "--reply-timeout=1500",
-              "--dest=com.lge.car.micom", "/Audio",
-              "com.lge.car.micom.audio.AskVolumeInfo", (char *)NULL);
-        _exit(127);
-    }
-    close(pfd[1]);
-    char buf[4096];
-    size_t got = 0;
-    while (got < sizeof(buf) - 1) {
-        ssize_t n = read(pfd[0], buf + got, sizeof(buf) - 1 - got);
-        if (n <= 0) break;
-        got += (size_t)n;
-    }
-    close(pfd[0]);
-    int st = 0;
-    waitpid(pid, &st, 0);
-    buf[got] = '\0';
-
-    return parse_ask_volume_info_byte52(buf);
-}
-
-/*
- * Parse NotifyAudioVolumeStep / NotifyAudioVolumeStepChangeEvent payload bytes.
- * Returns 1 if a valid (vtype, vlevel) pair was extracted.
- */
-static int parse_hex_pair(const char *line, int *vtype, int *vlevel) {
-    unsigned int b0 = 0, b1 = 0;
-    const char *p = line;
-    while (*p && isspace((unsigned char)*p)) p++;
-    if (sscanf(p, "%2x %2x", &b0, &b1) == 2 && b1 <= 45) {
-        *vtype = (int)b0;
-        *vlevel = (int)b1;
-        return 1;
-    }
-    return 0;
-}
-
-static int is_media_vol_type(int vt) {
-    /* Main/media/dial/encoder volume types (0x80, 0x8a, 0x00, 0x01, 0x02, 0x03, etc.).
-     * Exclude known non-media types like BT call / VR / Navi TTS / Ringtone if needed.
-     * In Gen5W AppMPAutoTest, 0x80 (dial) and 0x8a (encoder) are the standard media volume steps. */
-    if (vt == 0x80 || vt == 0x8a || vt == 0x00 || vt == 0x01) return 1;
-    /* Also allow low media source IDs (< 0x20) and 0x80..0x8f dial/steering/set events */
-    if ((vt >= 0x80 && vt <= 0x8f) || vt < 0x10) return 1;
-    return 0;
-}
-
-static void publish_status(int mode, double spd, int base_vol, int cur_boost, int cur_vol, int known, int paused) {
+static void publish_status(int mode, double spd) {
     char buf[256];
     snprintf(buf, sizeof(buf),
              "{\"on\":%d,\"mode\":%d,\"spd\":%.1f,\"base\":%d,\"boost\":%d,\"cur\":%d,\"known\":%d,\"paused\":%d}\n",
-             mode > 0 ? 1 : 0, mode, spd, base_vol, cur_boost, cur_vol, known, paused);
+             mode > 0 ? 1 : 0, mode, spd, g_base_vol, g_cur_boost, g_cur_vol, g_vol_known, g_paused_zero);
     write_atomic(STATUS_FILE, buf);
 }
 
 static int self_test(void) {
-    /* Verify monotonic curve across 0..210 km/h for all 3 modes */
     int b0 = compute_target_boost(2, 0.0, 0);
     int b50 = compute_target_boost(2, 60.0, 0);
     int b120 = compute_target_boost(2, 120.0, 0);
@@ -299,13 +550,11 @@ static int self_test(void) {
         fprintf(stderr, "FAIL curve mode 2: 0=%d 60=%d 120=%d 160=%d 210=%d\n", b0, b50, b120, b160, b210);
         return 1;
     }
-    /* Verify hysteresis: dropping slightly from 160 -> 154 should NOT drop boost */
     int b_hold = compute_target_boost(2, 154.0, b160);
     if (b_hold != b160) {
         fprintf(stderr, "FAIL hysteresis: at 160=%d, at 154=%d\n", b160, b_hold);
         return 1;
     }
-    /* Verify mode 3 (Stark) > mode 2 (Mittel) > mode 1 (Sanft) at 210 km/h */
     int s1 = compute_target_boost(1, 210.0, 0);
     int s2 = compute_target_boost(2, 210.0, 0);
     int s3 = compute_target_boost(3, 210.0, 0);
@@ -313,21 +562,25 @@ static int self_test(void) {
         fprintf(stderr, "FAIL mode scaling at 210: s1=%d s2=%d s3=%d\n", s1, s2, s3);
         return 1;
     }
-    /* Verify hex parser + 53-byte AskVolumeInfo byte 52 parser */
-    int vt = 0, vl = 0;
-    if (!parse_hex_pair("      80 12\n", &vt, &vl) || vt != 0x80 || vl != 0x12) {
-        fprintf(stderr, "FAIL parse_hex_pair\n");
+    /* Verify Gen5W media vs non-media volumeType classification (DAB, BT, CarPlay, Android Auto vs Call/Navi/VR) */
+    if (!is_media_vol_type(0x14) || !is_media_vol_type(0x32) || !is_media_vol_type(0x61) ||
+        !is_media_vol_type(0x65) || !is_media_vol_type(0x68) || !is_media_vol_type(0x80) ||
+        is_media_vol_type(0x40) || is_media_vol_type(0x50) || is_media_vol_type(0x90)) {
+        fprintf(stderr, "FAIL is_media_vol_type classification\n");
         return 1;
     }
-    char fake_ask[512];
-    strcpy(fake_ask, "method return\n   array of bytes [\n      ");
-    for (int i = 0; i < 52; i++) strcat(fake_ask, "05 ");
-    strcat(fake_ask, "12 00\n   ]\n");
-    if (parse_ask_volume_info_byte52(fake_ask) != 0x12) {
-        fprintf(stderr, "FAIL parse_ask_volume_info_byte52\n");
+    /* Verify 53-byte AskVolumeInfo binary decoder (byte 0x22 = vt, byte 0x34 = vl) */
+    uint8_t fake[54];
+    memset(fake, 5, sizeof(fake));
+    fake[0x22] = 0x68; /* Android Auto */
+    fake[0x34] = 18;
+    int vt = -1, vl = -1;
+    if (decode_ask_volume_info(fake, sizeof(fake), &vt, &vl) != 0 || vt != 0x68 || vl != 18) {
+        fprintf(stderr, "FAIL decode_ask_volume_info\n");
         return 1;
     }
-    printf("ndg_speedvol self-test OK (210 km/h boosts: Sanft=+%d, Mittel=+%d, Stark=+%d)\n", s1, s2, s3);
+    printf("ndg_speedvol self-test OK (path=%s, 210 km/h boosts: Sanft=+%d, Mittel=+%d, Stark=+%d)\n",
+           MICOM_PATH, s1, s2, s3);
     return 0;
 }
 
@@ -338,195 +591,84 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_sig);
     signal(SIGPIPE, SIG_IGN);
 
-    /* Spawn persistent dbus-monitor --system for real-time manual volume tracking */
-    int pfd[2];
-    pid_t mon_pid = -1;
-    if (pipe(pfd) == 0) {
-        mon_pid = fork();
-        if (mon_pid == 0) {
-            close(pfd[0]);
-            dup2(pfd[1], STDOUT_FILENO);
-            int dn = open("/dev/null", O_WRONLY);
-            if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
-            close(pfd[1]);
-            execl("/usr/bin/dbus-monitor", "dbus-monitor", "--system",
-                  "type='signal',interface='com.lge.car.micom.audio'", (char *)NULL);
-            _exit(127);
-        }
-        close(pfd[1]);
-        fcntl(pfd[0], F_SETFL, O_NONBLOCK);
-    } else {
-        pfd[0] = -1;
-    }
-
-    int vol_known = 0;
-    int cur_vol = 10;
-    int base_vol = 10;
-    int cur_boost = 0;
-    int paused_zero = 0;
-
-    int init_v = micom_ask_current_volume();
-    if (init_v >= 0) {
-        cur_vol = init_v;
-        base_vol = init_v;
-        vol_known = 1;
-        paused_zero = (init_v == 0);
-    }
+    (void)dbus_init();
+    sync_from_ask();
 
     double spd_ema = 0.0;
     int spd_init = 0;
-    int64_t self_step_until = 0;
-    int64_t manual_cooldown_until = 0;
     int64_t last_step_ms = 0;
     int64_t last_tick_ms = 0;
-
-    /* Line buffer for dbus-monitor stdout */
-    char lbuf[1024];
-    size_t llen = 0;
-    int in_vol_sig = 0;
-    int wait_bytes = 0;
+    int64_t last_ask_ms = now_mono_ms();
 
     while (!g_stop) {
-        struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
-        int pr = (pfd[0] >= 0) ? poll(&pf, 1, 400) : (usleep(400000), 0);
-
-        if (pr > 0 && (pf.revents & POLLIN)) {
-            char rbuf[512];
-            ssize_t n = read(pfd[0], rbuf, sizeof(rbuf));
-            if (n > 0) {
-                for (ssize_t i = 0; i < n; i++) {
-                    char c = rbuf[i];
-                    if (c == '\n' || llen >= sizeof(lbuf) - 1) {
-                        lbuf[llen] = '\0';
-                        if (strstr(lbuf, "member=NotifyAudioVolumeStep")) {
-                            in_vol_sig = 1;
-                            wait_bytes = 0;
-                        } else if (strstr(lbuf, "signal ") || strstr(lbuf, "method ")) {
-                            in_vol_sig = 0;
-                            wait_bytes = 0;
-                        } else if (in_vol_sig && strstr(lbuf, "array of bytes [")) {
-                            char *br = strstr(lbuf, "array of bytes [") + 16;
-                            int vt = 0, vl = 0;
-                            if (parse_hex_pair(br, &vt, &vl)) {
-                                if (is_media_vol_type(vt)) {
-                                    int64_t tnow = now_mono_ms();
-                                    cur_vol = vl;
-                                    vol_known = 1;
-                                    if (tnow > self_step_until) {
-                                        /* Manual knob/steering change by user! */
-                                        if (vl == 0) {
-                                            paused_zero = 1;
-                                            cur_boost = 0;
-                                            base_vol = 0;
-                                        } else {
-                                            paused_zero = 0;
-                                            base_vol = vl - cur_boost;
-                                            if (base_vol < 1) base_vol = 1;
-                                            if (base_vol > VOL_MAX_CAP) base_vol = VOL_MAX_CAP;
-                                        }
-                                        manual_cooldown_until = tnow + 4000;
-                                    }
-                                }
-                                in_vol_sig = 0;
-                                wait_bytes = 0;
-                            } else {
-                                wait_bytes = 1;
-                            }
-                        } else if (in_vol_sig && wait_bytes) {
-                            int vt = 0, vl = 0;
-                            if (parse_hex_pair(lbuf, &vt, &vl)) {
-                                if (is_media_vol_type(vt)) {
-                                    int64_t tnow = now_mono_ms();
-                                    cur_vol = vl;
-                                    vol_known = 1;
-                                    if (tnow > self_step_until) {
-                                        if (vl == 0) {
-                                            paused_zero = 1;
-                                            cur_boost = 0;
-                                            base_vol = 0;
-                                        } else {
-                                            paused_zero = 0;
-                                            base_vol = vl - cur_boost;
-                                            if (base_vol < 1) base_vol = 1;
-                                            if (base_vol > VOL_MAX_CAP) base_vol = VOL_MAX_CAP;
-                                        }
-                                        manual_cooldown_until = tnow + 4000;
-                                    }
-                                }
-                            }
-                            in_vol_sig = 0;
-                            wait_bytes = 0;
-                        }
-                        llen = 0;
-                    } else {
-                        lbuf[llen++] = c;
-                    }
-                }
-            }
+        if (g_dfd >= 0) {
+            (void)db_pump(0, NULL, 0, 350, on_volume_signal);
+        } else {
+            usleep(350000);
+            (void)dbus_init();
         }
 
         int64_t now = now_mono_ms();
-        if (now - last_tick_ms < 500) continue;
+        if (now - last_tick_ms < 450) continue;
         last_tick_ms = now;
 
         int mode = read_mode();
         double raw_spd = 0.0;
         if (read_speed_kmh(&raw_spd)) {
             if (!spd_init) { spd_ema = raw_spd; spd_init = 1; }
-            else spd_ema = 0.80 * spd_ema + 0.20 * raw_spd;  /* ~2.5 s EMA smoothing */
+            else spd_ema = 0.80 * spd_ema + 0.20 * raw_spd;
         }
 
         if (mode == 0) {
-            /* If user turned SPEED_VOL off while boosted, smoothly restore base_vol once */
-            if (vol_known && !paused_zero && cur_boost > 0 && now - last_step_ms >= 900) {
-                int next_v = cur_vol - 1;
-                if (next_v < base_vol) next_v = base_vol;
-                self_step_until = now + 1100;
+            if (g_vol_known && !g_paused_zero && !g_nonmedia_active && g_cur_boost > 0 && now - last_step_ms >= 900) {
+                int next_v = g_cur_vol - 1;
+                if (next_v < g_base_vol) next_v = g_base_vol;
+                g_self_step_until = now + 1100;
                 if (micom_set_volume(next_v) == 0) {
-                    cur_vol = next_v;
-                    cur_boost--;
+                    g_cur_vol = next_v;
+                    g_cur_boost--;
                     last_step_ms = now;
                 }
             }
-            publish_status(0, spd_ema, base_vol, cur_boost, cur_vol, vol_known, paused_zero);
+            publish_status(0, spd_ema);
             continue;
         }
 
-        if (!vol_known) {
-            int v = micom_ask_current_volume();
-            if (v >= 0) {
-                cur_vol = v;
-                base_vol = v;
-                vol_known = 1;
-                paused_zero = (v == 0);
-            }
+        /* Query AskVolumeInfo aggressively until known, and every 5 s thereafter to catch silent source switches */
+        if (!g_vol_known || (now - last_ask_ms >= 5000 && now > g_self_step_until)) {
+            last_ask_ms = now;
+            sync_from_ask();
         }
 
-        if (vol_known && !paused_zero && now >= manual_cooldown_until) {
-            int want_boost = compute_target_boost(mode, spd_ema, cur_boost);
-            int want_vol = base_vol + want_boost;
+        if (g_nonmedia_active && now >= g_nonmedia_until) {
+            sync_from_ask();
+        }
+
+        if (g_vol_known && !g_paused_zero && !g_nonmedia_active &&
+            now >= g_nonmedia_until && now >= g_manual_cooldown_until) {
+            int want_boost = compute_target_boost(mode, spd_ema, g_cur_boost);
+            int want_vol = g_base_vol + want_boost;
             if (want_vol > VOL_MAX_CAP) want_vol = VOL_MAX_CAP;
             if (want_vol < 1) want_vol = 1;
 
-            if (want_vol != cur_vol && (now - last_step_ms >= 1200)) {
-                int step = (want_vol > cur_vol) ? 1 : -1;
-                int next_v = cur_vol + step;
-                self_step_until = now + 1100;
+            if (want_vol != g_cur_vol && (now - last_step_ms >= 1100)) {
+                int step = (want_vol > g_cur_vol) ? 1 : -1;
+                int next_v = g_cur_vol + step;
+                g_self_step_until = now + 1100;
                 if (micom_set_volume(next_v) == 0) {
-                    cur_vol = next_v;
-                    cur_boost = cur_vol - base_vol;
-                    if (cur_boost < 0) cur_boost = 0;
+                    g_cur_vol = next_v;
+                    g_cur_boost = g_cur_vol - g_base_vol;
+                    if (g_cur_boost < 0) g_cur_boost = 0;
                     last_step_ms = now;
                 }
             }
         }
 
-        publish_status(mode, spd_ema, base_vol, cur_boost, cur_vol, vol_known, paused_zero);
+        publish_status(mode, spd_ema);
     }
 
-    if (mon_pid > 0) { kill(mon_pid, SIGTERM); waitpid(mon_pid, NULL, 0); }
-    if (pfd[0] >= 0) close(pfd[0]);
+    db_close();
     unlink(QUIET_FILE);
-    publish_status(0, spd_ema, base_vol, 0, cur_vol, vol_known, paused_zero);
+    publish_status(0, spd_ema);
     return 0;
 }

@@ -204,7 +204,7 @@ KILLP="$KILLP CANService"
 KILLP="$KILLP SetCANMicomRecv micom.audio',eavesdrop"
 KILLP="$KILLP modules/screen/record.sh"
 KILLP="$KILLP CANService"                              # SIGTERM -> a running preconditioning timer sends the factory cancel
-KILLP="$KILLP modules/n-sound/ .ndg_nsound_bin/ndg_nsound .ndg_svol_bin/ndg_speedvol"   # the n-sound supervisors + speed-vol daemon
+KILLP="$KILLP modules/n-sound/ .ndg_nsound_bin/ndg_nsound .ndg_svol_bin/"   # the n-sound supervisors + speed-vol daemon
 KILLP="$KILLP AppTestAgent"                           # N Sound audio overlay: SIGTERM -> it closes the mixing channel
 # kill processes whose command line contains any pattern. pgrep -f when this busybox has it (one process per pattern);
 # else a /proc walk, which forks `tr` per process and took 7-18 s at boot on-car - so callers skip it when nothing of
