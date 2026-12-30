@@ -201,6 +201,7 @@ static void handle_api_all(int fd) {
     char *lv = read_file_text("/tmp/.ndg_diag_live.json", 8192);
     char *ot = read_file_text("/tmp/.ndg_ota_status.json", 1024);
     char *md = read_file_text("/tmp/.ndg_macdev.json", 1024);
+    char *sv = read_file_text("/tmp/.ndg_svol_status.json", 512);
     char setj[4096];
     build_settings_json(setj, sizeof(setj));
 
@@ -239,9 +240,10 @@ static void handle_api_all(int fd) {
     char *out = (char *)malloc(cap);
     if (out) {
         int n = snprintf(out, cap,
-            "{\"ver\":\"%s\",\"macdev\":%s,\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"ota\":%s,\"settings\":%s}",
+            "{\"ver\":\"%s\",\"macdev\":%s,\"speedvol\":%s,\"state\":%s,\"can\":%s,\"fast\":%s,\"diag\":%s,\"live\":%s,\"ota\":%s,\"settings\":%s}",
             ver,
             looks_json(md) ? md : "null",
+            looks_json(sv) ? sv : "null",
             looks_json(st) ? st : "null",
             looks_json(cn) ? cn : "null",
             looks_json(fs) ? fs : "null",
@@ -252,7 +254,7 @@ static void handle_api_all(int fd) {
         if (n > 0) send_resp(fd, "200 OK", "application/json", out, (size_t)n);
         free(out);
     }
-    free(st); free(cn); free(fs); free(dg); free(lv); free(ot); free(md);
+    free(st); free(cn); free(fs); free(dg); free(lv); free(ot); free(md); free(sv);
 }
 
 static void handle_upload(int cfd, const char *hdr, const char *body_start, size_t body_have) {

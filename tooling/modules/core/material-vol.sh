@@ -115,7 +115,7 @@ Item {
         }
     }
 
-    function openOrUpdate(resetTimer) {
+    function doOpenOrUpdate(resetTimer) {
         hideAnim.stop()
         main.hiding = false
         if (volumeLoader.source == "") {
@@ -126,6 +126,27 @@ Item {
         volumeLoader.visible = true
         if (osdWrap.opacity < 0.99 || osdWrap.y !== 0) showAnim.restart()
         if (resetTimer) volumedelay(AppOSDEngine.getVTimeOut())
+    }
+
+    function openOrUpdate(resetTimer) {
+        // Silent OSD suppression for NDG Speed-Dependent Volume auto-steps (/tmp/.ndg_svol_quiet = epoch-ms deadline).
+        // Manual knob / steering-wheel volume changes always show the Material 3 pill normally.
+        try {
+            var x = new XMLHttpRequest()
+            x.onreadystatechange = function() {
+                if (x.readyState !== XMLHttpRequest.DONE) return
+                var until = parseInt((x.responseText || "").replace(/[^0-9]/g, ""), 10)
+                if (!isNaN(until) && Date.now() < until) {
+                    if (!volumeLoader.visible) AppOSDEngine.osdTimeOut(DISPLAY, 2, 22, 0)
+                    return
+                }
+                doOpenOrUpdate(resetTimer)
+            }
+            x.open("GET", "file:///tmp/.ndg_svol_quiet", true)
+            x.send()
+            return
+        } catch (e) {}
+        doOpenOrUpdate(resetTimer)
     }
 
     Connections {

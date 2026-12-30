@@ -144,5 +144,9 @@ fi
 if [ -f "$NDG_MODS/core/material-ui.sh" ]; then
   if [ "$(get MATERIAL_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-ui.sh" off; else L="$L" sh "$NDG_MODS/core/material-ui.sh" on; fi
 fi
+# SPEED_VOL: Speed-Dependent Real Hardware Volume (0..210 km/h, silent OSD on auto-steps)
+if [ -f "$NDG_MODS/core/speed-vol.sh" ]; then
+  if [ "$(get SPEED_VOL)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" on; fi
+fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0
