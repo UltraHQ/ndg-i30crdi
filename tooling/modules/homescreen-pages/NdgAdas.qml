@@ -75,10 +75,57 @@ Item {
     }
 
     NdgScrollHint { flick: sigF; visible: pg.tab === 1 && can }
-    // ================= tab 0: Overview — live animated scene (hub FAST feed, 100 ms) + history =================
+    // ================= tab 0: Overview — live animated scene (hub FAST feed, 100 ms) + smoothed readouts =================
     property var f: hub ? hub.f : ({})
     property bool eng: f.acc > 0
-    property real dist: f.obj ? Math.min(f.dist, 120) : 120
+    // EMA-smoothed radar & speed values (updated at 10 Hz, latched to display every 300 ms to eliminate digit flicker)
+    property bool _hadObj: false
+    property real sLead: 0
+    property real sRel: 0
+    property real sDist: 120
+    property real sHw: 0
+    property real sSpd: 0
+    property real sTtc: 0
+    property real dLead: 0
+    property real dRel: 0
+    property real dDist: 120
+    property real dHw: 0
+    property real dSpd: 0
+    property real dTtc: 0
+    property bool _spdInit: false
+
+    function _ema(cur, next, a) { return cur + (next - cur) * a }
+    function _latchDisp() {
+        pg.dLead = pg.sLead; pg.dRel = pg.sRel; pg.dDist = pg.sDist
+        pg.dHw = pg.sHw; pg.dSpd = pg.sSpd; pg.dTtc = pg.sTtc
+    }
+    onFChanged: {
+        if (!f || f.T === undefined) return
+        if (f.spd !== undefined) {
+            if (!pg._spdInit) { pg.sSpd = f.spd; pg.dSpd = f.spd; pg._spdInit = true }
+            else pg.sSpd = pg._ema(pg.sSpd, f.spd, 0.25)
+        }
+        if (f.obj === 1) {
+            var ld = f.lead || 0, rl = f.rel || 0, ds = f.dist || 0, hw = f.hw || 0, tc = f.ttc || 0
+            if (!pg._hadObj) {
+                pg._hadObj = true
+                pg.sLead = ld; pg.sRel = rl; pg.sDist = ds; pg.sHw = hw; pg.sTtc = tc
+                pg._latchDisp()
+            } else {
+                pg.sLead = pg._ema(pg.sLead, ld, 0.18)
+                pg.sRel  = pg._ema(pg.sRel,  rl, 0.18)
+                pg.sDist = pg._ema(pg.sDist, ds, 0.26)
+                pg.sHw   = (hw > 0) ? (pg.sHw > 0 ? pg._ema(pg.sHw, hw, 0.18) : hw) : 0
+                pg.sTtc  = (tc > 0) ? (pg.sTtc > 0 ? pg._ema(pg.sTtc, tc, 0.22) : tc) : 0
+            }
+        } else {
+            pg._hadObj = false
+            pg.sDist = 120; pg.sHw = 0; pg.sTtc = 0
+        }
+    }
+    Timer { interval: 300; running: pg.visible && pg.tab === 0; repeat: true; onTriggered: pg._latchDisp() }
+
+    property real dist: f.obj ? Math.min(pg.sDist, 120) : 120
     function tqW(v) { return Math.min(1, Math.abs(v || 0) / 3) }     // +-3 Nm full scale
     Item {
         visible: pg.tab === 0; x: 0; y: 52; width: pg.width; height: pg.height - 82
@@ -114,32 +161,32 @@ Item {
             // dynamic safety corridor between ego and lead vehicle (green >=1.8s, amber 1.0..1.8s, red <1.0s)
             Rectangle {
                 visible: pg.f.obj === 1
-                property real hw: pg.f.hw || 0
+                property real hw: pg.dHw
                 property real leadY: scene.yOf(pg.dist) + 22
                 x: scene.width / 2 - 42
                 y: leadY
                 width: 84
                 height: Math.max(0, (scene.yBot - 10) - leadY)
                 radius: 10
-                color: (pg.f.ttc > 0 && pg.f.ttc < 3.0) || (hw > 0 && hw < 1.0) ? "#30F06A5B"
+                color: (pg.dTtc > 0 && pg.dTtc < 3.0) || (hw > 0 && hw < 1.0) ? "#30F06A5B"
                        : ((hw > 0 && hw < 1.8) ? "#28E5B24C" : "#225BD17A")
                 Behavior on color { ColorAnimation { duration: 180 } }
             }
-            // lead vehicle with live speed + distance + delta badge
+            // lead vehicle with smoothed speed + distance + delta badge
             Rectangle {
                 id: lead; visible: pg.f.obj === 1; width: 112; height: 52; radius: 14
                 x: scene.width / 2 - width / 2 + Math.max(-140, Math.min(140, -(pg.f.olat || 0) * 50)); y: scene.yOf(pg.dist) - height / 2
-                Behavior on y { NumberAnimation { duration: 120 } }
-                Behavior on x { NumberAnimation { duration: 120 } }
-                color: (pg.f.rel < -10 || (pg.f.ttc > 0 && pg.f.ttc < 3.0)) ? "#5E231E" : "#1F3957"
-                border.color: (pg.f.rel < -10 || (pg.f.ttc > 0 && pg.f.ttc < 3.0)) ? "#F06A5B" : "#64B5F6"; border.width: 2
+                Behavior on y { NumberAnimation { duration: 140 } }
+                Behavior on x { NumberAnimation { duration: 140 } }
+                color: (pg.dRel < -10 || (pg.dTtc > 0 && pg.dTtc < 3.0)) ? "#5E231E" : "#1F3957"
+                border.color: (pg.dRel < -10 || (pg.dTtc > 0 && pg.dTtc < 3.0)) ? "#F06A5B" : "#64B5F6"; border.width: 2
                 Text { anchors.horizontalCenter: parent.horizontalCenter; y: 5; color: "#FFFFFF"; font.family: "HKMC_FONT_B"; font.pixelSize: 20
-                       text: pg.f.lead !== undefined ? Math.round(pg.f.lead) + " km/h" : "--" }
+                       text: pg.f.lead !== undefined ? Math.round(pg.dLead) + " km/h" : "--" }
                 Text { anchors.horizontalCenter: parent.horizontalCenter; y: 28; color: "#B8C7D9"; font.family: "HKMC_FONT_R"; font.pixelSize: 14
-                       text: (pg.f.dist !== undefined ? pg.f.dist.toFixed(0) + " m" : "") + (pg.f.hw > 0 ? (" · " + pg.f.hw.toFixed(1) + " s") : "") }
+                       text: (pg.f.dist !== undefined ? pg.dDist.toFixed(0) + " m" : "") + (pg.dHw > 0 ? (" · " + pg.dHw.toFixed(1) + " s") : "") }
                 Text { anchors.top: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.topMargin: 3; font.family: "HKMC_FONT_B"; font.pixelSize: 14
-                       color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#9AA7BA")
-                       text: pg.f.rel !== undefined ? ((pg.f.rel >= 0 ? "+" : "") + pg.f.rel.toFixed(0) + " km/h") : "" }
+                       color: pg.dRel < -5 ? "#F06A5B" : (pg.dRel > 3 ? "#5BD17A" : "#9AA7BA")
+                       text: pg.f.rel !== undefined ? ((pg.dRel >= 0 ? "+" : "") + Math.round(pg.dRel) + " km/h") : "" }
             }
             Text { visible: !pg.f.obj; anchors.horizontalCenter: parent.horizontalCenter; y: scene.yTop + 10; color: "#4A5260"; font.family: "HKMC_FONT_R"; font.pixelSize: 17; text: "Freie Fahrt · kein Vordermann" }
             // our car
@@ -171,32 +218,32 @@ Item {
         Column {
             id: rightCol
             x: 576; y: 0; width: parent.width - 576; height: parent.height; spacing: 14
-            // Hero card: Lead vehicle speed, distance, headway, ego speed & TTC
+            // Hero card: Lead vehicle speed, distance, headway, ego speed & TTC (smoothed for calm readability)
             Rectangle {
                 width: rightCol.width; height: 248; radius: 20; color: "#141923"
-                border.color: (pg.f.obj === 1 && ((pg.f.ttc > 0 && pg.f.ttc < 3.0) || (pg.f.hw > 0 && pg.f.hw < 1.0))) ? "#F06A5B"
+                border.color: (pg.f.obj === 1 && ((pg.dTtc > 0 && pg.dTtc < 3.0) || (pg.dHw > 0 && pg.dHw < 1.0))) ? "#F06A5B"
                               : (pg.f.obj === 1 ? "#64B5F6" : "#24FFFFFF"); border.width: pg.f.obj === 1 ? 2 : 1
                 Text { x: 22; y: 16; color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "VORDERMANN · RADAR" }
                 Rectangle {
-                    visible: pg.f.obj === 1 && pg.f.ttc > 0 && pg.f.ttc < 5.0
+                    visible: pg.f.obj === 1 && pg.dTtc > 0 && pg.dTtc < 5.0
                     anchors.right: parent.right; anchors.rightMargin: 20; y: 12
                     width: 112; height: 30; radius: 15; color: "#4A1D19"; border.color: "#F06A5B"; border.width: 1
-                    Text { anchors.centerIn: parent; color: "#F06A5B"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "TTC " + (pg.f.ttc || 0).toFixed(1) + " s" }
+                    Text { anchors.centerIn: parent; color: "#F06A5B"; font.family: "HKMC_FONT_B"; font.pixelSize: 16; text: "TTC " + pg.dTtc.toFixed(1) + " s" }
                 }
                 Row {
                     x: 22; y: 46; spacing: 18
                     Text {
                         color: pg.f.obj === 1 ? "#F4F7FA" : "#444B58"
                         font.family: "HKMC_FONT_B"; font.pixelSize: 78
-                        text: pg.f.obj === 1 ? String(Math.round(pg.f.lead || 0)) : "--"
+                        text: pg.f.obj === 1 ? String(Math.round(pg.dLead)) : "--"
                     }
                     Column {
                         y: 16; spacing: 4
                         Text { color: "#8D99AE"; font.family: "HKMC_FONT_B"; font.pixelSize: 26; text: "km/h" }
                         Text {
-                            color: pg.f.rel < -5 ? "#F06A5B" : (pg.f.rel > 3 ? "#5BD17A" : "#A3AEBE")
+                            color: pg.dRel < -5 ? "#F06A5B" : (pg.dRel > 3 ? "#5BD17A" : "#A3AEBE")
                             font.family: "HKMC_FONT_B"; font.pixelSize: 21
-                            text: pg.f.obj === 1 ? ("Δ " + (pg.f.rel >= 0 ? "+" : "") + (pg.f.rel || 0).toFixed(0) + " km/h") : "kein Ziel erfasst"
+                            text: pg.f.obj === 1 ? ("Δ " + (pg.dRel >= 0 ? "+" : "") + Math.round(pg.dRel) + " km/h") : "kein Ziel erfasst"
                         }
                     }
                 }
@@ -208,11 +255,11 @@ Item {
                         width: parent.pw; height: 78; radius: 16; color: "#1A212E"; border.color: "#2B3548"; border.width: 1
                         Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Abstand" }
                         Text { x: 16; y: 34; color: "#F4F7FA"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
-                               text: pg.f.obj === 1 ? (pg.f.dist.toFixed(1) + " m") : "--" }
+                               text: pg.f.obj === 1 ? (pg.dDist.toFixed(1) + " m") : "--" }
                     }
                     Rectangle {
                         width: parent.pw; height: 78; radius: 16; color: "#1A212E"
-                        property real hw: pg.f.hw || 0
+                        property real hw: pg.dHw
                         border.color: (pg.f.obj === 1 && hw > 0 && hw < 1.0) ? "#F06A5B" : ((pg.f.obj === 1 && hw > 0 && hw < 1.8) ? "#E5B24C" : "#2B3548")
                         border.width: (pg.f.obj === 1 && hw > 0 && hw < 1.8) ? 2 : 1
                         Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Zeitabstand" }
@@ -224,7 +271,7 @@ Item {
                         width: parent.pw; height: 78; radius: 16; color: "#1A212E"; border.color: "#2B3548"; border.width: 1
                         Text { x: 16; y: 10; color: "#8D99AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: "Eigene Geschw." }
                         Text { x: 16; y: 34; color: "#90CAF9"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
-                               text: pg.f.spd !== undefined ? (pg.f.spd.toFixed(0) + " km/h") : "--" }
+                               text: pg.f.spd !== undefined ? (Math.round(pg.dSpd) + " km/h") : "--" }
                     }
                 }
             }

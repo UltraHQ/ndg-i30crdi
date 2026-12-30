@@ -24,8 +24,12 @@ Item {
     property real ambC: NaN
 
     property real rpm: NaN
+    property real rpmSmooth: NaN
+    property real rpmDisp: NaN
     property real rpmPeak: 0
     property real boostBar: NaN
+    property real boostSmooth: NaN
+    property real boostDisp: NaN
     property real boostPeak: 0
     property bool hasBoost: !isNaN(boostBar)
     property string boostSrc: ""
@@ -33,6 +37,8 @@ Item {
     property real engNm: NaN
     property real engKw: NaN
     property real engPs: NaN
+    property real psSmooth: NaN
+    property real psDisp: NaN
     property real psPeak: 0
     property real thrPct: NaN
     property real brkBar: NaN
@@ -151,8 +157,17 @@ Item {
     property int tpUnit: 0
     property int tpWarn: 0
 
-    // 100 ms fast feed from hub.f (ndg_fast.json)
+    // 100 ms fast feed from hub.f (ndg_fast.json) with EMA smoothing for calm, readable RPM / Boost / PS digits
     property var ff: hub ? hub.f : ({})
+    function _emaN(cur, next, a) { return isNaN(cur) ? next : (cur + (next - cur) * a) }
+    Timer {
+        interval: 260; running: pg.visible; repeat: true
+        onTriggered: {
+            if (!isNaN(pg.rpmSmooth)) pg.rpmDisp = Math.round(pg.rpmSmooth / 10) * 10
+            if (!isNaN(pg.boostSmooth)) pg.boostDisp = pg.boostSmooth
+            if (!isNaN(pg.psSmooth)) pg.psDisp = pg.psSmooth
+        }
+    }
     onFfChanged: {
         if (!ff || ff.T === undefined) return
         if (ff.eok) {
@@ -165,15 +180,24 @@ Item {
         if (!isNaN(ff.spd) && ff.fs !== "none") pg.spd = ff.spd
         if (ff.ice && ff.ice.ok === 1) {
             pg.rpm = ff.ice.rpm
+            pg.rpmSmooth = pg._emaN(pg.rpmSmooth, ff.ice.rpm, 0.22)
+            if (isNaN(pg.rpmDisp)) pg.rpmDisp = Math.round(pg.rpmSmooth / 10) * 10
             if (pg.rpm > pg.rpmPeak) pg.rpmPeak = pg.rpm
             pg.thrPct = ff.ice.thr
             pg.brkBar = ff.ice.brk
             if (hub && hub.cOk("BOOST_BAR")) {
                 pg.boostBar = ff.ice.bst
+                pg.boostSmooth = pg._emaN(pg.boostSmooth, ff.ice.bst, 0.25)
+                if (isNaN(pg.boostDisp)) pg.boostDisp = pg.boostSmooth
                 if (pg.boostBar > pg.boostPeak) pg.boostPeak = pg.boostBar
             }
             if (ff.ice.nm > 0) pg.engNm = ff.ice.nm
-            if (ff.ice.ps > 0) { pg.engPs = ff.ice.ps; pg.engKw = ff.ice.ps / 1.35962; if (pg.engPs > pg.psPeak) pg.psPeak = pg.engPs }
+            if (ff.ice.ps > 0) {
+                pg.engPs = ff.ice.ps; pg.engKw = ff.ice.ps / 1.35962
+                pg.psSmooth = pg._emaN(pg.psSmooth, ff.ice.ps, 0.25)
+                if (isNaN(pg.psDisp)) pg.psDisp = pg.psSmooth
+                if (pg.engPs > pg.psPeak) pg.psPeak = pg.engPs
+            }
             if (ff.ice.gr > 0) pg.gearCur = ff.ice.gr
             if (ff.ice.gs >= 0) pg.gearSel = ff.ice.gs
         }
@@ -244,8 +268,8 @@ Item {
         pg.atfC = cVal("ATF_C")
         var am = hub.num("AMB"); if (!isNaN(am)) pg.ambC = am
 
-        var r = cVal("RPM"); if (!isNaN(r)) { pg.rpm = r; if (r > pg.rpmPeak) pg.rpmPeak = r }
-        var b = cVal("BOOST_BAR"); if (!isNaN(b)) { pg.boostBar = b; pg.boostSrc = cSrc("BOOST_BAR") } else { pg.boostBar = NaN; pg.boostSrc = "" }
+        var r = cVal("RPM"); if (!isNaN(r)) { pg.rpm = r; pg.rpmSmooth = pg._emaN(pg.rpmSmooth, r, 0.35); if (isNaN(pg.rpmDisp)) pg.rpmDisp = Math.round(r / 10) * 10; if (r > pg.rpmPeak) pg.rpmPeak = r }
+        var b = cVal("BOOST_BAR"); if (!isNaN(b)) { pg.boostBar = b; pg.boostSmooth = pg._emaN(pg.boostSmooth, b, 0.35); if (isNaN(pg.boostDisp)) pg.boostDisp = b; pg.boostSrc = cSrc("BOOST_BAR") } else { pg.boostBar = NaN; pg.boostSmooth = NaN; pg.boostDisp = NaN; pg.boostSrc = "" }
         var bm = cVal("BOOST_MAX"); if (!isNaN(bm) && bm > pg.boostPeak) pg.boostPeak = bm
         var tq = cVal("TQI_PCT"); if (!isNaN(tq)) pg.tqiPct = tq
         var nm = cVal("ENG_NM"); if (!isNaN(nm)) pg.engNm = nm
@@ -403,8 +427,8 @@ Item {
                 min: pg.hasBoost ? -0.5 : 0
                 max: pg.hasBoost ? 2.0 : ((!isNaN(pg.rpm) && pg.rpm > 4800) ? 7000 : 5000)
                 unit: pg.hasBoost ? "bar" : "rpm"
-                value: pg.hasBoost ? pg.boostBar : (isNaN(pg.rpm) ? 0 : pg.rpm)
-                valueText: pg.hasBoost ? "" : (isNaN(pg.rpm) ? "--" : Math.round(pg.rpm).toString())
+                value: pg.hasBoost ? (isNaN(pg.boostDisp) ? pg.boostBar : pg.boostDisp) : (isNaN(pg.rpmSmooth) ? 0 : pg.rpmSmooth)
+                valueText: pg.hasBoost ? "" : (isNaN(pg.rpmDisp) ? "--" : Math.round(pg.rpmDisp).toString())
                 foot: pg.hasBoost ? ("peak " + pg.boostPeak.toFixed(2) + " bar") : ("peak " + Math.round(pg.rpmPeak) + " rpm")
                 src: ""
             }
@@ -415,11 +439,11 @@ Item {
                     Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 28; text: pg.gearText() }
                 }
                 Text { color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 32
-                       text: pg.hasBoost ? (isNaN(pg.rpm) ? "-- rpm" : (Math.round(pg.rpm) + " rpm"))
+                       text: pg.hasBoost ? (isNaN(pg.rpmDisp) ? "-- rpm" : (Math.round(pg.rpmDisp) + " rpm"))
                                          : (isNaN(pg.engNm) ? "-- Nm" : (Math.round(pg.engNm) + " Nm")) }
                 NdgBarMeter {
                     width: parent.width
-                    value: pg.rpm
+                    value: isNaN(pg.rpmSmooth) ? pg.rpm : pg.rpmSmooth
                     max: (!isNaN(pg.rpm) && pg.rpm > 4800) ? 7000 : 5000
                     target: (!isNaN(pg.rpm) && pg.rpm > 4800) ? 6500 : 4500
                     fill: (!isNaN(pg.rpm) && pg.rpm > 4200) ? "#F06A5B" : "#5BD17A"
@@ -467,7 +491,8 @@ Item {
                     Column {
                         Text { color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 14; text: "ENGINE POWER" }
                         Text { color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
-                               text: isNaN(pg.engPs) ? "-- PS" : (Math.round(pg.engPs) + " PS (" + Math.round(pg.engKw) + " kW)") }
+                               text: isNaN(pg.psDisp) ? (isNaN(pg.engPs) ? "-- PS" : (Math.round(pg.engPs) + " PS (" + Math.round(pg.engKw) + " kW)"))
+                                                      : (Math.round(pg.psDisp) + " PS (" + Math.round(pg.psDisp / 1.35962) + " kW)") }
                         Text { color: "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 14
                                text: "session peak " + Math.round(pg.psPeak) + " PS" }
                     }
