@@ -33,6 +33,8 @@
 #   variant's cold-weather road load. AA_EV_LIVE=0 in the settings (or EV_AA_LIVE=0) keeps them off. The shim reads the
 #   settings itself at every model, so the switch needs no re-arm; without it the model is the validated one.
 . "$(dirname "$0")/../_common.sh"
+# launched at plug: as urgent as the wireless start that waits for it (same switch: AA_START_PRIO, only with TRY_UNTESTED=1)
+if [ "${NDG_AT_PLUG:-0}" = 1 ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && ! grep -q '^AA_START_PRIO=0' /tmp/.ndg_settings.conf 2>/dev/null; then ndg_hipri; fi
 
 BIN="$NDG_CODE/bin"
 # libreceiver-lib.so: 260128, 260319, 240710 (community: an Ioniq 5 AU owner's binaries; every landmark validated, 5/5 hooks armed)
@@ -139,7 +141,6 @@ sed 's/^\(EV_AA_DBUS_ADDR=\).*/\1(verified session bus)/' "$CONF" >>"$L"
 if grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && ! grep -q '^AA_EV_LIVE=0' /tmp/.ndg_settings.conf 2>/dev/null && [ "${EV_AA_LIVE:-1}" != 0 ]; then
   echo "  live values: ON (TRY_UNTESTED=1; untested): temperatures, auxiliary power and battery health from ndg_canrx go to Maps" >>"$L"
 else echo "  live values: off (the validated model; they need TRY_UNTESTED=1)" >>"$L"; fi
-echo "  SoC probe (what the shim will read): $(T 4 dbus-send --session --print-reply --reply-timeout=2000 --dest=com.lge.hkmc.avn.appfunc.appphev /PhevInterface com.lge.hkmc.avn.appfunc.appphev.phevinterface.get_bat_state 2>&1 | tr -s ' \n' ' ' | cut -c1-200)" >>"$L"
 
 : >>"$SLOG"; S0=$(wc -l <"$SLOG")
 # shared shim (carplay/_cpaac.sh cp_stage_preload): CarPlay's audio shim may load it at AppProjection start - wait for that
@@ -164,6 +165,13 @@ else
   chmod 755 "$STG/ndg_inject"; chmod 644 "$STG/$SO"
   command -v chsmack >/dev/null 2>&1 && chsmack -a '*' "$STG" "$STG/$SO" >>"$L" 2>&1
   sha256sum "$STG/ndg_inject" "$STG/$SO" >>"$L" 2>&1
+  # launched before payload.sh knew the car (EV_AA_WAIT_CAR=s): everything above is prepared, now wait for its answer
+  if [ "${EV_AA_WAIT_CAR:-0}" -gt 0 ] 2>/dev/null; then
+    i=0; while :; do
+      _ok=$(sed -n 's/^EV_MODEL_OK=\([01]\)$/\1/p' "${EV_AA_CARCONF:-/tmp/.ndg_car.conf}" 2>/dev/null | tail -n 1); [ -n "$_ok" ] && break
+      [ $i -ge $((EV_AA_WAIT_CAR*2)) ] && break; sleep 0.5 2>/dev/null || { sleep 1; i=$((i+1)); }; i=$((i+1)); done
+    [ "$_ok" = 1 ] || { mark "REFUSED: $([ "$_ok" = 0 ] && echo "the EV model is not for this car" || echo "the car was not identified within ${EV_AA_WAIT_CAR}s")"; finish 2; }
+  fi
   # stable pid + bounded retry (a vanished pid is re-resolved; another injector holding ptrace is waited for)
   aa_inject_stable AppProjection "$STG/ndg_inject" "$STG/$SO" "${AA_INJECT_WAIT:-90}"; [ -n "$AA_IPID" ] && P=$AA_IPID
   loaded "$P" || { mark "STOP: inject failed (AppProjection pid ${P:-none} alive=$([ -n "$P" ] && [ -d /proc/$P ] && echo yes || echo NO))"; finish 5; }
@@ -181,12 +189,15 @@ else
   mark "STOP: shim loaded but NOT armed (landmark/slot validation refused - nothing was hooked)"; grab; finish 6
 fi
 
+[ "${NDG_AT_PLUG:-0}" = 1 ] && ndg_nopri   # what follows is logging
 A=$(session_active)
 if [ -n "$A" ]; then
   mark "NOTE: a phone is ALREADY projecting ($A). This session was discovered without sensor 23 -> unplug/replug the cable (wired) or toggle Android Auto/Bluetooth on the phone (wireless) ONCE."
 else
   mark "READY: no projection session active -> connect the phone now; the FIRST connection will advertise sensor 23"
 fi
+# after READY: a diagnostic only, and early in boot the car lets it run into its 2 s timeout (~4 s of the start, on-car 2026-12-30)
+echo "  SoC probe (what the shim will read): $(T 4 dbus-send --session --print-reply --reply-timeout=2000 --dest=com.lge.hkmc.avn.appfunc.appphev /PhevInterface com.lge.hkmc.avn.appfunc.appphev.phevinterface.get_bat_state 2>&1 | tr -s ' \n' ' ' | cut -c1-200)" >>"$L"
 echo "Success markers in $SLOG (copied to $OUT/ev_aa_model.log): 'SENSOR 23 ADVERTISED' -> 'PHONE REQUESTED sensor 23' -> 'ENERGY MODEL SENT'" >>"$L"
 echo "Live: tail -f $SLOG | status: echo status > $FIFO | revert: NDG_REVERT=1 $(basename "$0")" >>"$L"
 grab

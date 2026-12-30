@@ -25,6 +25,8 @@
 #   is no longer needed. AA_NAV_VER=M.m (environment, developer): with mode 2, ask for a specific version above 1.7 to
 #   find which step a phone breaks on.
 . "$(dirname "$0")/../_common.sh"
+# launched at plug: as urgent as the wireless start that waits for it (same switch: AA_START_PRIO, only with TRY_UNTESTED=1)
+if [ "${NDG_AT_PLUG:-0}" = 1 ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && ! grep -q '^AA_START_PRIO=0' /tmp/.ndg_settings.conf 2>/dev/null; then ndg_hipri; fi
 BIN="$NDG_CODE/bin"; SO=aa_nav.so
 # 260128, 260319, 240710 (community: an Ioniq 5 AU owner's binaries; every landmark validated, 7/7 hooks armed)
 EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd,70e12aed5a5b5c450ad8498dd5fcf75b2946f5f82f0d52df0a1a9f1e2d6c5561
@@ -147,6 +149,7 @@ if echo "$NEW" | grep -q "ARMED:\|already"; then mark "RECEIVER ARMED (7 slots, 
 elif [ -z "$NEW" ]; then mark "WARN: the receiver wrote nothing to $SLOG (SMACK? see /run/ndg_aanav/aa_nav.log)"; tail -20 /run/ndg_aanav/aa_nav.log 2>/dev/null | ndg_scrub nav >>"$L"
 else mark "STOP: receiver loaded but NOT armed (landmark/slot validation refused - nothing hooked; no follower started)"; grab; finish 6; fi
 
+[ "${NDG_AT_PLUG:-0}" = 1 ] && ndg_nopri   # the follower and the log copier run at normal priority
 sec "S3 cluster follower (CANService nav-follow)"
 sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start >>"$L" 2>&1 && mark "FOLLOWER RUNNING (idle until the phone guides)" || mark "WARN: follower did not start (see above)"
 if [ "${AA_TBT_VER16:-0}" = 1 ]; then

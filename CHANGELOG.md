@@ -89,10 +89,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
   wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay
   shim nothing changes.
-- **Wireless Android Auto starts sooner after a cold start** (without CarPlay auto-start). The helper was never loaded
-  before 45 s after power-on, in case the head unit restarted the projection app once more; now it goes in from 25 s, and
-  the cluster and EV add-ons no longer repeat a check it has already passed. A restart after that is still caught and
-  handled. The helper's part ran on the Inster (loaded at 30 and 33 s).
+- **Wireless Android Auto starts sooner after a cold start** (without CarPlay auto-start; not yet timed on a car as a
+  whole). The helper goes in from 25 s after power-on instead of 45 s (seen on the Inster: in at 30 and 33 s). The cluster
+  and EV add-ons, which the phone has to wait for, now start with it instead of after the hub, car detection and the CAN
+  decoder; they no longer repeat its checks, and a diagnostic that held the EV one for 4 s runs afterwards. With "Untested
+  features" on they also get the raised start-up priority the helper already had.
 - **That restart moved to the first seconds of start-up** (untested, off by default: needs "Untested features"). With
   wireless CarPlay set to start at plug, the audio shim is mounted before the projection app first starts; on the
   Inster it missed that by about one second, so the app was restarted about 49 s after power-on and Android Auto, ready

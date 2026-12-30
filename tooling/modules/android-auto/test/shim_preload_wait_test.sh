@@ -45,4 +45,7 @@ ok "default threshold" "$AA_FAST_MIN_UP" 25
 echo "30.00 1" > "$T/proc/uptime"; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "uptime 30 s, confirmed -> trusted" "$(grep -c 'already confirmed' "$T/log")" 1
 echo "20.00 1" > "$T/proc/uptime"; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "uptime 20 s -> watched again" "$(grep -c 'waited 2s' "$T/log")" 1
 echo "30.00 1" > "$T/proc/uptime"; mkstat 1500; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "same pid, other process -> watched again" "$(grep -c 'waited 2s' "$T/log")" 1
+# 9 confirmed by another script while this one is watching -> returns then, not after its own full watch
+echo "30.00 1" > "$T/proc/uptime"; mkstat 900; rm -f "$T/stable.AppProjection"; ( sleep 1; echo "4242 900" > "$T/stable.AppProjection" ) &
+s=$(date +%s); : > "$T/log"; aa_stable_pid AppProjection 8 20 "$T/log" >/dev/null; ok "confirmed meanwhile -> stops watching" $(( $(date +%s) - s < 5 )) 1; wait
 echo "preload wait: $pass passed, $fail failed"; [ "$fail" = 0 ]

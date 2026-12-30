@@ -422,6 +422,27 @@ fi
 
 if [ "$SUBRUN" != 1 ]; then
 # ============================================================ 3. CAR IDENTITY + BUILD JSON
+# ANDROID AUTO ADD-ONS, EARLY (section 5 has the full story). Both only wait for AppProjection at first, and wireless AA
+# waits for both before it lets the phone in. Launched in section 5 they started at ~34 s, behind car detection and the CAN
+# decoder, and held a phone that could have connected at ~37 s until ~57 s (on-car 2026-12-30). After the hub, whose teardown
+# on a replug kills CANService. The EV model waits for the car's identity itself before it goes in (EV_AA_WAIT_CAR). With
+# CarPlay at plug: section 5 as before (its audio shim may load these helpers itself, from a list written after detection).
+rm -f /tmp/.ndg_cantx.logpath   # every plug: a new CAN TX log in this plug's folder
+AADDON_EARLY=0
+launch_nav_arm(){
+  _pc=$(setv AA_PRECOND); _nm=$(setv AA_NAV_MODE); _nm=${_nm:-2}
+  if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ] || [ "$_nm" = 1 ] || [ "$_nm" = 2 ]; then
+    ( AA_NAV_WAIT=240 NDG_AT_PLUG=1 sh "$CODE/modules/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null &
+    echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0} AA_NAV_MODE=$_nm: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
+  fi; }
+if [ "$SUBRUN" != 1 ] && [ "$AAEARLY" = 1 ] && [ "$CP_EARLY" = 0 ]; then
+  AADDON_EARLY=1
+  [ -f "$CODE/modules/aa-cluster-tbt/arm.sh" ] && launch_nav_arm
+  if [ "$(setv AA_EV_MODEL)" = 1 ] && [ -f "$CODE/modules/ev-model/arm.sh" ]; then
+    ( EV_AA_WAIT=240 EV_AA_WATCH=3600 EV_AA_WAIT_CAR=60 NDG_AT_PLUG=1 sh "$CODE/modules/ev-model/arm.sh" ) >/dev/null 2>&1 </dev/null &
+    echo "EV model: launched early in background (waits for the car's identity before it goes in)" >>"$L"; fi
+  stamp "Android Auto add-ons launched early (background)"
+fi
 # MICOM boot lines (dmesg; on-car): "Car Type : AX" (Inster) ... "optCanDB : Generation2". dmesg can have
 # wrapped on a long uptime -> sysfs optCanDBGen first, and a replug in the same boot keeps the earlier detection.
 stamp "car detection start"
@@ -518,13 +539,13 @@ if [ -x "$W/ndg_canrx" ]; then
     echo "  recording: expect ~48 MB/h; stick free ${_fk:-?} KB -> ~$(( ${_fk:-0} / 1024 / 48 )) h; ndg_canrx logs the measured rate to canrx.log every 10 min" >>"$L"; fi
   stamp "CAN decoder started"
 else echo "CAN decoder: bin/ndg_canrx missing" >>"$L"; fi
-rm -f /tmp/.ndg_cantx.logpath   # every plug: a new CAN TX log in this plug's folder
 
 # ============================================================ 5. ANDROID AUTO ARMING (deadline: before the phone connects)
 # The phone reads services / density once per connection, so the AppProjection patches go in as early as possible.
 if [ "$(setv AA_EV_MODEL)" = 1 ]; then
-  if [ "$EVOK" = 1 ]; then
-    ( EV_AA_WAIT=240 EV_AA_WATCH=3600 sh "$CODE/modules/ev-model/arm.sh" ) >/dev/null 2>&1 </dev/null &
+  if [ "$EVOK" = 1 ] && [ "$AADDON_EARLY" = 1 ]; then :   # already running
+  elif [ "$EVOK" = 1 ]; then
+    ( EV_AA_WAIT=240 EV_AA_WATCH=3600 NDG_AT_PLUG=1 sh "$CODE/modules/ev-model/arm.sh" ) >/dev/null 2>&1 </dev/null &
     echo "EV model: launched in background (waits <=240 s for AppProjection)" >>"$L"; stamp "EV model launched (background)"
   else echo "EV model: REFUSED - car is $([ "$INSTER" = 0 ] && echo "not an Inster (type $_ct)" || echo "of unknown type (start the car with the stick in)"); its range model is the Inster's" >>"$L"; fi
 fi
@@ -533,11 +554,7 @@ fi
 # starts the follower (CANService nav-follow, idle = no TX). A non-stock version (1.6 / latest) needs the receiver armed to
 # patch the version byte and, at latest, to log+discard the messages the 1.5 receiver cannot handle (parked video).
 # Unplug: the watchdog SIGTERMs CANService -> it clears the cluster and exits.
-_pc=$(setv AA_PRECOND); _nm=$(setv AA_NAV_MODE); _nm=${_nm:-2}
-if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ] || [ "$_nm" = 1 ] || [ "$_nm" = 2 ]; then
-  ( AA_NAV_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null &
-  echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0} AA_NAV_MODE=$_nm: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
-fi
+[ "$AADDON_EARLY" = 1 ] || launch_nav_arm
 # AA_NAVI_MUTE=1: navi_mute.so -> AppNavi, so the factory nav's own cluster frames (free-drive lane strips, no-route arrows)
 # stop fighting ours while AA or CarPlay guides; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
 # refuses any AppNavi build / car family it has no landmarks for (Oldcustard e9a83a9; 2D landmarks added here).

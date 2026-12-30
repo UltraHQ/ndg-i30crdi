@@ -65,13 +65,14 @@ aa_fast_on(){ _af=${AA_FAST_START:-$(sed -n 's/^AA_FAST_START=\([01]\).*/\1/p' /
 aa_proc_start(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; _s=${_s##*) }; set -- $_s; [ $# -ge 20 ] || return 1; shift 19; echo "$1"; }
 aa_stable_pid(){
   _sn=$1; _ss=${2:-8}; _sm=${3:-90}; _sl=${4:-/dev/null}; _sw=0; _sp=""; _sseen=0; _st0=$(aa_uptime)
-  if aa_fast_on; then
+  while :; do
+    # looked at on every turn: another start script may confirm the same process while this one is still watching
+    if aa_fast_on; then
     _p=$(aa_pid_of "$_sn"); _su=$(aa_uptime)
     if [ -n "$_p" ] && [ "${_su:-0}" -ge "$AA_FAST_MIN_UP" ] && aa_proc_ok "$_p" && \
        [ "$(cat "$AA_STABLE_CACHE.$_sn" 2>/dev/null)" = "$_p $(aa_proc_start "$_p")" ]; then
       echo "pid-wait: $_sn pid $_p already confirmed stable this boot (AA_FAST_START=1, uptime ${_su}s)" >>"$_sl"; echo "$_p"; return 0; fi
-  fi
-  while :; do
+    fi
     _p=$(aa_pid_of "$_sn")
     if [ -n "$_p" ] && aa_proc_ok "$_p"; then
       if [ "$_p" != "$_sp" ]; then
