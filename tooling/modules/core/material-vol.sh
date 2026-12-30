@@ -232,8 +232,35 @@ Item {
     }
     property bool muted: OSDManager.isVMute || curVol === 0
     property real ratio: Math.max(0.0, Math.min(1.0, maxVol > 0 ? (curVol / maxVol) : 0.0))
-    property bool isVoiceOrCall: OSDManager.volumeMode === 63 || OSDManager.volumeMode === 70 || OSDManager.volumeMode === 52 || OSDManager.volumeMode === 51
-    property color accentColor: muted ? "#F06A5B" : (isVoiceOrCall ? "#5BD17A" : "#64B5F6")
+    property string volTitleLower: String(OSDManager.volumeStringA || "").toLowerCase()
+    property bool isEmergencyCall: OSDManager.volumeMode === 252 || OSDManager.volumeMode === 253
+        || volTitleLower.indexOf("notruf") !== -1
+        || volTitleLower.indexOf("emergency") !== -1
+        || volTitleLower.indexOf("urgence") !== -1
+        || volTitleLower.indexOf("emergencia") !== -1
+        || volTitleLower.indexOf("emergenza") !== -1
+        || volTitleLower === "sos"
+    property bool isCallVolume: isEmergencyCall
+        || (OSDManager.volumeMode >= 700 && OSDManager.volumeMode <= 704)
+        || volTitleLower.indexOf("telefon") !== -1
+        || volTitleLower.indexOf("telefoon") !== -1
+        || volTitleLower.indexOf("telefón") !== -1
+        || volTitleLower.indexOf("teléfono") !== -1
+        || volTitleLower.indexOf("téléphone") !== -1
+        || volTitleLower.indexOf("phone") !== -1
+        || volTitleLower.indexOf("puhelin") !== -1
+        || volTitleLower.indexOf("anruf") !== -1
+        || volTitleLower.indexOf("klingelton") !== -1
+        || volTitleLower.indexOf("ringtone") !== -1
+        || volTitleLower.indexOf("ringetone") !== -1
+        || volTitleLower.indexOf("ringsignal") !== -1
+        || volTitleLower.indexOf("sonnerie") !== -1
+        || volTitleLower.indexOf("suoneria") !== -1
+        || volTitleLower.indexOf("beltoon") !== -1
+        || volTitleLower.indexOf("dzwonek") !== -1
+        || volTitleLower.indexOf("zil sesi") !== -1
+    property bool isVoiceOrCall: isCallVolume || OSDManager.volumeMode === 63 || OSDManager.volumeMode === 70
+    property color accentColor: (muted || isEmergencyCall) ? "#F06A5B" : (isVoiceOrCall ? "#5BD17A" : "#64B5F6")
     property int pillW: DEVICE_WIDTH === 1920 ? 960 : 760
 
     function getIcon(index) {
@@ -253,10 +280,10 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 7; width: root.pillW; height: 58; radius: 29
         color: "#EB15181E"
-        border.color: root.muted ? "#55F06A5B" : "#34FFFFFF"
+        border.color: (root.muted || root.isEmergencyCall) ? "#55F06A5B" : (root.isCallVolume ? "#445BD17A" : "#34FFFFFF")
         border.width: 1
 
-        // Left: source icon + label
+        // Left: source icon (or Material phone handset icon during calls) + label
         Item {
             id: leftBox
             anchors.left: parent.left; anchors.leftMargin: 22
@@ -264,18 +291,56 @@ Item {
             width: DEVICE_WIDTH === 1920 ? 255 : 195
             height: parent.height
 
+            Canvas {
+                id: callIcon
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 30; height: 30
+                visible: root.isCallVolume
+                property color iconColor: root.accentColor
+                onIconColorChanged: if (visible) requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+                Component.onCompleted: if (visible) requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d")
+                    if (!ctx) return
+                    ctx.reset()
+                    var s = width / 24.0
+                    ctx.scale(s, s)
+                    ctx.fillStyle = String(iconColor)
+                    ctx.beginPath()
+                    ctx.moveTo(19.23, 15.26)
+                    ctx.lineTo(16.69, 14.97)
+                    ctx.bezierCurveTo(16.08, 14.90, 15.48, 15.11, 15.05, 15.54)
+                    ctx.lineTo(13.21, 17.38)
+                    ctx.bezierCurveTo(10.38, 15.94, 8.06, 13.63, 6.62, 10.79)
+                    ctx.lineTo(8.47, 8.94)
+                    ctx.bezierCurveTo(8.90, 8.51, 9.11, 7.91, 9.04, 7.30)
+                    ctx.lineTo(8.75, 4.78)
+                    ctx.bezierCurveTo(8.63, 3.77, 7.78, 3.01, 6.76, 3.01)
+                    ctx.lineTo(5.03, 3.01)
+                    ctx.bezierCurveTo(3.90, 3.01, 2.96, 3.95, 3.03, 5.08)
+                    ctx.bezierCurveTo(3.56, 13.62, 10.39, 20.44, 18.92, 20.97)
+                    ctx.bezierCurveTo(20.05, 21.04, 20.99, 20.10, 20.99, 18.97)
+                    ctx.lineTo(20.99, 17.24)
+                    ctx.bezierCurveTo(21.00, 16.23, 20.24, 15.38, 19.23, 15.26)
+                    ctx.closePath()
+                    ctx.fill()
+                }
+            }
+
             QThemeImage {
                 id: srcIcon
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 themeSource: getIcon(OSDManager.volumeMode)
-                visible: source != "" && OSDManager.volumeMode !== 67
+                visible: !root.isCallVolume && source != "" && OSDManager.volumeMode !== 67
             }
 
             Text {
                 id: srcText
-                anchors.left: srcIcon.visible ? srcIcon.right : parent.left
-                anchors.leftMargin: srcIcon.visible ? 10 : 0
+                anchors.left: callIcon.visible ? callIcon.right : (srcIcon.visible ? srcIcon.right : parent.left)
+                anchors.leftMargin: (callIcon.visible || srcIcon.visible) ? 10 : 0
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
