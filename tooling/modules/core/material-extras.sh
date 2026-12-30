@@ -606,20 +606,32 @@ Item {
         anchors.fill: parent
         anchors.margins: 8
         radius: 26
-        color: icoPressed && (!icoDim && !isUnsupported) ? "#243D5E" : "#B8141A24"
-        border.color: icoPressed && (!icoDim && !isUnsupported) ? "#64B5F6" : "#24FFFFFF"
-        border.width: icoPressed ? 2 : 1
-        Behavior on color { ColorAnimation { duration: 110 } }
+        scale: icoPressed && (!icoDim && !isUnsupported) ? 0.96 : 1.0
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#D41E2738" }
+            GradientStop { position: 1.0; color: "#C2111620" }
+        }
+        border.color: icoPressed && (!icoDim && !isUnsupported) ? "#64B5F6" : "#2AFFFFFF"
+        border.width: icoPressed && (!icoDim && !isUnsupported) ? 2 : 1
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "#3864B5F6"
+            opacity: icoPressed && (!icoDim && !isUnsupported) ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: 110 } }
+        }
     }
 
     Q_ThemeImage {
         id: imageItemN
         anchors.top: parent.top
-        anchors.topMargin: iconTopMargin
+        anchors.topMargin: Math.max(18, iconTopMargin - (menuLabel.lineCount > 1 ? 18 : 6))
         anchors.horizontalCenter: parent.horizontalCenter
         visible: (!icoDim && !isUnsupported) && !isDummy && !isEmptyItem
         themeSource: iconSource[0]
-        scale: dragging && (selectedItemId == itemID) ? 1.2 : 1
+        scale: dragging && (selectedItemId == itemID) ? 1.2 : (icoPressed && (!icoDim && !isUnsupported) ? 0.96 : 1.0)
         Behavior on scale { NumberAnimation { duration: 100 } }
     }
     Q_ThemeImage {
@@ -634,18 +646,20 @@ Item {
         id: menuLabel
         visible: !isDummy && !isEmptyItem && labelVisible
         anchors.horizontalCenter: parent.horizontalCenter
-        width: parent.width - 20
+        width: parent.width - 24
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         color: (icoDim || isUnsupported) ? HomeThemeHelper.disableTextColor : textNormalColor
         font.pixelSize: fontSize
         font.bold: fontBold
         lineHeightMode: Text.FixedHeight
-        lineHeight: fontLineHeight
+        lineHeight: lineCount > 1 ? Math.max(28, fontLineHeight - 5) : fontLineHeight
         wrapMode: Text.Wrap
         anchors.verticalCenter: imageItemN.bottom
-        anchors.verticalCenterOffset: !customizeMode ? (38 + ((lineCount - 1) * 39) / 2) : 23 + ((lineCount - 1) * 33) / 2
+        anchors.verticalCenterOffset: !customizeMode ? ((lineCount > 1 ? 26 : 36) + ((lineCount - 1) * (lineCount > 1 ? 30 : 39)) / 2) : 23 + ((lineCount - 1) * 33) / 2
         text: TranslationsModel.getDefineLocalize(label) + AppHomeModel.textUpdate
+        scale: icoPressed && (!icoDim && !isUnsupported) ? 0.96 : 1.0
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
         Behavior on font.pixelSize { NumberAnimation { duration: 100 } }
         Behavior on width { NumberAnimation { duration: 100 } }
     }
@@ -669,23 +683,38 @@ Item {
     property bool icoDim: tonedown
     property bool isDummy: isdummy
     property string textNormalColor: HomeThemeHelper.normalTextColor
+    property int labelLines: (idDisplayText.item && idDisplayText.item.lineCount) ? idDisplayText.item.lineCount : 1
 
     Rectangle {
         visible: !isDummy && !isEmptyItem
         anchors.fill: parent
         anchors.margins: 8
         radius: 26
-        color: icoPressed && !icoDim ? "#243D5E" : "#C4141A24"
-        border.color: icoPressed && !icoDim ? "#64B5F6" : "#24FFFFFF"
+        scale: icoPressed && !icoDim ? 0.96 : 1.0
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#D41E2738" }
+            GradientStop { position: 1.0; color: "#C2111620" }
+        }
+        border.color: icoPressed && !icoDim ? "#64B5F6" : "#2AFFFFFF"
         border.width: icoPressed && !icoDim ? 2 : 1
-        Behavior on color { ColorAnimation { duration: 110 } }
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "#3864B5F6"
+            opacity: icoPressed && !icoDim ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: 110 } }
+        }
     }
 
     Loader {
         id: idDisplayIcon
         anchors.top: parent.top
-        anchors.topMargin: iconTopMargin
+        anchors.topMargin: Math.max(18, iconTopMargin - (labelLines > 1 ? 18 : 6))
         anchors.horizontalCenter: parent.horizontalCenter
+        scale: icoPressed && !icoDim ? 0.96 : 1.0
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
         source: icoDim && !isDummy && !isEmptyItem ? "QMenuItemNoDragImageDComp.qml" : !icoDim && !isDummy && !isEmptyItem ? "QMenuItemNoDragImageNComp.qml" : ""
     }
 
@@ -693,7 +722,9 @@ Item {
         id: idDisplayText
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: idDisplayIcon.bottom
-        width: parent.width - 18
+        width: parent.width - 24
+        scale: icoPressed && !icoDim ? 0.96 : 1.0
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
         sourceComponent: !isDummy && !isEmptyItem && labelVisible ? menuLabel : undefined
     }
 
@@ -709,15 +740,15 @@ Item {
             font.pixelSize: fontSize
             font.bold: fontBold
             lineHeightMode: Text.FixedHeight
-            lineHeight: fontLineHeight
+            lineHeight: lineCount > 1 ? Math.max(28, fontLineHeight - 5) : fontLineHeight
             wrapMode: Text.Wrap
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: (38 + ((lineCount - 1) * 39) / 2)
+            anchors.verticalCenterOffset: (lineCount > 1 ? 26 : 36) + ((lineCount - 1) * (lineCount > 1 ? 30 : 39)) / 2
             text: TranslationsModel.getDefineLocalize(label) + AppHomeModel.textUpdate
             Component.onCompleted: {
                 if (itemText.lineCount > 2) {
                     itemText.font.pixelSize = 27
-                    itemText.anchors.verticalCenterOffset = (38 + ((lineCount - 1) * 27) / 2)
+                    itemText.anchors.verticalCenterOffset = (26 + ((lineCount - 1) * 26) / 2)
                 }
             }
         }
