@@ -4,10 +4,13 @@
 # MENU-HIDE: 1
 . "$(dirname "$0")/../_common.sh"
 
-BIN="${NDG_CODE:-$USB_ROOT}/bin/ndg_diag"
+BIN=""
+for _b in "${NDG_CODE:-}/bin/ndg_diag" /tmp/.ndg_rt/bin/ndg_diag "${USB_ROOT:-}/bin/ndg_diag"; do
+  [ -s "$_b" ] && { BIN="$_b"; break; }
+done
 STAGE="/tmp/.ndg_diag_bin/AppTestAgent"
 OUT="/tmp/.ndg_diag_live.json"
-if [ ! -x "$BIN" ]; then
+if [ -z "$BIN" ]; then
   printf '{"ok":0,"iface":"can1","time":"","ecm_ok":0,"bms_ok":0}\n' > "$OUT"
   exit 1
 fi

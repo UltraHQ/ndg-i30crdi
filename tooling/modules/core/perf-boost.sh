@@ -9,8 +9,8 @@ ORIG=/tmp/.ndg_perf_orig
 L="${L:-/dev/null}"
 
 TOP_PROCS="weston"
-HI_PROCS="AppHomeScreen AppProjection"
-LO_PROCS="dlt-daemon dlt-system dlt-receive TmsVcrmApp AppSDS AppVH MediaBrowser lightmediascanner carplay_iAP2 carplay_mdnsd iAP2Service-2.0 mdnsd MOFManager NaviUpdateApp AppUpgrade AppDMClient AppScomoDM AppLogExtractor AppAutoKey AppStandbyClock neard auditd"
+HI_PROCS="AppHomeScreen AppProjection AppOSDManager"
+LO_PROCS="dlt-daemon dlt-system dlt-receive TmsVcrmApp AppSDS AppVH MediaBrowser lightmediascanner carplay_iAP2 carplay_mdnsd iAP2Service-2.0 mdnsd MOFManager NaviUpdateApp AppUpgrade AppDMClient AppScomoDM AppLogExtractor AppAutoKey neard auditd"
 
 has_ionice() { command -v ionice >/dev/null 2>&1; }
 

@@ -30,6 +30,7 @@ do_on() {
     return 1
   }
   cp -f "$_bin" "$BIN_DIR/ndg_speedvol" 2>>"$L" && chmod 0755 "$BIN_DIR/ndg_speedvol" 2>>"$L"
+  printf '0\n' > /tmp/.ndg_svol_quiet 2>/dev/null
   "$BIN_DIR/ndg_speedvol" >/tmp/.ndg_speedvol.err 2>&1 </dev/null &
   echo $! > "$PIDF"
   echo "speed-vol: ON (pid $!)" >>"$L"

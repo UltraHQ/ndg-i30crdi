@@ -26,4 +26,10 @@ else echo "hub not bound this boot (skip)" >>"$L"; fi
 sec "split-screen widget"
 sh "$NDG_MODS/power-widget/widget.sh" >>"$L" 2>&1
 # <<< mod:power-widget
+sec "core modules"
+[ -f "$NDG_MODS/core/perf-boost.sh" ] && L="$L" sh "$NDG_MODS/core/perf-boost.sh" apply
+[ -f "$NDG_MODS/core/speed-vol.sh" ] && L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" apply
+[ -f "$NDG_MODS/core/material-vol.sh" ] && L="$L" sh "$NDG_MODS/core/material-vol.sh" apply
+[ -f "$NDG_MODS/core/material-ui.sh" ] && L="$L" sh "$NDG_MODS/core/material-ui.sh" apply
+[ -f "$NDG_MODS/core/material-extras.sh" ] && L="$L" sh "$NDG_MODS/core/material-extras.sh" apply
 finish 0

@@ -195,8 +195,32 @@ static int micom_set_volume(int vol) {
     return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
 }
 
-/* Ask MICOM for initial current media volume via AskVolumeInfo (byte 0) if available */
-static int micom_ask_volume_byte0(void) {
+/* Parse hex bytes from dbus-send "array of bytes [ ... ]" and extract byte 52 (0x34 = active mode volume,
+ * verified in AppOSDManager @ 0x43f5e). Returns -1 if payload has <= 52 bytes or invalid value. */
+static int parse_ask_volume_info_byte52(const char *buf) {
+    const char *p = strstr(buf, "array of bytes [");
+    if (!p) return -1;
+    p += 16;
+    int idx = 0;
+    while (*p && *p != ']') {
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (*p == ']' || !*p) break;
+        if (isxdigit((unsigned char)p[0]) && isxdigit((unsigned char)p[1])) {
+            unsigned int b = 0;
+            if (sscanf(p, "%2x", &b) == 1) {
+                if (idx == 52) return (b <= 45) ? (int)b : -1;
+                idx++;
+            }
+            p += 2;
+        } else {
+            p++;
+        }
+    }
+    return -1;
+}
+
+/* Ask MICOM for initial active-mode volume via AskVolumeInfo (byte 52 / 0x34) */
+static int micom_ask_current_volume(void) {
     int pfd[2];
     if (pipe(pfd) < 0) return -1;
     pid_t pid = fork();
@@ -215,7 +239,7 @@ static int micom_ask_volume_byte0(void) {
         _exit(127);
     }
     close(pfd[1]);
-    char buf[2048];
+    char buf[4096];
     size_t got = 0;
     while (got < sizeof(buf) - 1) {
         ssize_t n = read(pfd[0], buf + got, sizeof(buf) - 1 - got);
@@ -227,15 +251,7 @@ static int micom_ask_volume_byte0(void) {
     waitpid(pid, &st, 0);
     buf[got] = '\0';
 
-    /* Look for "array of bytes [" followed by first hex byte */
-    char *p = strstr(buf, "array of bytes [");
-    if (!p) return -1;
-    p += 16;
-    while (*p && !isxdigit((unsigned char)*p)) p++;
-    if (!isxdigit((unsigned char)*p)) return -1;
-    unsigned int b0 = 0;
-    if (sscanf(p, "%2x", &b0) == 1 && b0 <= 45) return (int)b0;
-    return -1;
+    return parse_ask_volume_info_byte52(buf);
 }
 
 /*
@@ -297,10 +313,18 @@ static int self_test(void) {
         fprintf(stderr, "FAIL mode scaling at 210: s1=%d s2=%d s3=%d\n", s1, s2, s3);
         return 1;
     }
-    /* Verify hex parser */
+    /* Verify hex parser + 53-byte AskVolumeInfo byte 52 parser */
     int vt = 0, vl = 0;
     if (!parse_hex_pair("      80 12\n", &vt, &vl) || vt != 0x80 || vl != 0x12) {
         fprintf(stderr, "FAIL parse_hex_pair\n");
+        return 1;
+    }
+    char fake_ask[512];
+    strcpy(fake_ask, "method return\n   array of bytes [\n      ");
+    for (int i = 0; i < 52; i++) strcat(fake_ask, "05 ");
+    strcat(fake_ask, "12 00\n   ]\n");
+    if (parse_ask_volume_info_byte52(fake_ask) != 0x12) {
+        fprintf(stderr, "FAIL parse_ask_volume_info_byte52\n");
         return 1;
     }
     printf("ndg_speedvol self-test OK (210 km/h boosts: Sanft=+%d, Mittel=+%d, Stark=+%d)\n", s1, s2, s3);
@@ -341,7 +365,7 @@ int main(int argc, char **argv) {
     int cur_boost = 0;
     int paused_zero = 0;
 
-    int init_v = micom_ask_volume_byte0();
+    int init_v = micom_ask_current_volume();
     if (init_v >= 0) {
         cur_vol = init_v;
         base_vol = init_v;
@@ -469,7 +493,7 @@ int main(int argc, char **argv) {
         }
 
         if (!vol_known) {
-            int v = micom_ask_volume_byte0();
+            int v = micom_ask_current_volume();
             if (v >= 0) {
                 cur_vol = v;
                 base_vol = v;

@@ -129,8 +129,12 @@ Item {
     }
 
     function openOrUpdate(resetTimer) {
+        // If already visible (user is actively turning knob/steering buttons), update immediately with zero XHR overhead.
+        if (volumeLoader.visible) {
+            doOpenOrUpdate(resetTimer)
+            return
+        }
         // Silent OSD suppression for NDG Speed-Dependent Volume auto-steps (/tmp/.ndg_svol_quiet = epoch-ms deadline).
-        // Manual knob / steering-wheel volume changes always show the Material 3 pill normally.
         try {
             var x = new XMLHttpRequest()
             x.onreadystatechange = function() {
