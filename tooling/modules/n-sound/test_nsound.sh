@@ -151,7 +151,7 @@ if command -v python3 >/dev/null; then
   awk -v a="$q0" -v b="$q1" -v c="$u0" -v d="$u1" 'BEGIN{exit !(a - b > 3 && c - d < 1.5)}' \
     && ok "cruise: ${q0} -> ${q1} dB at a steady 80 km/h, back up when accelerating (${u0} vs ${u1})" || ko "cruise levels: steady $q0/$q1 accel $u0/$u1"
 fi
-echo "== 9. Firing Order engines (profiles 101+; untested feature): the loops recorded at build time (bin/ndg_nsound_fo.bin) =="
+echo "== 9. Firing Order engines (profiles 101+): the loops recorded at build time (bin/ndg_nsound_fo.bin) =="
 export NS_FO_LIVE=0                      # this section: the loops; section 10: the live simulation
 FOB="$HERE/../../bin/ndg_nsound_fo.bin"
 if [ ! -s "$FOB" ]; then echo "  SKIP  no bin/ndg_nsound_fo.bin (build_nsound.sh bakes it; needs g++ and curl)"; else
@@ -172,9 +172,9 @@ if [ ! -s "$FOB" ]; then echo "  SKIP  no bin/ndg_nsound_fo.bin (build_nsound.sh
   # the loops cost about what a built-in engine does
   t0=$(date +%s%N); NS_FO="$FOB" NS_SETTINGS=/nonexistent "$B" render demo "$T/fa.wav" $f 2>/dev/null; t1=$(date +%s%N); NS_SETTINGS=/nonexistent "$B" render demo "$T/fb.wav" 3 2>/dev/null; t2=$(date +%s%N)
   [ $(( (t1-t0) )) -lt $(( 3*(t2-t1) + 500000000 )) ] && ok "CPU: 40 s of engine $f rendered in $(( (t1-t0)/1000000 )) ms (built-in I5: $(( (t2-t1)/1000000 )) ms)" || ko "slow: $(( (t1-t0)/1000000 )) ms vs $(( (t2-t1)/1000000 )) ms"
-  # the gate: untested, so only with the Untested features switch; without it (or without the table) the I5 turbo plays
-  NS_FO="$FOB" NS_SETTINGS=/nonexistent TRY_UNTESTED=0 "$B" render demo "$T/fg.wav" $f 2> "$T/fg.txt"
-  grep -q "not played: Firing Order engines are untested" "$T/fg.txt" && grep -q "profile 3 I5 turbo" "$T/fg.txt" && ok "Untested features off -> not played, the I5 turbo plays instead" || ko "gate: $(cat "$T/fg.txt")"
+  # the live simulation is locked off: a saved NSOUND_FO_LIVE=1 plays the loops, without env NS_FO_LIVE
+  printf 'NSOUND_FO_LIVE=1\nTRY_UNTESTED=1\n' > "$T/lk.conf"; env -u NS_FO_LIVE NS_FO="$FOB" NS_SETTINGS="$T/lk.conf" "$B" render demo "$T/fg.wav" $f 2> "$T/fg.txt"
+  ! grep -q "simulated" "$T/fg.txt" && cmp -s "$T/fa.wav" "$T/fg.wav" && ok "NSOUND_FO_LIVE=1 left in the settings -> still the loops (live is locked off)" || ko "live lock: $(cat "$T/fg.txt")"
   NS_FO=/nonexistent/fo.bin NS_SETTINGS=/nonexistent "$B" render demo "$T/fg.wav" $f 2> "$T/fg.txt"; rc=$?
   [ $rc = 0 ] && grep -q "no engine table file" "$T/fg.txt" && grep -q "profile 3 I5 turbo" "$T/fg.txt" && ok "no table file -> the I5 turbo plays, no crash" || ko "no table: rc $rc $(cat "$T/fg.txt")"
   head -c 300000 "$FOB" > "$T/cut.bin"; NS_FO="$T/cut.bin" NS_SETTINGS=/nonexistent "$B" render demo "$T/fg.wav" $f 2> "$T/fg.txt"; rc=$?
@@ -182,9 +182,9 @@ if [ ! -s "$FOB" ]; then echo "  SKIP  no bin/ndg_nsound_fo.bin (build_nsound.sh
   { head -c 80 "$FOB"; head -c 20000 /dev/urandom; tail -c +20081 "$FOB"; } > "$T/junk.bin"; rc=0
   for i in $ids; do NS_FO="$T/junk.bin" NS_SETTINGS=/nonexistent "$B" render demo "$T/fg.wav" $i 2>/dev/null || rc=$?; done
   [ $rc = 0 ] && ok "table with a scrambled engine list -> every pick still renders (bounds checked, no crash)" || ko "scrambled table: rc $rc"
-  # live: a pick on the hub switches to it, and switching Untested features off switches back
+  # live: a pick on the hub switches to it, with Untested features off
   touch "$T/feed.on"; feed 60 30 60 70 & FP=$!; CH9="$T/ch9"; mkdir -p "$CH9"
-  printf 'NSOUND_PROFILE=0\nNSOUND_IDLE_S=0\nTRY_UNTESTED=1\n' > "$T/fo.conf"
+  printf 'NSOUND_PROFILE=0\nNSOUND_IDLE_S=0\nTRY_UNTESTED=0\n' > "$T/fo.conf"
   NS_FO="$FOB" NS_FAST="$FEED" NS_STATUS="$ST" NS_SETTINGS="$T/fo.conf" NS_CHOICES="$CH9" "$B" run > "$T/fo.pcm" 2> "$T/fo.err" & SP=$!
   sleep 2.2; echo p > "$CH9/NSOUND_PROFILE_$f"; cat "$CH9/NSOUND_PROFILE_$f" > /dev/null; sleep 1.5
   grep -q "\"pf\":\"$name\"" "$ST" && grep -q "\"pi\":$f," "$ST" && ok "live: a hub pick switches to $name ($(grep -o '"rpm":[0-9]*,"g":[0-9]*' "$ST"))" || ko "live pick: $(cat "$ST")"
@@ -195,11 +195,9 @@ f=open(sys.argv[1],'rb'); f.seek(int(sys.argv[2])-96000); d=f.read(96000); x=str
 sys.exit(0 if 1500 < m < 32700 else 1)
 PY
   awk -v a="$b0" -v b="$b1" 'BEGIN{r=(b-a)/192000; exit !(r>0.6 && r<1.6)}' && ok "live: real-time paced" || ko "pace $((b1-b0)) B/s"
-  sleep 1.1; printf 'NSOUND_PROFILE=%s\nNSOUND_IDLE_S=0\nTRY_UNTESTED=0\n' "$f" > "$T/fo.conf"; sleep 1.5
-  grep -q '"pf":"I5 turbo"' "$ST" && grep -q "not played: Firing Order engines are untested" "$T/fo.err" && ok "live: Untested features switched off -> back to the I5 turbo, reason in the log" || ko "live gate: $(cat "$ST") $(tail -2 "$T/fo.err")"
   kill -TERM $SP; wait $SP; rm -f "$T/feed.on"; wait $FP 2>/dev/null
 fi
-unset NS_FO_LIVE
+export NS_FO_LIVE=32                     # live is locked off without this
 echo "== 10. Firing Order engines simulated live (ndg_fo_live.cpp: Firing Order itself at 32 / 24 kHz inside ndg_nsound) =="
 if [ ! -s "$FOB" ] || ! "$B" live > /dev/null; then echo "  SKIP  this ndg_nsound has no live simulation (build_nsound.sh adds it; needs g++ and curl)"; else
   ids=$(NS_FO="$FOB" "$B" list | awk -F'\t' '$1 > 100 {print $1}'); f=$(echo $ids | cut -d' ' -f1)
@@ -211,7 +209,7 @@ if [ ! -s "$FOB" ] || ! "$B" live > /dev/null; then echo "  SKIP  this ndg_nsoun
         && awk -v r="$rms" -v p="$pk" -v l="$r0" 'BEGIN{exit !(r>0.20 && r<0.50 && p<0.96 && r/l>0.75 && r/l<1.35)}' || bad="$bad $i(rms $rms loops $r0 peak $pk shifts $sh)"; done
     [ -z "$bad" ] && ok "$r kHz, demo render of each: the simulation runs and stays sane, as loud as its loops (within 2.5 dB), gearbox active" || ko "$r kHz:$bad"; done
   NS_FO="$FOB" NS_SETTINGS=/nonexistent "$B" render demo "$T/fa.wav" $f 2> "$T/fl.txt"; NS_FO="$FOB" NS_SETTINGS=/nonexistent "$B" render demo "$T/fb.wav" $f 2>/dev/null
-  grep -q "simulated at 32 kHz" "$T/fl.txt" && cmp -s "$T/fa.wav" "$T/fb.wav" && ok "live is the default, at 32 kHz; renders are reproducible" || ko "default / reproducible: $(cat "$T/fl.txt")"
+  grep -q "simulated at 32 kHz" "$T/fl.txt" && cmp -s "$T/fa.wav" "$T/fb.wav" && ok "live at 32 kHz; renders are reproducible" || ko "default / reproducible: $(cat "$T/fl.txt")"
   NS_FO="$FOB" NS_FO_LIVE=0 NS_SETTINGS=/nonexistent "$B" render demo "$T/fb.wav" $f 2> "$T/fl.txt"
   ! grep -q "simulated" "$T/fl.txt" && ! cmp -s "$T/fa.wav" "$T/fb.wav" && ok "NS_FO_LIVE=0 -> the loops" || ko "loops: $(cat "$T/fl.txt")"
   printf 'NSOUND_FO_LIVE=0\n' > "$T/fl.conf"; NS_FO="$FOB" NS_SETTINGS="$T/fl.conf" "$B" render demo "$T/fc.wav" $f 2> "$T/fl.txt"

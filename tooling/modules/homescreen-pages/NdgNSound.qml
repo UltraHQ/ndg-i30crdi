@@ -21,14 +21,12 @@ Item {
     property var profiles: [ { t: "N 2.0T", d: "4-cyl turbo hot hatch" }, { t: "V8", d: "crossplane burble" }, { t: "Flat-6", d: "high-rev howl" },
                              { t: "I5 turbo", d: "off-beat warble" }, { t: "V12", d: "smooth scream" }, { t: "Rotary", d: "buzzy brap" },
                              { t: "V-twin", d: "lumpy pulses" }, { t: "Electric+", d: "synth, no gears" } ]
-    // Firing Order engines (github.com/Meenic/firing-order; simulated live inside ndg_nsound, or their loops recorded at build time in
-    // bin/ndg_nsound_fo.bin, see NSOUND_FO_LIVE): NSOUND_PROFILE 100 + its engine number. Untested: the card shows, and the synth plays them, only with TRY_UNTESTED=1 (NDG Settings › Untested features).
+    // Firing Order engines (github.com/Meenic/firing-order; loops recorded at build time in
+    // bin/ndg_nsound_fo.bin): NSOUND_PROFILE 100 + its engine number. The live simulation is locked off in the synth (too heavy next to Android Auto), so its switch is greyed out.
     property var foEngines: [ { v: 101, t: "Muscle V8", d: "6.2 L cross-plane" }, { v: 103, t: "Flat-plane V8", d: "4.5 L, 9,000 rpm" }, { v: 104, t: "Exotic V10", d: "5.2 L, even-firing" },
                               { v: 125, t: "Cosworth V12", d: "4.0 L, 12,100 rpm" }, { v: 106, t: "Grand Prix V10", d: "3.0 L, 18,500 rpm" }, { v: 107, t: "Flat-six", d: "3.6 L air-cooled" },
                               { v: 108, t: "Turbo Six", d: "3.0 L straight-six" }, { v: 109, t: "Rally Five", d: "2.2 L turbo warble" }, { v: 111, t: "Boxer Turbo", d: "2.5 L off-beat four" },
                               { v: 122, t: "2.0 TSI", d: "turbo hot hatch" }, { v: 124, t: "4-Rotor", d: "2.6 L Wankel" }, { v: 120, t: "1.9 TDI", d: "diesel clatter" } ]
-    property bool untOn: setting("TRY_UNTESTED", 0) === 1
-    property bool foLive: setting("NSOUND_FO_LIVE", 1) === 1
     function readTo(path, cb) {
         var x = new XMLHttpRequest()
         x.onreadystatechange = function() { if (x.readyState === XMLHttpRequest.DONE) cb(x.responseText || "") }
@@ -165,7 +163,7 @@ Item {
         NdgToggle { x: parent.width - 86; y: 58; on: pg.setting("NSOUND_AUTO", 0) === 1; onToggled: pg.pick("NSOUND_AUTO", on ? 0 : 1) }
     }
     NdgCard {
-        id: engC; x: 0; y: 156 + 12; width: pg.rw; height: 174; title: "Engine"; note: pg.curProf > 100 && !pg.untOn ? "a Firing Order engine is picked but Untested features is off: the I5 turbo plays" : "applies live"
+        id: engC; x: 0; y: 156 + 12; width: pg.rw; height: 174; title: "Engine"; note: "applies live"
         help: "Each engine is synthesised from scratch: firing pulses in the right order and spacing for that layout, through exhaust resonances, plus intake, turbo whistle and blow-off, supercharger whine or crackle as fits. Electric+ is not an engine: a synth voice on the real motor speed, no gears."
         Grid { x: 0; y: 0; columns: 4; spacing: 8
             Repeater { model: pg.profiles
@@ -175,25 +173,22 @@ Item {
                     MouseArea { anchors.fill: parent; onClicked: pg.pick("NSOUND_PROFILE", index) } } } }
     }
     NdgCard {
-        id: foC; x: 0; y: engC.y + engC.height + 12; width: pg.rw; height: 290; visible: pg.untOn; title: "Firing Order engines"; note: "untested · applies live"
-        help: "Engines from Firing Order by Meenic (github.com/Meenic/firing-order, MIT licence), a program that simulates each cylinder, valve and exhaust pipe. With Live simulation on, that simulation runs here as you drive, at a third of its usual rate so the head unit can carry it; it follows your speed, throttle and gear changes the way the real thing would. If it uses too much of the processor it steps down by itself: first to a lighter simulation, then to short loops of the engine that were recorded when NDG was built, blended by speed and throttle. With Live simulation off, those loops always play. The gearbox, crackle, reverb and the Sound settings below work as for the other engines. Engines that do not pop in Firing Order (the V12, the diesel) do not crackle here either. Not heard on a car yet."
+        id: foC; x: 0; y: engC.y + engC.height + 12; width: pg.rw; height: 290; title: "Firing Order engines"; note: "applies live"
+        help: "Engines from Firing Order by Meenic (github.com/Meenic/firing-order, MIT licence), a program that simulates each cylinder, valve and exhaust pipe. Short loops of each engine were recorded from it when NDG was built, and are blended here by speed and throttle. Live simulation (running the simulation itself as you drive) is not available: it is too heavy for the head unit while Android Auto runs. The gearbox, crackle, reverb and the Sound settings below work as for the other engines. Engines that do not pop in Firing Order (the V12, the diesel) do not crackle here either."
         Grid { x: 0; y: 0; columns: 4; spacing: 8
             Repeater { model: pg.foEngines
                 Rectangle { width: (pg.rw - 36 - 24) / 4; height: 56; radius: 12; color: pg.curProf === modelData.v ? "#2E7D3E" : "#2B2D33"; border.color: pg.curProf === modelData.v ? "#4CAF62" : "#43464D"
                     Text { x: 12; y: 4; width: parent.width - 20; elide: Text.ElideRight; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 20; text: modelData.t }
                     Text { x: 12; y: 32; width: parent.width - 20; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 15; text: modelData.d }
                     MouseArea { anchors.fill: parent; onClicked: pg.pick("NSOUND_PROFILE", modelData.v) } } } }
-        // NSOUND_FO_LIVE: the simulation itself (1, default) or the loops recorded at build time (0); the synth reports what it runs
-        Text { x: 0; y: 200; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Live simulation" }
-        NdgToggle { x: 168; y: 194; on: pg.foLive; onToggled: pg.pick("NSOUND_FO_LIVE", on ? 0 : 1) }
+        // locked off in the synth: shown greyed out, does nothing
+        Text { x: 0; y: 200; opacity: 0.35; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Live simulation" }
+        NdgToggle { x: 168; y: 194; on: false; enabled: false; opacity: 0.35 }
         Text { x: 264; y: 203; width: pg.rw - 36 - 264; elide: Text.ElideRight; color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 16
-            text: !pg.foLive ? "off: the loops recorded at build time play"
-                : pg.sLive && pg.s.fo === 1 && pg.s.live > 0 ? "simulated at " + pg.s.live + " kHz · N Sound uses " + pg.s.cpu + " % of a processor core"
-                : pg.sLive && pg.s.fo === 1 ? "too heavy for this head unit, or not in this build: the recorded loops play"
-                : "the engine is simulated as you drive; steps down by itself when it is too heavy" }
+            text: "not available: too heavy for the head unit; recorded loops play" }
     }
     NdgCard {
-        id: souC; x: 0; y: (foC.visible ? foC.y + foC.height : engC.y + engC.height) + 12; width: pg.rw; height: 226; title: "Sound"; note: "75 % = the old 100 %; the car's volume knob scales it too"
+        id: souC; x: 0; y: foC.y + foC.height + 12; width: pg.rw; height: 226; title: "Sound"; note: "75 % = the old 100 %; the car's volume knob scales it too"
         help: "Volume scales the engine. 75 % is what 100 % used to be. Above that the output is at its ceiling (a limiter keeps the peaks just under full scale), so it gets louder another way: the deep lows that road noise covers are trimmed, and their level goes to the range you do hear. 100 % is brighter and a little louder. Sub-bass that no car speaker plays is always removed. The car's own volume knob still applies on top. Crackle: the pops and bangs on lift-off, on the overrun and on downshifts (off by default). Crackle volume is the bangs' own level (10-100 %, 40 % default), set separately from the engine; the engine volume still scales both. Flywheel = how quickly the revs rise and fall when you rev it standing still (Light snaps back, Heavy lingers). Reverb = a little room sound around the engine (Cabin is subtle; the car adds its own). Switching off (auto stop / Stop) winds the engine down over about a second. Gearbox off = one long gear (rpm just follows speed). Paddles off = the regen paddles only change regen, as normal."
         // volume
         Text { x: 0; y: 6; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Volume" }

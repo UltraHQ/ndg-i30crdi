@@ -9,34 +9,23 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 ### Highlights
 
-- **Video apps while parked over Android Auto (YouTube), on by default.** A new "Android Auto connection" card picks the
-  protocol the car asks your phone for: Stock (1.5), 1.6 (nav info for the cluster + charger preconditioning), or Latest
-  (6.2) — which unlocks parked video when your phone allows it. Confirmed on the Inster.
-- **Wi-Fi / SSH** joins networks without a fixed address on cars whose busybox has no DHCP client (**cheesedasher**)
-- **E-GMP:** wheel speeds from 0x0A2, so N Sound and the Speed page follow the car without lag (**cheesedasher**)
-- **E-GMP (IONIQ 5/6, EV6) cluster turn-by-turn and preconditioning are now on by default** — no "Untested features"
-  needed. These were reverse engineered and community-tested on an IONIQ 6 (**Oldcustard**) and an EV6 (**ultragain**,
-  whose battery the preconditioning heated); NDG only sends the distance, minutes and connector, and the car decides
-  whether to warm. The manual CAN test page still asks for the developer opt-ins.
-- **Maps preconditioning** shows the charger's power and never warms for a charger under 50 kW
-- **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
-- **Less tied to one firmware build.** The Bluetooth bridge now finds what it needs by symbol instead of fixed addresses
-  (one build covers 260128 / 260319 / 260820), and the new **260820** image — shared by the Inster, Ioniq 5, Sportage and
-  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). And the Android Auto helper now
-  works out everything it needs at run time on every build — the wireless start and the first-use-notice skip, auto-open
-  and navigation priority too — and the cluster muting does the same, with the tested per-build table kept only as a
-  safety net. Automatic, no switch; recognised cars match the table exactly, and on a firmware we've never seen the
-  run-time start-up controls are new (not yet car-tested).
-- **N Sound: 12 engines from Firing Order** (**Meenic**'s engine simulator), simulated live as you drive: Muscle V8,
-  Cosworth V12, Grand Prix V10 at 18,500 rpm, Rally Five, 1.9 TDI and more. Untested, off by default: turn on Untested
-  features, then pick one on the N Sound page
-- **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
-- **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
-- **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
-- **ERIS launcher:** legacy-updater cars (e.g. Ioniq 5) can now start NDG with [ERIS](https://gitlab.com/lu.cy/eris),
-  SINON's sister project — just unzip onto the stick, same as SINON
-- **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection, one app restart for CarPlay + AA
-  add-ons; CarPlay long-drive crash fixed (from **LocalPaperAI**'s addioCable)
+- **Parked video over Android Auto (YouTube), on by default**, if your phone allows it. Pick the protocol on the new
+  "Android Auto connection" card. Confirmed on the Inster
+- **N Sound: 12 engines from Firing Order** (**Meenic**'s engine simulator): Muscle V8, Cosworth V12, Grand Prix V10,
+  Rally Five, 1.9 TDI and more
+- **Less tied to one firmware:** wireless Android Auto and cluster muting work out what they need at run time.
+  **260820** is recognised (**h7io**, **marcelkantor**, **DasLetzteEinhorn**), 240710 works too (**cheesedasher**)
+- **IONIQ 5/6, EV6:** cluster turn-by-turn and preconditioning on by default (**Oldcustard**, **ultragain**); speed
+  without lag (**cheesedasher**)
+- **Cluster turn-by-turn** recovers by itself when the head unit stops it during start-up, and shows newer Google Maps'
+  roundabout exits
+- **Maps preconditioning** shows the charger's power and never warms for one under 50 kW
+- **Faster Wireless AA start:** no more waiting on the USB stick (up to 35 s), no self-restart when the stick goes in
+  late (about 45 s)
+- **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection; CarPlay long-drive crash fixed (from
+  **LocalPaperAI**'s addioCable), CarPlay fixes from a Sportage (**mtp-24**)
+- **ERIS launcher** ([ERIS](https://gitlab.com/lu.cy/eris)) for legacy-updater cars, e.g. IONIQ 5: unzip onto the stick
+- **Wi-Fi / SSH** works on cars without a DHCP client (**cheesedasher**)
 
 ### Details
 
@@ -61,32 +50,20 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   applies from the next connection. If Android Auto will not start or misbehaves on your car/phone, drop back to 1.6 or
   Stock; Latest also adds some load while video plays. `AA_NAV_VER=M.m` (developer) pins a specific version above 1.7 at
   Latest, to find which step a phone breaks on.
-- **N Sound: engines from Firing Order, simulated live** (untested, off by default: they show and play only with
-  Untested features on; not yet heard on a car). [Firing Order](https://github.com/Meenic/firing-order) by **Meenic**
+- **N Sound: engines from Firing Order** (heard on the Inster). [Firing Order](https://github.com/Meenic/firing-order) by **Meenic**
   (MIT licence) simulates an engine's cylinders, valves and exhaust pipes, and the sound comes out of that. Twelve
   engines, on a new **Firing Order engines** card of the N Sound page: Muscle V8, Flat-plane V8, Exotic V10, Cosworth
   GMA V12, Grand Prix V10, Air-cooled Flat-six, Turbo Straight-six, Rally Five-cylinder, Boxer Four Turbo, 2.0 TSI EA888,
   4-Rotor Wankel and 1.9 TDI (`NSOUND_PROFILE` 100 + the engine's number in Firing Order).
-  - **Live simulation** (`NSOUND_FO_LIVE`, on by default, a switch on that card): the simulation itself runs in the
-    car, driven by N Sound's engine speed, throttle and shift cuts; at rest the engine idles on Firing Order's own idle
-    governor. Firing Order works at 96 kHz, which takes 12-24 % of a 3.5 GHz desktop core: one to two whole cores of
-    the head unit. At 32 kHz the same simulation is stable for all twelve engines and costs a third as much (3-7 % of
-    that desktop core, so an estimated 25-55 % of one head-unit core), with sound up to about 14 kHz.
-  - **It steps down by itself:** when N Sound uses more than 45 % of one core (`NSOUND_FO_CPU`) for three seconds, the
-    simulation drops to 24 kHz, and if that is still too much, to recorded loops, for the rest of that run. It does
-    the same when it loses more than a tenth of each second for three seconds, and goes straight to the loops when it
-    loses a quarter or more: the Inster's own logs show the head unit at 80-100 % of both cores through an Android Auto
-    drive, so the simulation may simply not get the time it needs. The card and the N Sound log say which is running
-    and how much of a core it takes. On the first Inster run (both cores full, Developer tools on) the V8, V10 and
-    straight-six got about half the processor time they needed at 32 kHz and the sound broke up, so on this head unit
-    expect the recorded loops while Android Auto runs; a quieter head unit may keep the lighter engines live.
-  - **Recorded loops** (Live simulation off, or stepped down): NDG's build runs the full-rate simulation, holds each
+  - **Recorded loops:** NDG's build runs the full-rate simulation, holds each
     engine at 14-22 speeds and four throttle positions, and records a short loop at each (`bin/ndg_nsound_fo.bin`,
     12 MB). N Sound blends the four nearest loops, which costs no more than a built-in engine. The loops cannot carry
     what happens over time: turbo lag, flutter, the way a real cut sounds.
+  - **Live simulation is not available yet** (its switch on the card is greyed out): the simulation can run in the car
+    itself, but on the Inster, with Android Auto running, it got about half the processor time it needed and the sound
+    broke up.
   - The gearbox, paddles, limiter, crackle, reverb and loudness settings are N Sound's own, as for the built-in engines;
-    engines that do not pop in Firing Order (the V12, the diesel) do not crackle. With Untested features off, or without
-    the table file, the I5 turbo plays and the N Sound log says why. The stick download grows by about 13 MB. Firing
+    engines that do not pop in Firing Order (the V12, the diesel) do not crackle. Without the table file the I5 turbo plays and the N Sound log says why. The stick download grows by about 13 MB. Firing
     Order's source is not in the repository: the build fetches it at a pinned commit, and its licence goes on the stick
     next to the binary that contains it.
 - **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
@@ -107,7 +84,7 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   **addioCable**. New setting `AA_TBT_UNITS` (1 always metric, the default; 0 follow the phone; 2 always imperial). The near-turn
   distance stays in metres (that frame has no unit field); 2D clusters (Inster) stay metric until their imperial code is
   known. Host-tested, not yet on a car.
-- **One projection-app restart for CarPlay and Android Auto** (`CP_AA_PRELOAD`, default on; untested on a car): when
+- **One projection-app restart for CarPlay and Android Auto** (`CP_AA_PRELOAD`, default on; seen working on the Inster): when
   CarPlay's audio shim restarts the projection app, the shim also loads the Android Auto helpers this plug needs
   (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
   wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay

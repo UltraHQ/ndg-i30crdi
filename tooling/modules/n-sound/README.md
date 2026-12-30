@@ -1,7 +1,7 @@
 # N Sound: a virtual engine for the Inster (proof of concept)
 
-Status: 🧪 **built and host-tested, not yet heard on the car.**
-- `test_nsound.sh`: 90/90 (with the Firing Order engines, live and loops; they are untested on the car).
+Status: **heard on the car (Inster), Firing Order engines included.**
+- `test_nsound.sh`: 90/90 (with the Firing Order engines, live and loops).
 - `ndg_canrx` with the new `ap`/`brk` keys: `test_canrx.sh` 48/48, receive-only audit PASS.
 - The full build assembles clean.
 - The page renders with no QML errors in a Qt 6 offscreen mock (the shared VM was busy).
@@ -9,12 +9,14 @@ Status: 🧪 **built and host-tested, not yet heard on the car.**
 
 Background and the firmware RE (why the head unit can only do *sound*): [`features/n-mode/README.md`](../../../features/n-mode/README.md).
 
-## Firing Order engines (untested, off by default; not yet heard on a car)
+## Firing Order engines
 
 Twelve more engines come from [Firing Order](https://github.com/Meenic/firing-order) by Meenic (MIT licence): a program
 that simulates each cylinder, valve and exhaust pipe 96,000 times a second, so the sound is a by-product of the physics.
 
-Two ways to play one, picked with **Live simulation** on the card (`NSOUND_FO_LIVE`, default 1):
+Two ways to play one. The car always plays the **recorded loops**: the live simulation is **locked off** (its switch is
+greyed out and a saved `NSOUND_FO_LIVE=1` is ignored), because it broke up on the Inster with Android Auto running. For
+work on it, start `ndg_nsound` with env `NS_FO_LIVE=32` or `24`; everything about it below applies then.
 
 **Live: the simulation runs on the car.** Measured on the build host (Xeon E3-1240 v5, 3.5 GHz), Firing Order at its own
 96 kHz takes 12-24 % of one core per engine. The built-in synth takes 1.3 % of that core and about 10 % of one head-unit
@@ -79,9 +81,9 @@ gearbox, cold start or bangs: those stay N Sound's.
 
 | | |
 |---|---|
-| Pick | N Sound page › **Firing Order engines** (shown with Untested features on), or `NSOUND_PROFILE` = 100 + the engine's number in `firing-order --list`: 101 Muscle V8, 103 Flat-plane V8, 104 Exotic V10, 106 Grand Prix V10, 107 Air-cooled Flat-six, 108 Turbo Straight-six, 109 Rally Five-cylinder, 111 Boxer Four Turbo, 120 1.9 TDI, 122 2.0 TSI EA888, 124 4-Rotor Wankel, 125 Cosworth GMA V12 |
-| Live or loops | `NSOUND_FO_LIVE` (1 / 0), the switch on the card; `NSOUND_FO_CPU` (45) = the watchdog's limit, % of a core. Tests: env `NS_FO_LIVE=0/24/32`, `NS_FO_CPU` |
-| Gate | `TRY_UNTESTED=1`. Without it, or without a readable table, the I5 turbo plays and the log says why |
+| Pick | N Sound page › **Firing Order engines**, or `NSOUND_PROFILE` = 100 + the engine's number in `firing-order --list`: 101 Muscle V8, 103 Flat-plane V8, 104 Exotic V10, 106 Grand Prix V10, 107 Air-cooled Flat-six, 108 Turbo Straight-six, 109 Rally Five-cylinder, 111 Boxer Four Turbo, 120 1.9 TDI, 122 2.0 TSI EA888, 124 4-Rotor Wankel, 125 Cosworth GMA V12 |
+| Live or loops | Loops. Live is locked off without env `NS_FO_LIVE=24/32`; with it `NSOUND_FO_LIVE` (1 / 0) switches; `NSOUND_FO_CPU` (45) = the watchdog's limit, % of a core. Tests: env `NS_FO_LIVE=0/24/32`, `NS_FO_CPU` |
+| Gate | None. Without a readable table the I5 turbo plays and the log says why |
 | Another set | `ndg_fo_bake out.bin 1 5 13 ...` (any engine but the two with a propeller); also add the numbers to `NSOUND_PROFILE` in `MODULES.conf` and to `foEngines` on the page (test 9 checks the three agree) |
 | A newer Firing Order | change the commit and the two SHA-256 values in `fetch_firing_order.sh`, then `FO_REBAKE=1 bash build_nsound.sh` |
 

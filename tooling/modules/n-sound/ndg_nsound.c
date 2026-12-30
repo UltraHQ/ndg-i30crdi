@@ -16,9 +16,10 @@
  *   ndg_nsound tone [secs]                 test chime (-20 dBFS) -> stdout
  *   ndg_nsound render <trace.tsv|demo> <out.wav> [profile]   offline, same engine (host tests / listening)
  *   ndg_nsound list                        the profile library
- * FIRING ORDER ENGINES (profiles 101-199; untested, only with TRY_UNTESTED=1): engines from Firing Order
+ * FIRING ORDER ENGINES (profiles 101-199): engines from Firing Order
  * (https://github.com/Meenic/firing-order, MIT, by Meenic), a physical engine simulation. Two ways to play one:
- *  - live (NSOUND_FO_LIVE=1, the default; needs a build with ndg_fo_live.cpp linked in, `ndg_nsound live` says): the
+ *  - live (LOCKED OFF for now: too heavy for the head unit next to Android Auto, greyed out on the page; only with env
+ *    NS_FO_LIVE=24/32, whatever NSOUND_FO_LIVE says; needs ndg_fo_live.cpp linked in, `ndg_nsound live` says): the
  *    simulation itself runs here at 32 kHz, a third of its usual rate, driven by this file's speed, load and spark cut.
  *    Too heavy for the head unit? It steps down to 24 kHz, then to the loops (see "simulated live" below).
  *  - loops: the build records the full-rate simulation (ndg_fo_bake.cpp) into bin/ndg_nsound_fo.bin: short loops of
@@ -187,13 +188,13 @@ static inline double bq(bq_t *f, double x){                 /* transposed direct
 /* ------------------------------------------------------------------ inputs + settings */
 typedef struct { double spd, tq, mkw, lon; int rgl, ap, brk, prnd, fresh; } in_t;      /* ap/brk/prnd -1 = not in the feed */
 typedef struct { int prof, vol, pops, shifts, paddle, idle_s, maxkmh, fly, reverb, start, prnd, lift, popvol;
-                 int headroom, punch, cr_s, cr_pct, cr_tol, bright, untested, fo_live, fo_cpu; } set_t;
+                 int headroom, punch, cr_s, cr_pct, cr_tol, bright, fo_live, fo_cpu; } set_t;
 /* v3.3 (2026-12-17): headroom (re-added: the stick's last build had it, its source was lost), punch (presence for small car
    speakers), cruise (quieter at a steady speed) */
-static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0, 0, 1, 45 };
+static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0, 1, 45 };
 static const char *p_choices = "/tmp/.ndg_tap/aa";   /* the hub's choice files (NSOUND_<KEY>_<v>, newest atime = the latest pick) */
 
-static int g_render;                             /* offline render on a host: Firing Order engines need no switch */
+static int g_live_ok;                            /* 1 = the live simulation may run (env NS_FO_LIVE=24/32); else always the loops */
 static const char *p_fast = "/tmp/.ndg_fast.json", *p_status = "/tmp/.ndg_nsound.json", *p_set = "/tmp/.ndg_settings.conf";
 
 static int geti(const char *buf, const char *key, int dflt){        /* KEY=digits at a line start */
@@ -204,8 +205,7 @@ static int geti(const char *buf, const char *key, int dflt){        /* KEY=digit
 static void read_settings(void){
   char b[4096] = ""; FILE *f = fopen(p_set, "r"); if (f){ size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; }
   S.prof = geti(b, "NSOUND_PROFILE", S.prof); if (!prof_ok(S.prof)) S.prof = 0;
-  if (!g_render) S.untested = geti(b, "TRY_UNTESTED", 0) == 1;   /* Firing Order engines: untested, only with the Untested features switch */
-  S.fo_live = geti(b, "NSOUND_FO_LIVE", S.fo_live) ? 1 : 0;     /* Firing Order engines: simulated live (1) or the recorded loops (0) */
+  S.fo_live = geti(b, "NSOUND_FO_LIVE", S.fo_live) ? 1 : 0;     /* Firing Order engines: simulated live (1, only when g_live_ok) or the recorded loops (0) */
   S.fo_cpu = (int)clampd(geti(b, "NSOUND_FO_CPU", S.fo_cpu), 10, 95);   /* ... and how much of a core the synth may use while it does */
   S.vol = (int)clampd(geti(b, "NSOUND_VOL", S.vol), 0, 100);
   S.pops = (int)clampd(geti(b, "NSOUND_POPS", S.pops), 0, 3);
@@ -252,7 +252,7 @@ static void read_settings(void){
 
 /* ------------------------------------------------------------------ Firing Order engines, simulated live
    ndg_fo_live.cpp is Firing Order itself, built at 32 kHz and at 24 kHz (upstream runs at 96 kHz: too much for the head
-   unit). With NSOUND_FO_LIVE=1 (the default) a Firing Order engine is simulated as it is driven: N Sound's speed, load
+   unit). LOCKED OFF unless env NS_FO_LIVE is 24 or 32 (g_live_ok). With it, and NSOUND_FO_LIVE=1, a Firing Order engine is simulated as it is driven: N Sound's speed, load
    and spark cut go in, the simulation's exhaust, intake and mechanical sound come out. It starts at 32 kHz; when the
    synth then uses more than NSOUND_FO_CPU % (45) of a core for three seconds, or falls 0.3 s behind the clock for that
    long (a busy head unit), it steps down to 24 kHz, and from there to the loops recorded at build time, for the rest
@@ -272,7 +272,7 @@ static void fl_close(void){
   FL.h = NULL; FL.khz = 0; FL.hot = 0; }
 /* the loaded Firing Order engine (FO): start, keep or stop its live simulation, as the setting and the CPU allow */
 static void fl_open(void){
-  int w = S.fo_live ? FL.cap : 0;
+  int w = S.fo_live && g_live_ok ? FL.cap : 0;
   if (FL.h && FL.khz == w && FL.id == FO.id) return;
   fl_close(); if (!w) return;
 #ifdef NS_FO_LIVE
@@ -367,9 +367,8 @@ static void ev(const char *s){ snprintf(E.ev, sizeof E.ev, "%s", s); E.ev_t = E.
 
 static void engine_init(int pi){
   E.req = pi;
-  if (pi > FO_BASE){                              /* a Firing Order engine: needs the Untested features switch and its table */
-    if (!S.untested) snprintf(FO.why, sizeof FO.why, "Firing Order engines are untested: turn on Untested features");
-    if (!S.untested || (FO.id != pi && !fo_load(pi))){ fprintf(stderr, "profile %d not played: %s -> %s\n", pi, FO.why, P[FO_DEFAULT].name); pi = FO_DEFAULT; } }
+  if (pi > FO_BASE){                              /* a Firing Order engine: needs its table */
+    if (FO.id != pi && !fo_load(pi)){ fprintf(stderr, "profile %d not played: %s -> %s\n", pi, FO.why, P[FO_DEFAULT].name); pi = FO_DEFAULT; } }
   if (pi > FO_BASE){ E.p = &FO.prof; E.fo_r = E.fo_l = 0; E.fo_i = 0; fl_open(); } else { E.p = &P[pi]; fl_close(); }
   E.pi = pi;
   for (int g = 0; g < E.p->ngear; g++) E.gk[g] = E.p->redline / E.p->top[g];
@@ -887,8 +886,8 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
   double wd_lag = 0, wd_blk = 0;
   for (;;){
     double t = (double)nblk * BLK / SR;
-    if (t >= nset){ int ou = S.untested; read_settings();   /* a new engine, or the Untested features switch changed under a Firing Order pick */
-      if (S.prof != E.req || (S.untested != ou && E.req > FO_BASE)){ const prof_t *o = E.p; double r = E.rpm; int g = E.gear;
+    if (t >= nset){ read_settings();
+      if (S.prof != E.req){ const prof_t *o = E.p; double r = E.rpm; int g = E.gear;
         engine_init(S.prof);
         if ((o->fo || E.p->fo) && !o->synth && !E.p->synth) r = E.p->idle + clampd((r - o->idle) / (o->limiter - o->idle), 0, 1) * (E.p->limiter - E.p->idle);   /* a Firing Order engine: the same place on the new rev range */
         E.rpm = r;
@@ -948,8 +947,7 @@ static void wav_hdr(FILE *o, uint32_t frames){
   s = 4; fwrite(&s, 2, 1, o); s = 16; fwrite(&s, 2, 1, o); fwrite("data", 1, 4, o); fwrite(&db, 4, 1, o); }
 static int render(const char *src, const char *dst, int prof){
   FILE *o = fopen(dst, "wb"); if (!o){ perror(dst); return 1; }
-  g_render = 1; S.untested = 1; read_settings(); if (prof >= 0 && prof_ok(prof)) S.prof = prof;
-  if (getenv("TRY_UNTESTED")) S.untested = atoi(getenv("TRY_UNTESTED")) == 1;
+  read_settings(); if (prof >= 0 && prof_ok(prof)) S.prof = prof;
   if (getenv("NSOUND_POPS")) S.pops = atoi(getenv("NSOUND_POPS")); if (getenv("NSOUND_VOL")) S.vol = (int)clampd(atoi(getenv("NSOUND_VOL")), 0, 100);
   if (getenv("NSOUND_SHIFTS")) S.shifts = atoi(getenv("NSOUND_SHIFTS")); if (getenv("NSOUND_IDLE_S")) S.idle_s = atoi(getenv("NSOUND_IDLE_S"));
   if (getenv("NSOUND_START")) S.start = atoi(getenv("NSOUND_START")); if (getenv("NSOUND_PRND")) S.prnd = atoi(getenv("NSOUND_PRND"));
@@ -995,7 +993,7 @@ int main(int argc, char **argv){
   if (getenv("NS_CHOICES")) p_choices = getenv("NS_CHOICES");
   else if (argc >= 2 && !strcmp(argv[1], "render")) p_choices = NULL;     /* offline renders never read the host's tap dir */
   if (!(argc >= 2 && !strcmp(argv[1], "render"))) rs ^= (uint32_t)getpid() * 2654435761u;   /* renders are reproducible */
-  if (getenv("NS_FO_LIVE")){ int w = atoi(getenv("NS_FO_LIVE")); FL.cap = w == 24 ? 24 : (w == 32 || w == 1 ? 32 : 0); }
+  if (getenv("NS_FO_LIVE")){ int w = atoi(getenv("NS_FO_LIVE")); FL.cap = w == 24 ? 24 : (w == 32 || w == 1 ? 32 : 0); g_live_ok = FL.cap > 0; }
   if (getenv("NS_FO")) p_fo = getenv("NS_FO");
   else { ssize_t n = readlink("/proc/self/exe", p_fo_buf, sizeof p_fo_buf - 32); char *sl = n > 0 ? (p_fo_buf[n] = 0, strrchr(p_fo_buf, '/')) : NULL;
     if (sl){ strcpy(sl + 1, "ndg_nsound_fo.bin"); p_fo = p_fo_buf; } }

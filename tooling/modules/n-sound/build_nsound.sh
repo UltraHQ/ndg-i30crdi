@@ -44,7 +44,7 @@ M=$(grep -o 'send_call("[^"]*", "[^"]*", "[^"]*", "[^"]*"' "$HERE/ndg_audioch.c"
 [ "$(echo "$M" | wc -l)" = 2 ] && echo "$M" | grep -q '"com.lge.car.micom", "/com/lge/car/micom", "com.lge.car.micom.audio", "SetAudioMixingCHChange"' && echo "$M" | grep -q '"Hello"' \
   && echo "  PASS: only Hello + com.lge.car.micom.audio.SetAudioMixingCHChange" || { echo "  FAIL: unexpected D-Bus call sites: $M"; exit 1; }
 sha256sum "$OA"
-# Firing Order engines (untested feature, profiles 101+): their loops, recorded on this host into bin/ndg_nsound_fo.bin
+# Firing Order engines (profiles 101+): their loops, recorded on this host into bin/ndg_nsound_fo.bin
 # (ndg_fo_bake.cpp says how): what plays when the live simulation is switched off or too heavy for the head unit, and where
 # ndg_nsound reads each engine's rev range, gears and level. About 3 CPU-minutes; skipped when the table is newer than its
 # sources (FO_REBAKE=1 forces it).
