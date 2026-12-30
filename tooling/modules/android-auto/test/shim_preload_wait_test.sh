@@ -37,4 +37,12 @@ aa_shim_preload_wait aa_nav.so 5; ok "appears while waiting -> re-arm" $? 0; wai
 # 7 a name that is only a suffix of a listed one is not listed
 echo "/run/.ndg_cp_fw/xaa_nav.so" > "$T/fw/also.list"
 aa_shim_preload_wait aa_nav.so 2; ok "suffix match refused" $? 1
+# 8 AA_FAST_MIN_UP (25 s): a pid another start script confirmed is trusted at once from there, watched again before, and
+#   never trusted when it is another process
+mkstat(){ echo "4242 (AppProjection) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 9 0 $1 0 0" > "$T/proc/4242/stat"; }
+AA_STABLE_CACHE="$T/stable"; AA_FAST_START=1; printf 'TracerPid:\t0\n' > "$T/proc/4242/status"; mkstat 900; echo "4242 900" > "$T/stable.AppProjection"
+ok "default threshold" "$AA_FAST_MIN_UP" 25
+echo "30.00 1" > "$T/proc/uptime"; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "uptime 30 s, confirmed -> trusted" "$(grep -c 'already confirmed' "$T/log")" 1
+echo "20.00 1" > "$T/proc/uptime"; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "uptime 20 s -> watched again" "$(grep -c 'waited 2s' "$T/log")" 1
+echo "30.00 1" > "$T/proc/uptime"; mkstat 1500; : > "$T/log"; aa_stable_pid AppProjection 2 5 "$T/log" >/dev/null; ok "same pid, other process -> watched again" "$(grep -c 'waited 2s' "$T/log")" 1
 echo "preload wait: $pass passed, $fail failed"; [ "$fail" = 0 ]

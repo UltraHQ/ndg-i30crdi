@@ -172,6 +172,7 @@ sec "CarPlay: media audio, Siri and calls (libcpaac.so shim, CP_AUDIO_SHIM)"
 : > /tmp/.ndg_cp_shim_busy
 . "$NDG_MODS/android-auto/_aa_pid.sh"; AA_PID_STOPF=$STOP
 _ap=$(ap_pid); if [ -n "$_ap" ] && ! grep -q ndg_aa_native.so "/proc/$_ap/maps" 2>/dev/null; then
+  AA_FAST_MIN_UP=45   # before a restart: always its own watch early in boot (unchanged; the 25 s rule is for injectors)
   aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 90 "$L" >/dev/null   # never restart it while the launcher still settles it
 fi
 cp_audio_up

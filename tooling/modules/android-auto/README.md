@@ -51,8 +51,8 @@ reconnect AA did not come to the front.
 
 **Logging (always on):**
 - `android-auto/_aa_notice_probe.sh STAGE` reads the stored flag straight from the `/Data/mnt-wt|mnt-c|mnt-backup` file READ-ONLY
-  (no injection, no PCL, no D-Bus) → `NOTICE_PROBE` lines in `log.txt` and `aa_notice_probe.log`. Stages: `85-before-ev-inject`,
-  `85-after-ev-inject`, `76-start(before-native-helper)`, `76-after-native-helper`, `76-phone-connected+20s`,
+  (no injection, no PCL, no D-Bus) → `NOTICE_PROBE` lines in `log.txt` and `aa_notice_probe.log`. Stages: 
+  `76-start(before-native-helper)`, `76-after-native-helper`, `76-phone-connected+20s`,
   `76-notice-answered#N`, `76-before-teardown(…)` (+ `plug` if payload.sh calls it first). md5/mtime change = the store was written.
 - native.log: `aastate:` (flag via AppProjection's own `pclKeyReadData`), `aawatch:` state changes incl. `NOTICE_SHOWN` /
   `NOTICE_ANSWERED … stored flag now …`, `AA_IDENTITY wpp WifiVersionResponse field N = "…"`; log.txt: `AA_IDENTITY bt=…`.

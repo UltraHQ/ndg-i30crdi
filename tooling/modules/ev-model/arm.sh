@@ -88,10 +88,6 @@ if [ "${NDG_REVERT:-0}" = 1 ]; then
 fi
 
 sec "S0 guards"
-# AA first-use notice evidence (aa-wireless/_aa_notice_probe.sh, READ-ONLY /Data read): stored flag before/after our shim
-nprobe(){ [ -f "$(dirname "$0")/../android-auto/_aa_notice_probe.sh" ] && sh "$(dirname "$0")/../android-auto/_aa_notice_probe.sh" "$1" >>"$L" 2>&1
-  cp /tmp/.ndg_aa_notice.log "$OUT/aa_notice_probe.log" 2>/dev/null; }
-nprobe "85-before-ev-inject"
 v1_cleanup
 got=$(sha256sum /app/lib/libreceiver-lib.so 2>/dev/null | cut -c1-64)
 case ",$EXP_RCV," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/libreceiver-lib.so" >>"$L" || { mark "REFUSED: libreceiver-lib.so is a NEW build - not one of the validated 260128/260319/240710 ones (sha $got). EV model stays off until this sha is added; report it."; finish 2; }
@@ -177,7 +173,7 @@ fi
 tail -n +$((S0+1)) "$SLOG" >>"$L" 2>/dev/null
 NEW=$(tail -n +$((S0+1)) "$SLOG" 2>/dev/null)
 if echo "$NEW" | grep -q "ARMED:\|arm: already armed"; then
-  mark "HOOKS INSTALLED (5/5, addresses validated - see HOOK INSTALLED lines above)"; nprobe "85-after-ev-inject"
+  mark "HOOKS INSTALLED (5/5, addresses validated - see HOOK INSTALLED lines above)"
 elif [ -z "$NEW" ]; then
   mark "WARN: shim wrote nothing to $SLOG (SMACK blocking AppProjection writes? see /run/ndg_ev/ev_aa_model.log)"
   cp /run/ndg_ev/ev_aa_model.log "$OUT/" 2>/dev/null; tail -20 /run/ndg_ev/ev_aa_model.log >>"$L" 2>/dev/null

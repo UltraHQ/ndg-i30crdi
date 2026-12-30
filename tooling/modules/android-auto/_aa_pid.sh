@@ -4,6 +4,7 @@
 # Why: on a fresh boot the app manager restarts AppProjection once, ~30-40 s after start-up. An injector that resolved
 # the first pid found it gone ("ndg_inject: refuse: pid N TracerPid=-1 (missing or already traced)") and the whole
 # start stopped. A slow read-only /Data search used to hide that window; with it gone the race showed.
+AA_FAST_MIN_UP=${AA_FAST_MIN_UP:-25}
 AA_PROC=${AA_PROC:-/proc}        # (overridable for the host test only)
 aa_uptime(){ cut -d. -f1 "$AA_PROC/uptime" 2>/dev/null; }
 aa_pid_of(){ for _q in $(pidof "$1" 2>/dev/null); do echo "$_q"; return 0; done; return 1; }
@@ -21,8 +22,10 @@ aa_proc_age(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; [ -n "$_s" 
 # stable in this boot (any caller: wireless AA, EV model, cluster TBT, the vbtd bridge) is trusted at once while the SAME
 # process (pid + start time) still runs, instead of watching it another STABLE_S s (under uptime AA_BOOT_S the old rule
 # always paid a fresh 8 s: wireless.sh S0 then S2, and again in each arm.sh). Trusted only from uptime AA_FAST_MIN_UP
-# (45 s) on: the app manager's one restart of AppProjection was seen at ~37 s (inject "alive=NO"), so before that a
-# fresh watch is still required. AA_FAST_START=0: nothing read or written here, the old behaviour.
+# (25 s) on; before that a fresh watch is still required. It was 45 s, because the app manager's one restart of
+# AppProjection had been seen at ~37 s (inject "alive=NO"). In the ~30 logged cold starts of 2026-12-16..30 that did not
+# happen, and a helper injected at 30 / 33 s stayed (2026-12-30). A restart after all: each injector retries on the new pid,
+# and wireless.sh tears down and starts once more. AA_FAST_START=0: nothing read or written here, the old behaviour.
 # aa_cp_shim_wait [MAX_S=90] [EACH]: wait (bounded) while CarPlay's worker restarts AppProjection once for its media audio
 # shim (/tmp/.ndg_cp_shim_busy, carplay/worker.sh), so an injector lands in the NEW process. Sets AA_CPW = seconds waited.
 # EACH (optional) is eval'd every second (wireless.sh: chk_stop). Stale marker = ignored: the worker writes an empty marker
@@ -64,7 +67,7 @@ aa_stable_pid(){
   _sn=$1; _ss=${2:-8}; _sm=${3:-90}; _sl=${4:-/dev/null}; _sw=0; _sp=""; _sseen=0; _st0=$(aa_uptime)
   if aa_fast_on; then
     _p=$(aa_pid_of "$_sn"); _su=$(aa_uptime)
-    if [ -n "$_p" ] && [ "${_su:-0}" -ge "${AA_FAST_MIN_UP:-45}" ] && aa_proc_ok "$_p" && \
+    if [ -n "$_p" ] && [ "${_su:-0}" -ge "$AA_FAST_MIN_UP" ] && aa_proc_ok "$_p" && \
        [ "$(cat "$AA_STABLE_CACHE.$_sn" 2>/dev/null)" = "$_p $(aa_proc_start "$_p")" ]; then
       echo "pid-wait: $_sn pid $_p already confirmed stable this boot (AA_FAST_START=1, uptime ${_su}s)" >>"$_sl"; echo "$_p"; return 0; fi
   fi

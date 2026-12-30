@@ -34,7 +34,7 @@ sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | hea
 #   S0  the 4 firmware fingerprints run in parallel in the background, joined (fail-closed: missing/late = mismatch)
 #       before anything is injected; the notice probe is skipped when payload.sh's plug probe already logged this boot
 #   S2  one stable-pid wait, not two (_aa_pid.sh trusts the pid it just confirmed), but never before uptime
-#       AA_FAST_MIN_UP (45 s): the app manager's one AppProjection restart was seen at ~37 s
+#       AA_FAST_MIN_UP (25 s, _aa_pid.sh)
 #   S3  the fixed 1 s sleeps become polls of native.log for each command's answer (max 3 s each)
 #   S4/S7 the shared AP and the vbtd bridge come up in the background right after the fingerprints, joined before S6/S8
 #   S2b ListenSPP waits (bounded, AA_SHIM_WAIT 40 s) for the EV model / cluster TBT shims that are switched on to be armed
@@ -331,11 +331,6 @@ for pair in "/app/bin/AppProjection $EXP_APP" "/app/lib/liblinux-head-unit.so $E
 done
 [ $ok = 1 ] || { fp_refuse; finish 2; }
 fi
-# The 45 s rule below (AA_FAST_MIN_UP) cost about 20 s on every cold start without CarPlay (on-car 2026-12-28: ready at
-# 27-29 s, helper loaded at 48 s), and in ten boots on 12-27/28 AppProjection kept the pid it got at ~9 s until NDG itself
-# restarted it. Untested, so only with TRY_UNTESTED=1: 25 s. A restart after the helper went in is still caught (one
-# clean teardown and fresh start, see the guard above).
-[ -z "${AA_FAST_MIN_UP:-}" ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && AA_FAST_MIN_UP=25
 # At-plug start (payload.sh AAEARLY): the head unit may still be booting -> wait for AppProjection (AA_WAIT_APP s).
 P=$(pidof1 AppProjection); _w=0
 while [ -z "$P" ] && [ "$_w" -lt "${AA_WAIT_APP:-0}" ]; do [ $_w = 0 ] && mark "waiting up to ${AA_WAIT_APP}s for AppProjection (head unit still booting)"
@@ -447,11 +442,10 @@ aa_shim_preload_wait ndg_aa_native.so "" "chk_stop S2" && { P=$(pidof1 AppProjec
 if grep -q ndg_aa_native.so /proc/$P/maps 2>/dev/null; then echo "  helper already loaded in pid $P" >>"$L"
 else
   chk_stop S2
-  # fast mode: never inject before uptime AA_FAST_MIN_UP (45 s): the app manager's one AppProjection restart came at ~37 s
-  # (an inject just before it died "alive=NO"). The AP and the bridge keep coming up in the background meanwhile.
-  if [ "$FAST" = 1 ] && [ "$(aa_uptime)" -lt "${AA_FAST_MIN_UP:-45}" ]; then
-    mark "S2 waiting until uptime ${AA_FAST_MIN_UP:-45}s before injecting (now $(aa_uptime)s; AppProjection may still be restarted once)"
-    _fm=0; while [ "$(aa_uptime)" -lt "${AA_FAST_MIN_UP:-45}" ] && [ "$_fm" -lt 60 ]; do chk_stop S2; sleep 1; _fm=$((_fm+1)); done
+  # fast mode: never inject before uptime AA_FAST_MIN_UP (25 s; why: _aa_pid.sh). The AP and the bridge keep coming up in the background meanwhile.
+  if [ "$FAST" = 1 ] && [ "$(aa_uptime)" -lt "$AA_FAST_MIN_UP" ]; then
+    mark "S2 waiting until uptime ${AA_FAST_MIN_UP}s before injecting (now $(aa_uptime)s; AppProjection may still be restarted once)"
+    _fm=0; while [ "$(aa_uptime)" -lt "$AA_FAST_MIN_UP" ] && [ "$_fm" -lt 60 ]; do chk_stop S2; sleep 1; _fm=$((_fm+1)); done
   fi
   # stable pid + bounded retry: a refusal because the pid vanished re-resolves it (AppProjection restarted) and tries again
   aa_inject_stable AppProjection "$STG/ndg_inject" "$STG/ndg_aa_native.so" "${AA_INJECT_WAIT:-90}"; _irc=$?
