@@ -391,8 +391,8 @@ Item {
     Item {
         id: wrap
         anchors.fill: parent
-        y: -14
-        opacity: 0.0
+        y: 0
+        opacity: 1.0
 
         // Soft elevation shadow
         Rectangle {
@@ -505,14 +505,6 @@ Item {
             }
         }
     }
-
-    ParallelAnimation {
-        id: showAnim
-        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
-        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
-    }
-
-    Component.onCompleted: showAnim.start()
 }
 EOF
 
@@ -639,7 +631,7 @@ Item {
     Item {
         id: wrap
         anchors.fill: parent
-        y: -14; opacity: 0.0
+        y: 0; opacity: 1.0
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -719,13 +711,6 @@ Item {
             }
         }
     }
-
-    ParallelAnimation {
-        id: showAnim
-        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
-        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 190; easing.type: Easing.OutCubic }
-    }
-    Component.onCompleted: showAnim.start()
 }
 EOF
 
