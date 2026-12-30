@@ -387,6 +387,20 @@ Item {
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 8
                 NdgRow {
+                    label: "48 V Startergenerator (MHSG)"
+                    property real bkw: (pg.live && pg.live.bms_kw !== undefined) ? Number(pg.live.bms_kw)
+                                       : ((pg.live && pg.live.bms_v !== undefined && pg.live.bms_curr_a !== undefined)
+                                          ? (Number(pg.live.bms_v) * Number(pg.live.bms_curr_a) * 0.001) : NaN)
+                    value: isNaN(bkw) ? "--"
+                           : (bkw <= -0.75
+                              ? ("BOOST " + Math.abs(bkw).toFixed(2) + " kW (+" + (Math.abs(bkw) * 1.35962).toFixed(1) + " PS)")
+                              : (bkw >= 0.25
+                                 ? ("REKU +" + bkw.toFixed(2) + " kW")
+                                 : ((bkw >= 0 ? "+" : "") + bkw.toFixed(2) + " kW · LDC Bordnetz")))
+                    valueColor: isNaN(bkw) ? "#8A8F96" : (bkw <= -0.75 ? "#4FC3F7" : (bkw >= 0.25 ? "#5BD17A" : "#F0F1F2"))
+                    src: "U×I 0x7E4"
+                }
+                NdgRow {
                     label: "48 V Batterie SOC · SOH"
                     value: (pg.live && pg.live.bms_soc !== undefined)
                            ? (pg.f1(pg.live.bms_soc, 1) + " %" + (pg.live.bms_soh !== undefined ? ("  ·  SOH " + pg.f1(pg.live.bms_soh, 1) + " %") : ""))
@@ -443,9 +457,9 @@ Item {
                     src: "10/5E/42"
                 }
                 Text {
-                    width: parent.width; wrapMode: Text.WordWrap
-                    color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 15
-                    text: "Tipp: „UDS-Dump auf USB“ speichert alle rohen ECM/BMS-Antworten als uds_probe.txt (nur auf Knopfdruck), falls herstellerspezifische Ruß-Gramm/Injektor-DIDs nachgemappt werden sollen."
+                    width: parent.width; elide: Text.ElideRight
+                    color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 14
+                    text: "Tipp: „UDS-Dump auf USB“ speichert rohe ECM/TCU/BMS-Antworten als uds_probe.txt."
                 }
             }
         }

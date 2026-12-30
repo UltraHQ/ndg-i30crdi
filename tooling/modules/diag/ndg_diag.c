@@ -21,6 +21,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -1169,12 +1170,127 @@ static int do_live_json(int s, const char *ifname, const char *out_path) {
         if (bms_cmin >= 0) fprintf(f, ",\"bms_cmin\":%.3f,\"bms_cmax\":%.3f,\"bms_cdelta_mv\":%d",
                                    bms_cmin, bms_cmax, bms_cdelta_mv);
         if (bms_temp > -500) fprintf(f, ",\"bms_temp\":%.1f", bms_temp);
-        if (bms_curr_a > -9000) fprintf(f, ",\"bms_curr_a\":%.1f", bms_curr_a);
+        if (bms_curr_a > -9000) {
+            fprintf(f, ",\"bms_curr_a\":%.1f", bms_curr_a);
+            if (bms_v >= 0) fprintf(f, ",\"bms_kw\":%.2f", (bms_v * bms_curr_a) * 0.001);
+        }
         if (bms_soh >= 0) fprintf(f, ",\"bms_soh\":%.1f", bms_soh);
     }
     fprintf(f, "}\n");
     fclose(f);
-    return rename(tmp, out_path);
+    int rrc = rename(tmp, out_path);
+    if (bms_ok && bms_v >= 0 && bms_curr_a > -9000) {
+        FILE *mf = fopen("/tmp/.ndg_mhev48.json.tmp", "w");
+        if (mf) {
+            fprintf(mf, "{\"ok\":1,\"t\":%lld,\"v\":%.2f,\"a\":%.1f,\"kw\":%.2f",
+                    (long long)now_ms(), bms_v, bms_curr_a, (bms_v * bms_curr_a) * 0.001);
+            if (bms_soc >= 0) fprintf(mf, ",\"soc\":%.1f", bms_soc);
+            if (bms_temp > -500) fprintf(mf, ",\"temp\":%.1f", bms_temp);
+            if (bms_soh >= 0) fprintf(mf, ",\"soh\":%.1f", bms_soh);
+            fprintf(mf, "}\n");
+            fclose(mf);
+            (void)rename("/tmp/.ndg_mhev48.json.tmp", "/tmp/.ndg_mhev48.json");
+        }
+    }
+    return rrc;
+}
+
+/*
+ * Fast (~3 Hz) 48V MHEV Starter-Generator (MHSG) / BMS600PD live power poller for NdgEngine.qml.
+ * Auto-exits cleanly within 5 s after NdgEngine.qml stops touching /tmp/.ndg_mhev48.keep, and
+ * yields automatically whenever /tmp/.ndg_diag_busy exists (DTC scan/clear/live/probe).
+ */
+static int do_mhev48_loop(const char *out_path) {
+    const char *keep_path = "/tmp/.ndg_mhev48.keep";
+    const char *pid_path  = "/tmp/.ndg_mhev48.pid";
+    FILE *pf = fopen(pid_path, "w");
+    if (pf) { fprintf(pf, "%d\n", (int)getpid()); fclose(pf); }
+
+    double last_v = -1.0, last_soc = -1.0, last_soh = -1.0, last_temp = -999.0;
+    int tick = 0, fail_streak = 0;
+
+    while (1) {
+        struct stat st;
+        if (stat(keep_path, &st) != 0 || (time(NULL) - st.st_mtime) > 5) break;
+        if (access("/tmp/.ndg_diag_busy", F_OK) == 0) {
+            usleep(400000);
+            tick = 0;
+            continue;
+        }
+        int64_t t0 = now_ms();
+        uint8_t bresp[128];
+        if (tick % 6 == 0) {
+            const uint8_t ext[2] = { 0x10, 0x03 };
+            int en = isotp_txrx(0, 0x7E4, 0x7EC, ext, 2, bresp, sizeof(bresp), 220);
+            if (en < 2 || bresp[0] != 0x50) {
+                fail_streak++;
+                if (fail_streak >= 6) {
+                    char tmp[256];
+                    snprintf(tmp, sizeof(tmp), "%s.tmp", out_path);
+                    FILE *f = fopen(tmp, "w");
+                    if (f) { fprintf(f, "{\"ok\":0,\"t\":%lld}\n", (long long)now_ms()); fclose(f); (void)rename(tmp, out_path); }
+                }
+                usleep(600000);
+                continue;
+            }
+        }
+        /* Poll 22 02 00 every 2nd tick (or until voltage is known) for Pack V & SOC %, and 22 02 04 every tick for fast current A */
+        if (last_v < 0 || (tick % 2 == 0)) {
+            const uint8_t r200[3] = { 0x22, 0x02, 0x00 };
+            int bn = isotp_txrx(0, 0x7E4, 0x7EC, r200, 3, bresp, sizeof(bresp), 220);
+            if (bn >= 30 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x00) {
+                const uint8_t *p = bresp + 3;
+                double v = ((uint16_t)((p[8] << 8) | p[9])) * 0.01;
+                double soc = ((uint16_t)((p[24] << 8) | p[25])) * 0.01;
+                if (v >= 25.0 && v <= 60.0) last_v = v;
+                if (soc >= 0.0 && soc <= 100.0) last_soc = soc;
+            }
+        }
+        const uint8_t r204[3] = { 0x22, 0x02, 0x04 };
+        int bn = isotp_txrx(0, 0x7E4, 0x7EC, r204, 3, bresp, sizeof(bresp), 220);
+        if (bn >= 29 && bresp[0] == 0x62 && bresp[1] == 0x02 && bresp[2] == 0x04) {
+            const uint8_t *p = bresp + 3;
+            double asum = 0; int acnt = 0;
+            for (int k = 0; k < 4; k++) {
+                int16_t ar = (int16_t)((p[4 + k * 2] << 8) | p[5 + k * 2]);
+                double ca = ar * 0.1;
+                if (ca >= -350.0 && ca <= 350.0) { asum += ca; acnt++; }
+            }
+            int16_t t1 = (int16_t)((p[12] << 8) | p[13]);
+            int16_t t2 = (int16_t)((p[14] << 8) | p[15]);
+            double tc1 = t1 * 0.1, tc2 = t2 * 0.1;
+            if (tc1 >= -40.0 && tc1 <= 90.0 && tc2 >= -40.0 && tc2 <= 90.0) last_temp = (tc1 + tc2) * 0.5;
+            else if (tc1 >= -40.0 && tc1 <= 90.0) last_temp = tc1;
+            double soh = ((uint16_t)((p[24] << 8) | p[25])) * 0.01;
+            if (soh >= 50.0 && soh <= 105.0) last_soh = soh > 100.0 ? 100.0 : soh;
+
+            if (acnt > 0 && last_v >= 25.0) {
+                double curr_a = asum / acnt;
+                double kw = (last_v * curr_a) * 0.001;
+                fail_streak = 0;
+                char tmp[256];
+                snprintf(tmp, sizeof(tmp), "%s.tmp", out_path);
+                FILE *f = fopen(tmp, "w");
+                if (f) {
+                    fprintf(f, "{\"ok\":1,\"t\":%lld,\"v\":%.2f,\"a\":%.1f,\"kw\":%.2f",
+                            (long long)now_ms(), last_v, curr_a, kw);
+                    if (last_soc >= 0) fprintf(f, ",\"soc\":%.1f", last_soc);
+                    if (last_temp > -500) fprintf(f, ",\"temp\":%.1f", last_temp);
+                    if (last_soh >= 0) fprintf(f, ",\"soh\":%.1f", last_soh);
+                    fprintf(f, "}\n");
+                    fclose(f);
+                    (void)rename(tmp, out_path);
+                }
+            }
+        } else {
+            tick = -1; /* force 10 03 re-entry on next iteration */
+        }
+        tick++;
+        int64_t elapsed = now_ms() - t0;
+        if (elapsed < 320) usleep((useconds_t)((320 - elapsed) * 1000));
+    }
+    unlink(pid_path);
+    return 0;
 }
 
 static int do_probe_txt(const char *ifname, const char *out_path) {
@@ -1328,8 +1444,9 @@ int main(int argc, char **argv) {
         return n > 0 ? 0 : 1;
     }
     if (argc < 2 || (strcmp(argv[1], "scan") != 0 && strcmp(argv[1], "clear") != 0
-                     && strcmp(argv[1], "live") != 0 && strcmp(argv[1], "probe") != 0)) {
-        fprintf(stderr, "usage: %s scan|clear|live|probe|raw [can1] [out.json] [all|0x7E0]\n", argv[0]);
+                     && strcmp(argv[1], "live") != 0 && strcmp(argv[1], "probe") != 0
+                     && strcmp(argv[1], "mhev48") != 0)) {
+        fprintf(stderr, "usage: %s scan|clear|live|mhev48|probe|raw [can1] [out.json] [all|0x7E0]\n", argv[0]);
         return 2;
     }
     const char *mode = argv[1];
@@ -1362,6 +1479,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (strcmp(mode, "mhev48") == 0) {
+        const char *mout = (argc >= 4 && argv[3][0]) ? argv[3]
+                           : ((argc >= 3 && argv[2][0] && argv[2][0] == '/') ? argv[2] : "/tmp/.ndg_mhev48.json");
+        int rc = do_mhev48_loop(mout);
+        if (g_dfd >= 0) close(g_dfd);
+        return rc;
+    }
     if (strcmp(mode, "live") == 0) {
         const char *lout = (argc >= 4 && argv[3][0]) ? argv[3] : "/tmp/.ndg_diag_live.json";
         int rc = do_live_json(0, "micom", lout);

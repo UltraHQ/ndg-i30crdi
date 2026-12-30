@@ -15,6 +15,8 @@ if [ ! -x "$STAGE" ] || [ "$BIN" -nt "$STAGE" ]; then
   mkdir -p /tmp/.ndg_diag_bin
   cp "$BIN" "$STAGE" && chmod 0755 "$STAGE"
 fi
+: > /tmp/.ndg_diag_busy
+trap 'rm -f /tmp/.ndg_diag_busy' EXIT INT TERM
 "$STAGE" probe all "$TMP"
 {
   echo "# --- CAN interfaces ---"

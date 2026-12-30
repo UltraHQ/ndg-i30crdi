@@ -14,8 +14,10 @@ if [ -z "$BIN" ]; then
   printf '{"ok":0,"iface":"can1","time":"","ecm_ok":0,"bms_ok":0}\n' > "$OUT"
   exit 1
 fi
-if [ ! -x "$STAGE" ] || [ "$BIN" -nt "$STAGE" ]; then
+if [ ! -x "$STAGE" ] || ! cmp -s "$BIN" "$STAGE" 2>/dev/null; then
   mkdir -p /tmp/.ndg_diag_bin
-  cp "$BIN" "$STAGE" && chmod 0755 "$STAGE"
+  cp -f "$BIN" "$STAGE" && chmod 0755 "$STAGE"
 fi
+: > /tmp/.ndg_diag_busy
+trap 'rm -f /tmp/.ndg_diag_busy' EXIT INT TERM
 "$STAGE" live can1 "$OUT"

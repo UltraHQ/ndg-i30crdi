@@ -26,4 +26,6 @@ if [ -n "$_spd" ] && [ "$_spd" -gt 1 ]; then
   exit 1
 fi
 
+: > /tmp/.ndg_diag_busy
+trap 'rm -f /tmp/.ndg_diag_busy' EXIT INT TERM
 "$STAGE" clear can1 "$OUT" all

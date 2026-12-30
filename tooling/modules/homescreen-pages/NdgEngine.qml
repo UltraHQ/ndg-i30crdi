@@ -67,6 +67,69 @@ Item {
     property real gasDte: NaN
     property real odoKm: NaN
     property int driveMode: -1
+
+    // 48V MHEV Belt Starter-Generator (MHSG) live power via fast BMS600PD (0x7E4) poller
+    // Sign convention from BMS600PD 220204: + = charging/recuperation into 48V pack, - = discharge/E-Boost out of 48V pack
+    property bool mhevOk: false
+    property real mhevV: NaN
+    property real mhevA: NaN
+    property real mhevKw: NaN
+    property real mhevKwSmooth: NaN
+    property real mhevSoc: NaN
+    property real mhevTemp: NaN
+    property real mhevBoostPeakKw: 0
+    property real mhevRegenPeakKw: 0
+
+    function isMhsgBoost() {
+        if (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) return false
+        var movingOrLoad = (!isNaN(pg.rpm) && pg.rpm > 950) || (!isNaN(pg.thrPct) && pg.thrPct > 6)
+        return pg.mhevKwSmooth <= -0.75 && movingOrLoad
+    }
+    function isMhsgRegen() {
+        return pg.mhevOk && !isNaN(pg.mhevKwSmooth) && pg.mhevKwSmooth >= 0.25
+    }
+    function mhsgText() {
+        if (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) return "--"
+        var kw = pg.mhevKwSmooth
+        if (pg.isMhsgBoost()) {
+            var bkw = Math.abs(kw)
+            var bps = bkw * 1.35962
+            return "BOOST " + bkw.toFixed(1) + " kW (+" + bps.toFixed(1) + " PS)"
+        }
+        if (pg.isMhsgRegen()) {
+            return "REKU +" + kw.toFixed(1) + " kW"
+        }
+        return (kw >= 0 ? "+" : "") + kw.toFixed(2) + " kW · Bordnetz"
+    }
+    function mhsgColor() {
+        if (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) return "#8A8F96"
+        if (pg.isMhsgBoost()) return "#4FC3F7"
+        if (pg.isMhsgRegen()) return "#5BD17A"
+        return "#D7DADD"
+    }
+    function kickMhev48() {
+        var x = new XMLHttpRequest()
+        try { x.open("GET", "file:///tmp/.ndg_tap/diag.mhev48", true); x.send() } catch (e) {}
+    }
+    function readMhev48() {
+        if (!pg.hub) return
+        pg.hub.readTo("/tmp/.ndg_mhev48.json", function(t) {
+            if (!t || t === "") return
+            var j = null; try { j = JSON.parse(t) } catch (e) { j = null }
+            if (!j || j.ok !== 1 || j.kw === undefined) return
+            pg.mhevOk = true
+            pg.mhevKw = Number(j.kw)
+            pg.mhevKwSmooth = pg._emaN(pg.mhevKwSmooth, pg.mhevKw, 0.45)
+            if (j.a !== undefined) pg.mhevA = Number(j.a)
+            if (j.v !== undefined) pg.mhevV = Number(j.v)
+            if (j.soc !== undefined) pg.mhevSoc = Number(j.soc)
+            if (j.temp !== undefined) pg.mhevTemp = Number(j.temp)
+            if (pg.mhevKw < -0.75 && Math.abs(pg.mhevKw) > pg.mhevBoostPeakKw) pg.mhevBoostPeakKw = Math.abs(pg.mhevKw)
+            if (pg.mhevKw > 0.25 && pg.mhevKw > pg.mhevRegenPeakKw) pg.mhevRegenPeakKw = pg.mhevKw
+        })
+    }
+    Timer { interval: 2200; running: pg.visible; repeat: true; triggeredOnStart: true; onTriggered: pg.kickMhev48() }
+    Timer { interval: 340; running: pg.visible; repeat: true; triggeredOnStart: true; onTriggered: pg.readMhev48() }
     property int clusterOil: 1
     property string clusterState: ""
     property string clusterSum: ""
@@ -493,8 +556,10 @@ Item {
                         Text { color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 30
                                text: isNaN(pg.psDisp) ? (isNaN(pg.engPs) ? "-- PS" : (Math.round(pg.engPs) + " PS (" + Math.round(pg.engKw) + " kW)"))
                                                       : (Math.round(pg.psDisp) + " PS (" + Math.round(pg.psDisp / 1.35962) + " kW)") }
-                        Text { color: "#6B7077"; font.family: "HKMC_FONT_R"; font.pixelSize: 14
-                               text: "session peak " + Math.round(pg.psPeak) + " PS" }
+                        Text { color: pg.isMhsgBoost() ? "#4FC3F7" : "#6B7077"; font.family: pg.isMhsgBoost() ? "HKMC_FONT_B" : "HKMC_FONT_R"; font.pixelSize: 14
+                               text: pg.isMhsgBoost()
+                                     ? ("48V +" + (Math.abs(pg.mhevKwSmooth) * 1.35962).toFixed(1) + " PS · peak " + Math.round(pg.psPeak) + " PS")
+                                     : ("session peak " + Math.round(pg.psPeak) + " PS") }
                     }
                     Column {
                         Text { color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 14; text: "NET TORQUE" }
@@ -524,15 +589,60 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 314; width: pg.col3W; height: 266; title: "CRDi · 12 V"
+            x: pg.col3X; y: 314; width: pg.col3W; height: 266
+            title: "48 V MHSG · CRDi · 12 V"
+            note: (pg.mhevOk && !isNaN(pg.mhevSoc)) ? ("48V " + Math.round(pg.mhevSoc) + "%") : "0x7E4 / C-CAN"
+            accent: pg.isMhsgBoost() || pg.isMhsgRegen()
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 3
+                NdgRow {
+                    label: "48 V Startergen."
+                    value: pg.mhsgText()
+                    valueColor: pg.mhsgColor()
+                    src: (pg.mhevOk && !isNaN(pg.mhevA)) ? ((pg.mhevA >= 0 ? "+" : "") + pg.mhevA.toFixed(0) + " A") : "0x7E4"
+                }
+                // Bidirectional center-zero 48V MHSG bar: Left = E-Boost (-12..0 kW), Right = Recuperation (0..+12 kW)
+                Item {
+                    width: parent.width; height: 14
+                    property real kwClamped: (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) ? 0 : Math.max(-12.0, Math.min(12.0, pg.mhevKwSmooth))
+                    property real boostFrac: kwClamped < 0 ? (Math.abs(kwClamped) / 12.0) : 0
+                    property real regenFrac: kwClamped > 0 ? (kwClamped / 12.0) : 0
+                    Rectangle {
+                        anchors.fill: parent; radius: 7
+                        color: "#181B22"; border.color: "#2C303A"; border.width: 1
+                        // Left fill: E-Boost (grows leftward from center)
+                        Rectangle {
+                            property real halfW: (parent.width - 4) * 0.5
+                            width: Math.round(halfW * parent.parent.boostFrac)
+                            x: Math.round(parent.width * 0.5) - width
+                            y: 1; height: parent.height - 2; radius: 5
+                            color: pg.isMhsgBoost() ? "#4FC3F7" : "#6C7A89"
+                            visible: width > 1
+                        }
+                        // Right fill: Recuperation (grows rightward from center)
+                        Rectangle {
+                            property real halfW: (parent.width - 4) * 0.5
+                            x: Math.round(parent.width * 0.5)
+                            width: Math.round(halfW * parent.parent.regenFrac)
+                            y: 1; height: parent.height - 2; radius: 5
+                            color: "#5BD17A"
+                            visible: width > 1
+                        }
+                        // Center zero tick
+                        Rectangle {
+                            x: Math.round(parent.width * 0.5) - 1; y: -1
+                            width: 2; height: parent.height + 2; radius: 1; color: "#D7DADD"
+                        }
+                    }
+                }
                 NdgRow {
                     label: "DPF · Glühen"
                     value: (pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN" : "CHECK")))
                            + " · " + (pg.glowStat < 0 ? "--" : (pg.glowStat === 1 ? "Vorglühen" : "Aus"))
                     valueColor: (pg.dpfStat > 0 || pg.glowStat === 1) ? "#D9A441" : "#F0F1F2"
-                    src: "0x492 / 0x260"
+                    src: (pg.mhevBoostPeakKw > 0 || pg.mhevRegenPeakKw > 0)
+                         ? ("-" + pg.mhevBoostPeakKw.toFixed(1) + "/+" + pg.mhevRegenPeakKw.toFixed(1) + " kW")
+                         : "0x492 / 0x260"
                 }
                 NdgRow {
                     label: "Common-Rail"
@@ -549,17 +659,12 @@ Item {
                     src: "0x260"
                 }
                 NdgRow {
-                    label: "12 V Batterie"
-                    value: pg.f1(pg.vb12, 2) + " V" + (isNaN(pg.v12Soc) ? "" : (" · " + Math.round(pg.v12Soc) + "%"))
-                    src: "alt " + pg.f1(pg.altDuty, 0) + "%"
-                }
-                NdgRow {
-                    label: "12 V IBS · Leistung"
-                    value: isNaN(pg.ibsA) ? "--"
-                           : ((pg.ibsA >= 0 ? "+" : "") + pg.ibsA.toFixed(1) + " A · "
-                              + (isNaN(pg.ibsW) ? "--" : ((pg.ibsW >= 0 ? "+" : "") + Math.round(pg.ibsW) + " W")))
+                    label: "12 V Bordnetz"
+                    value: pg.f1(pg.vb12, 2) + " V"
+                           + (isNaN(pg.ibsA) ? "" : (" · " + (pg.ibsA >= 0 ? "+" : "") + pg.ibsA.toFixed(1) + " A"))
+                           + (isNaN(pg.ibsW) ? "" : (" (" + (pg.ibsW >= 0 ? "+" : "") + Math.round(pg.ibsW) + " W)"))
                     valueColor: isNaN(pg.ibsA) ? "#F0F1F2" : (pg.ibsA >= 0 ? "#5BD17A" : "#D9A441")
-                    src: "0x549"
+                    src: isNaN(pg.v12Soc) ? "0x549" : (Math.round(pg.v12Soc) + "%")
                 }
             }
         }
