@@ -91,8 +91,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   shim nothing changes.
 - **Wireless Android Auto starts sooner after a cold start** (without CarPlay auto-start; not yet timed on a car as a
   whole). The helper goes in from 25 s after power-on instead of 45 s (seen on the Inster: in at 30 and 33 s). The cluster
-  and EV add-ons, which the phone has to wait for, now start with it instead of after the hub, car detection and the CAN
-  decoder; they no longer repeat its checks, and a diagnostic that held the EV one for 4 s runs afterwards. With "Untested
+  and EV add-ons, which the phone has to wait for, now start right after the hub instead of after car detection and the
+  CAN decoder as well; they no longer repeat its checks, and a diagnostic that held the EV one for 4 s runs afterwards. With "Untested
   features" on they also get the raised start-up priority the helper already had.
 - **That restart moved to the first seconds of start-up** (untested, off by default: needs "Untested features"). With
   wireless CarPlay set to start at plug, the audio shim is mounted before the projection app first starts; on the
