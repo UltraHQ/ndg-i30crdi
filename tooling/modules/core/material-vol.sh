@@ -380,7 +380,7 @@ Item {
     property bool hasArtist: artistStr !== ""
     property bool hasExtra: extraStr !== ""
     property color accentColor: priority === 1 ? "#F06A5B" : "#64B5F6"
-    property int pillW: DEVICE_WIDTH === 1920 ? 1140 : 880
+    property int pillW: DEVICE_WIDTH === 1920 ? 1380 : 1020
 
     function getIcon(index) {
         if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
@@ -397,7 +397,7 @@ Item {
         // Soft elevation shadow
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            y: 10; width: root.pillW + 4; height: 74; radius: 37
             color: "#55000000"
         }
 
@@ -405,7 +405,7 @@ Item {
         Rectangle {
             id: pill
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 10; width: root.pillW; height: 64; radius: 32
+            y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
             border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
             border.width: 1
@@ -413,10 +413,10 @@ Item {
             // Left: Material source chip (Bluetooth / USB / Radio / AA)
             Rectangle {
                 id: srcChip
-                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.left: parent.left; anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
-                height: 40; radius: 20
-                width: Math.min(DEVICE_WIDTH === 1920 ? 270 : 210, Math.max(96, srcLabel.implicitWidth + (srcIcon.visible ? 44 : 28)))
+                height: 44; radius: 22
+                width: Math.min(DEVICE_WIDTH === 1920 ? 280 : 210, Math.max(96, srcLabel.implicitWidth + (srcIcon.visible ? 44 : 28)))
                 color: root.priority === 1 ? "#38F06A5B" : "#2264B5F6"
                 border.color: root.priority === 1 ? "#55F06A5B" : "#4464B5F6"
                 border.width: 1
@@ -478,13 +478,13 @@ Item {
                 Column {
                     anchors.left: parent.left; anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: root.hasArtist ? 2 : 0
+                    spacing: root.hasArtist ? 3 : 0
 
                     Text {
                         width: parent.width
                         elide: Text.ElideRight
                         font.family: ConstantModel.CubeR
-                        font.pixelSize: root.hasArtist ? 24 : 26
+                        font.pixelSize: root.hasArtist ? 23 : 26
                         font.bold: true
                         color: root.priority === 1 ? "#F06A5B" : "#F4F7FA"
                         textFormat: Text.PlainText
@@ -496,7 +496,7 @@ Item {
                         width: parent.width
                         elide: Text.ElideRight
                         font.family: ConstantModel.CubeR
-                        font.pixelSize: 19
+                        font.pixelSize: 18
                         color: "#9AA7BA"
                         textFormat: Text.PlainText
                         text: root.artistStr
@@ -531,8 +531,8 @@ Item {
         return qsTr(rawB) + AppOSDEngine.language
     }
     property bool isWarn: priority === 1 || priority === 2
-    property int maxPillW: DEVICE_WIDTH === 1920 ? 1160 : 900
-    property int pillW: Math.min(maxPillW, Math.max(360, msgTxt.implicitWidth + (icon.visible ? 102 : 64)))
+    property int maxPillW: DEVICE_WIDTH === 1920 ? 1520 : 1120
+    property int pillW: Math.min(maxPillW, Math.max(400, msgTxt.implicitWidth + (icon.visible ? 114 : 74)))
 
     function getThemeIcon() {
         if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
@@ -547,13 +547,13 @@ Item {
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            y: 10; width: root.pillW + 4; height: 74; radius: 37
             color: "#55000000"
         }
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 10; width: root.pillW; height: 64; radius: 32
+            y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
             border.color: root.isWarn ? "#77F06A5B" : "#34FFFFFF"
             border.width: 1
@@ -561,9 +561,9 @@ Item {
             Rectangle {
                 id: iconChip
                 visible: icon.visible
-                anchors.left: parent.left; anchors.leftMargin: 12
+                anchors.left: parent.left; anchors.leftMargin: 15
                 anchors.verticalCenter: parent.verticalCenter
-                width: 42; height: 42; radius: 21
+                width: 44; height: 44; radius: 22
                 color: root.isWarn ? "#33F06A5B" : "#2264B5F6"
 
                 QThemeImage {
@@ -580,8 +580,8 @@ Item {
             Text {
                 id: msgTxt
                 anchors.left: iconChip.visible ? iconChip.right : parent.left
-                anchors.leftMargin: iconChip.visible ? 14 : 26
-                anchors.right: parent.right; anchors.rightMargin: 26
+                anchors.leftMargin: iconChip.visible ? 16 : 28
+                anchors.right: parent.right; anchors.rightMargin: 28
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: iconChip.visible ? Text.AlignLeft : Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -589,7 +589,7 @@ Item {
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 font.family: "FONT_BOLD"
-                font.pixelSize: lineCount > 1 ? 21 : 25
+                font.pixelSize: lineCount > 1 ? 19 : 24
                 color: root.priority === 1 ? "#FF8A7A" : "#F4F7FA"
                 textFormat: Text.PlainText
                 text: root.msgStr
@@ -620,7 +620,7 @@ Item {
     property string srcStr: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
     property string bodyStr: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
     property bool isFocusEvt: AppOSDEngine.getEvent() === 41
-    property int pillW: DEVICE_WIDTH === 1920 ? 1140 : 880
+    property int pillW: DEVICE_WIDTH === 1920 ? 1380 : 1020
 
     function getIcon(index) {
         if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
@@ -635,22 +635,22 @@ Item {
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            y: 10; width: root.pillW + 4; height: 74; radius: 37
             color: "#55000000"
         }
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 10; width: root.pillW; height: 64; radius: 32
+            y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
             border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
             border.width: 1
 
             Rectangle {
                 id: srcChip
-                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.left: parent.left; anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
-                height: 40; radius: 20
+                height: 44; radius: 22
                 width: Math.min(DEVICE_WIDTH === 1920 ? 270 : 210, Math.max(96, srcLabel.implicitWidth + (infoIcon.visible ? 44 : 28)))
                 color: root.priority === 1 ? "#38F06A5B" : "#2264B5F6"
                 border.color: root.priority === 1 ? "#55F06A5B" : "#4464B5F6"
@@ -726,8 +726,8 @@ Item {
     property int priority: AppOSDEngine.getPriority()
     property string strB: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
     property string strC: qsTr(AppOSDEngine.getStringC()) + AppOSDEngine.language
-    property int maxPillW: DEVICE_WIDTH === 1920 ? 1160 : 900
-    property int pillW: Math.min(maxPillW, Math.max(360, cRow.width + 56))
+    property int maxPillW: DEVICE_WIDTH === 1920 ? 1480 : 1100
+    property int pillW: Math.min(maxPillW, Math.max(400, cRow.width + 64))
 
     function getThemeIcon() {
         if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
@@ -742,13 +742,13 @@ Item {
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 13; width: root.pillW + 4; height: 64; radius: 32
+            y: 10; width: root.pillW + 4; height: 74; radius: 37
             color: "#55000000"
         }
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 10; width: root.pillW; height: 64; radius: 32
+            y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
             border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
             border.width: 1

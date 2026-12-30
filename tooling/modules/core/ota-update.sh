@@ -109,6 +109,7 @@ fi
   done
   [ -f "$USB_ROOT/modules/core/material-vol.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-vol.sh" apply
   [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
+  [ -f "$USB_ROOT/modules/core/material-extras.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-extras.sh" apply
   [ -f "$USB_ROOT/modules/core/speed-vol.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/speed-vol.sh" apply
 ) >/dev/null 2>&1 &
 

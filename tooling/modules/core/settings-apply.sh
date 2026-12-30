@@ -144,6 +144,10 @@ fi
 if [ -f "$NDG_MODS/core/material-ui.sh" ]; then
   if [ "$(get MATERIAL_UI)" = 0 ]; then L="$L" sh "$NDG_MODS/core/material-ui.sh" off; else L="$L" sh "$NDG_MODS/core/material-ui.sh" on; fi
 fi
+# MATERIAL_CALL / MATERIAL_WIDGETS / MATERIAL_MEDIA / MATERIAL_HOME: Modular Material 3 Redesigns
+if [ -f "$NDG_MODS/core/material-extras.sh" ]; then
+  L="$L" sh "$NDG_MODS/core/material-extras.sh" apply
+fi
 # SPEED_VOL: Speed-Dependent Real Hardware Volume (0..210 km/h, silent OSD on auto-steps)
 if [ -f "$NDG_MODS/core/speed-vol.sh" ]; then
   if [ "$(get SPEED_VOL)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" on; fi

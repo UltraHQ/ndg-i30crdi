@@ -12,13 +12,13 @@ NdgActionPage {
     Column {
         id: col; x: 0; y: 52; width: pg.cw; spacing: 10
         Repeater {
-            model: [ { s: "tweaks-startup", t: "STARTUP" }, { s: "tweaks-system", t: "SYSTEM" } ]
+            model: [ { s: "tweaks-startup", t: "STARTUP" }, { s: "tweaks-system", t: "SYSTEM" }, { s: "tweaks-material", t: "MATERIAL REDESIGNS" } ]
             Column { width: pg.cw; spacing: 10; visible: !sl.empty
-                Text { color: "#5BD17A"; opacity: 0.8; font.family: "HKMC_FONT_B"; font.pixelSize: 14; font.letterSpacing: 2; text: modelData.t }
+                Text { color: modelData.s === "tweaks-material" ? "#64B5F6" : "#5BD17A"; opacity: 0.9; font.family: "HKMC_FONT_B"; font.pixelSize: 14; font.letterSpacing: 2; text: modelData.t }
                 NdgSlot { id: sl; slot: modelData.s }
                 Item { width: 1; height: 6 } }
         }
-        Text { visible: pg.hub && pg.hub.cards("tweaks-startup").length + pg.hub.cards("tweaks-system").length === 0
+        Text { visible: pg.hub && pg.hub.cards("tweaks-startup").length + pg.hub.cards("tweaks-system").length + pg.hub.cards("tweaks-material").length === 0
                color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "No tweaks in this build." }
     }
     }   // Flickable

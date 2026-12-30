@@ -431,6 +431,9 @@ if [ "$HUB" = 1 ]; then
     if [ -f "$CODE/modules/core/material-ui.sh" ] && [ "$(sed -n 's/^MATERIAL_UI=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)" != 0 ]; then
       L="$L" sh "$CODE/modules/core/material-ui.sh" on
     fi
+    if [ -f "$CODE/modules/core/material-extras.sh" ]; then
+      L="$L" sh "$CODE/modules/core/material-extras.sh" apply
+    fi
     if [ -f "$CODE/modules/core/_mac_dev.sh" ]; then
       L="$L" NDG_CODE="$CODE" USB_ROOT="$HERE" sh "$CODE/modules/core/_mac_dev.sh" status >/dev/null 2>&1
     fi
