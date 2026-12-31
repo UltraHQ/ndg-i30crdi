@@ -5,16 +5,19 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 (`v2026.12.12-59-ge1f99d0`), plus `-dirty` when it was built from uncommitted changes. How to cut a release:
 [`tooling/builds/README.md`](tooling/builds/README.md).
 
-## Unreleased (since v2026.12.18)
+## Unreleased (since v2026.12.31)
+
+## v2026.12.31 (31 December 2026)
 
 ### Highlights
 
-- **Parked video over Android Auto (YouTube), on by default**, if your phone allows it. Pick the protocol on the new
-  "Android Auto connection" card. Confirmed on the Inster
+- **YouTube and other video apps while parked:** NDG moves the car up to the latest Android Auto protocol version
+  (6.2 instead of 1.5). On by default, if your phone allows it; confirmed on the Inster
 - **N Sound: 12 engines from Firing Order** (**Meenic**'s engine simulator): Muscle V8, Cosworth V12, Grand Prix V10,
   Rally Five, 1.9 TDI and more
 - **Less tied to one firmware:** wireless Android Auto and cluster muting work out what they need at run time.
-  **260820** is recognised (**h7io**, **marcelkantor**, **DasLetzteEinhorn**), 240710 works too (**cheesedasher**)
+  **260820** is recognised (**h7io**, **marcelkantor**, **DasLetzteEinhorn**); 240710 can now try a wireless start, not
+  yet confirmed on a car (**cheesedasher**)
 - **IONIQ 5/6, EV6:** cluster turn-by-turn and preconditioning on by default (**Oldcustard**, **ultragain**); speed
   without lag (**cheesedasher**)
 - **Cluster turn-by-turn** recovers by itself when the head unit stops it during start-up, and shows newer Google Maps'
@@ -202,7 +205,7 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   AppProjection landmarks per firmware and picks the entry by its onStartAAPInterface prologue and string; 240710's
   comes from cheesedasher's byte report. The CAAPCtrl vtable is found at run time from its C++ typeinfo (on 260128 it
   agrees with the old fixed address). First-use notice skip, auto-open, aastate and navigation priority can now run
-  there. Wireless start still refuses on 240710 (the vbtd bridge has 260128 addresses only).
+  there. A wireless start there goes through the run-time path above and is not yet confirmed on a car.
 - **Load sampler** (`sysmon.log` in each plug folder, SYSMON=1, on by default): every 10 s the CPU split, the busiest
   processes, USB-stick writes and dirty pages; on a stall (the sampler woke 400 ms late, two or more tasks blocked, or
   heavy I/O wait) a HOT line naming every blocked task and what it waits on. Read-only, kept in RAM and appended to the
