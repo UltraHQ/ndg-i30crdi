@@ -371,6 +371,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   the nav receiver were armed twice (two log copiers ran side by side all drive), and the second wireless AA start
   stopped the first in mid bring-up (about 45 s lost). Now the plug-time launches wait for the CarPlay restart and nothing
   is re-armed; each log watcher replaces the previous one.
+- **N Sound on the Inster knows when you are in reverse.** What it read as the gear selector was the parking brake, so reverse
+  counted as D: no reverse whine, no R on the page, and the "clunk" into gear came from the brake releasing. It now
+  reads the real selector, checked against 24 hours of recordings; not yet heard on the car.
 - **N Sound switched on while driving** starts in the gear that speed would be in (it started in 1st at 80 km/h: 32
   rev-limiter hits and six upshifts in its first second).
 - **CAN recording only with Developer tools:** the hub hides the recorder switch when Developer tools are off, but a

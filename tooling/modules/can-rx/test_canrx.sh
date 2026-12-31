@@ -247,6 +247,17 @@ x3 x3w 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "4950 can0 1AB 8 00 00 00 00 00 
 x3 x3s 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "1000 can0 0A2 8 00 00 00 00 00 00 00 00" "1100 can0 1AB 8 00 00 00 00 00 00 08 00"
 [ "$(F x3s "f['spd']==0 and s['SPD']==4")" = True ] && ok "3DH 0x0A2: an old all-zero frame = standstill (spd 0) even when 0x1AB lags ($(J x3s "s['SPD']") km/h)" || ko "x3s $(F x3s "f['spd']") $(J x3s "s['SPD']")"
 
+# Inster gear selector for N Sound (prnd 0 D, 1 P, 2 R, 3 N): 0x200 B1 bits 3-5; 0x490 is the parking brake and must not count
+x2(){ # x2 <tag> <frame lines...>: an Inster (2D) capture: its family's marker frames, then the lines
+  local tag=$1; shift; : > "$T/$tag.txt"; for k in 1 2 3 4 5 6; do echo "${k}000 can0 1DF 8 33 00 00 00 00 00 00 00" >> "$T/$tag.txt"; echo "${k}001 can0 1AD 8 00 00 00 00 00 00 00 00" >> "$T/$tag.txt"; done
+  for l in "$@"; do echo "$l" >> "$T/$tag.txt"; done; printf 'CARTYPE=AX\nOPTCANDB=Generation2\n' > "$T/$tag.conf"; rp "$T/$tag.txt" "$tag" "$T/$tag.conf"; }
+GR=""; for g in 00:1 A8:0 28:0 B0:3 B8:2; do
+  x2 x2g "6010 can1 200 8 00 ${g%:*} 00 00 07 00 00 00" "6011 can1 490 8 00 00 20 00 00 00 00 00"
+  [ "$(F x2g "p['prnd'],p['ap']")" = "${g#*:} 7" ] || GR="$GR ${g%:*}=$(F x2g "p['prnd'],p['ap']")"; done
+[ -z "$GR" ] && ok "2D gear selector from 0x200: P, D, N, R (READY bit ignored); the parking brake (0x490) does not count" || ko "2D gear:$GR"
+x2 x2h "6010 can1 490 8 00 00 20 00 00 00 00 00"
+[ "$(F x2h "p['prnd'],s['AMB']")" = "-1 11" ] && ok "2D gear unknown until 0x200 came" || ko "x2h $(F x2h "p['prnd']")"
+
 echo "== 4. rate estimate from the real capture =="
 [ $HAVECAP = 1 ] && python3 -I - "$CAP" <<'EOS'
 import sys,os; f=sys.argv[1]; n=os.path.getsize(f); L=open(f).read().splitlines(); t=int(L[-1].split()[0])/1000

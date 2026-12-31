@@ -290,8 +290,8 @@ On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+
   hard lifts only / normal / any lift.
 - **Engine start** `NSOUND_START`: 0 instant (at the right revs), 1 quick catch (default; short flare from where it is, no starter),
   2 starter motor (v2).
-- **Gear selector** `NSOUND_PRND` (default on): can1 0x490 B2>>4 (1 P, 2 R, 0 D; N = 3 by pattern; THEORY from the drive,
-  ndg_canrx fast feed `prnd`). P/N = free revs, a clunk + rev dip on engaging D/R, a straight-cut whine in reverse, a gear change wakes it.
+- **Gear selector** `NSOUND_PRND` (default on): can1 0x200 B1 bits 3-5 (0 P, 5 D, 6 N, 7 R; checked over 24 h of recordings), in
+  ndg_canrx's fast feed as `prnd` (0 D, 1 P, 2 R, 3 N). P/N = free revs, a clunk + rev dip on engaging D/R, a straight-cut whine in reverse, a gear change wakes it.
 - **Electric+** rebuilt: a chord pad (root, fifth, octaves, a high third) of detuned pairs spread L/R, each on its own slow LFO; hover
   hum at rest; pitch glides with speed and bends up under thrust; a band-passed warp whoosh on acceleration; regen sparkle; always the
   big hall reverb (unless reverb is off).

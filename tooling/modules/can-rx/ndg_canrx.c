@@ -393,11 +393,13 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     put(REGEN_LVL, v, "can1:202"); return;                              /* (15 is published as-is; drive-controls README) */
   /* N Sound inputs (fast feed only; features/drive-controls/README.md): accelerator raw (0 foot off .. ~127 seen at full
      load, Low-Med) and TCS13 DriverBraking (opendbc, Med). */
-  case 0x200: NEED(fam == 0); if (len >= 5){ F.ap = B(4); F.ok_ap = 1; } return;
+  /* 0x200 B1 bits 3-5 = gear selector: 0 P, 5 D, 6 N, 7 R, 10 Hz. Equals can0 0x169 B0 low nibble (sent on a change only) in every
+     settled sample of 24 h of driving, 70 times into R. Mapped to N Sound's prnd: 0 D, 1 P, 2 R, 3 N. Up to 2026-12-31 this was
+     0x490 B2 >> 4, which is the parking brake (1 applied, 2 while it releases): reverse read as D. */
+  case 0x200: NEED(fam == 0); if (len >= 2){ v = (B(1) >> 3) & 7;
+      if (v == 0 || v >= 5){ F.prnd = v == 0 ? 1 : v == 5 ? 0 : v == 6 ? 3 : 2; F.ok_prnd = 1; } }
+    if (len >= 5){ F.ap = B(4); F.ok_ap = 1; } return;
   case 0x394: NEED(fam < 2); if (len >= 7){ F.brk = (B(6) >> 7) & 1; F.ok_brk = 1; } return;
-  /* gear selector (THEORY from the drive: B2 high nibble 1 = P, 2 = R, 0 = D every time the car moved; N not
-     caught, 3 by the pattern). Fast feed only, for N Sound's gear reaction. */
-  case 0x490: NEED(fam == 0); if (len >= 3){ F.prnd = B(2) >> 4; F.ok_prnd = 1; } return;
   case 0x201: NEED(fam == 0); if (len < 5) return;                      /* motor torque, signed LE x0.1 "Nm" (scale assumed), - = regen */
     put(MOTOR_NM, (int16_t)(B(3) | (B(4)<<8)) * 0.1, "can1:201"); return;
   case 0x4DE: NEED(fam == 0); if (len < 3) return;                      /* on change. B0 = battery coolant pump command (raw; LDC load
@@ -1194,7 +1196,7 @@ static void chg_write(int force){
  * tq motor torque (can1 0x201, Inster); without it (3D-High) the drive power kW (mkw: + driving, - regen), which spans about
  *  the same range as N Sound's load scale (beckershoff 45a6cc9).
  * ap accelerator raw (can1 0x200 B4) | brk driver braking 0/1 (can1 0x394 B6 bit 7); -1 = not seen yet (N Sound).
- *  prnd gear selector 0 D, 1 P, 2 R, 3 N (Inster can1 0x490 B2 >> 4, theory; 3D-High 0x036 B4 mapped, from a drive), -1 = not seen. */
+ *  prnd gear selector 0 D, 1 P, 2 R, 3 N (Inster can1 0x200 B1 bits 3-5, 3D-High 0x036 B4, both mapped, from drives), -1 = not seen. */
 static double fv0(int f){ int g = out_map(f); return g >= 0 ? fv[g] : 0.0; }
 static void fast_power(FILE *o){
   int pok = fresh(BATT_KW); double bkw = ok(BATT_KW) ? fv[BATT_KW] : 0.0;

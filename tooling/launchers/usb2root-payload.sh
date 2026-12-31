@@ -26,7 +26,7 @@ ndg_start(){
         grep -qF "qml_eco3.0/HomeScreen/Screen_HomeScreen_Submenu_Setup.qml" /proc/mounts 2>/dev/null && { H=1; break; }
       done
       [ "$H" = 1 ] || { rmdir /tmp/.ndg_reload.lock 2>/dev/null; exit 0; }
-      # parked: fresh /tmp/.ndg_fast.json, p.prnd 1 = P (3D-High 0x036 / 2D 0x490 mapping), top-level spd (km/h) < 1
+      # parked: fresh /tmp/.ndg_fast.json, p.prnd 1 = P (3D-High 0x036 / Inster 0x200 mapping), top-level spd (km/h) < 1
       parked(){
         F=/tmp/.ndg_fast.json; [ -f "$F" ] || return 1
         mt=$(stat -c %Y "$F" 2>/dev/null); nt=$(date +%s 2>/dev/null)
