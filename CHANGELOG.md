@@ -89,8 +89,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
   wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay
   shim nothing changes.
-- **Wireless Android Auto starts sooner after a cold start** (without CarPlay auto-start; not yet timed on a car as a
-  whole). The helper goes in from 25 s after power-on instead of 45 s (seen on the Inster: in at 30 and 33 s). The cluster
+- **Wireless Android Auto no longer waits for its add-ons after a cold start** (without CarPlay auto-start). On the
+  Inster the phone is connected about 80 s after power-on with the stick already in; the head unit's processor is fully
+  busy until then, and that is what sets the time now. The helper goes in from 25 s after power-on instead of 45 s (seen on the Inster: in at 30 and 33 s). The cluster
   and EV add-ons, which the phone has to wait for, now start right after the hub instead of after car detection and the
   CAN decoder as well; they no longer repeat its checks, and a diagnostic that held the EV one for 4 s runs afterwards. With "Untested
   features" on they also get the raised start-up priority the helper already had.
