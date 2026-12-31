@@ -16,8 +16,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **N Sound: 12 engines from Firing Order** (**Meenic**'s engine simulator): Muscle V8, Cosworth V12, Grand Prix V10,
   Rally Five, 1.9 TDI and more
 - **Less tied to one firmware:** wireless Android Auto and cluster muting work out what they need at run time.
-  **260820** is recognised (**h7io**, **marcelkantor**, **DasLetzteEinhorn**); 240710 can now try a wireless start, not
-  yet confirmed on a car (**cheesedasher**)
+  Owners confirm wireless Android Auto and cluster directions on **260820** (Inster: **DasLetzteEinhorn**,
+  **Schorsch980**; port by **h7io**, **marcelkantor**) and **240710** (IONIQ 5: **cheesedasher**;
+  needs Untested features on)
 - **IONIQ 5/6, EV6:** cluster turn-by-turn and preconditioning on by default (**Oldcustard**, **ultragain**); speed
   without lag (**cheesedasher**)
 - **Cluster turn-by-turn** recovers by itself when the head unit stops it during start-up, and shows newer Google Maps'
@@ -181,12 +182,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (the controller from its type information, the start slot by name, the structure layout checked against the head-unit
   library's own symbols) and refuses by itself if anything does not match. This only helps: a build in the table is driven
   exactly as before. The first-use notice, auto-open and navigation priority are now resolved at run time as well (see
-  Changed below; new and not yet car-tested on a firmware the table does not know). The Bluetooth
+  Changed below). The Bluetooth
   bridge is tried on an unlisted `vbtd-51` behind "Untested features": it finds what it needs by symbol name, byte-checks
   the receive handler and stops unless that validates. It does not check the layout of vbtd's connection table, which is
   the same on the three builds compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply
   not link (untested).
-  This is what lets firmware 240710 attempt a wireless start. When a start is refused only because of files this
+  On firmware 240710, wireless Android Auto and cluster turn-by-turn are confirmed on an IONIQ 5 by cheesedasher (#3). When a start is refused only because of files this
   switch covers, the Android Auto / CarPlay status now says to switch on "Untested features" instead of a bare
   "firmware differs".
 - **CarPlay phone switcher** (`CP_SWITCHER`, off by default, also needs "Untested features"; untested on a car): the CarPlay page lists the phones paired with
@@ -195,28 +196,31 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Cluster turn-by-turn without AppNavi's flicker on firmware 240710** (navi_mute, #3): its AppNavi sends through the
   plain QDBusAbstractInterface::call overload; the shim now hooks that one too. That AppNavi is recognised by its
   build-id plus its landmarks (its two call sites, their PLT stub and GOT slot, the senders found by name). Every
-  address is range-checked first, so a mismatch leaves it inert. Host-tested, not yet on a car.
+  address is range-checked first, so a mismatch leaves it inert. On cheesedasher's IONIQ 5 the run-time fallback is the
+  one that armed, and it muted AppNavi's frames while Android Auto was guiding.
 - **3D-High wheel speeds:** can0 0x0A2 (four wheels, ×0.03125 km/h, about 20 Hz while moving) feeds the Speed page's
   wheel speeds and the fast speed N Sound uses; the cluster's 0x1AB updates only every 100-600 ms. Found and checked on an
   Ioniq 5 drive by cheesedasher.
 - **3D-High parked check** for the CAN TX test page: all four wheel speeds under 5 km/h (E-GMP has none of the Inster's
   can1 speed / brake frames, and no brake bit was found).
-- **Android Auto helper on firmware 240710 (wired mode, untested on a car):** ndg_aa_native now keeps a table of
+- **Android Auto helper on firmware 240710 (#3):** ndg_aa_native now keeps a table of
   AppProjection landmarks per firmware and picks the entry by its onStartAAPInterface prologue and string; 240710's
   comes from cheesedasher's byte report. The CAAPCtrl vtable is found at run time from its C++ typeinfo (on 260128 it
   agrees with the old fixed address). First-use notice skip, auto-open, aastate and navigation priority can now run
-  there. A wireless start there goes through the run-time path above and is not yet confirmed on a car.
+  there: all of these landmarks validated on cheesedasher's IONIQ 5.
 - **Load sampler** (`sysmon.log` in each plug folder, SYSMON=1, on by default): every 10 s the CPU split, the busiest
   processes, USB-stick writes and dirty pages; on a stall (the sampler woke 400 ms late, two or more tasks blocked, or
   heavy I/O wait) a HOT line naming every blocked task and what it waits on. Read-only, kept in RAM and appended to the
   stick every 30 s. Added after a drive where N Sound fell 70 s behind and the hub scrolled slowly while the CAN
   logs paused for minutes, with nothing to show which process or write was responsible.
-- **`S5W_L` firmware 260820 — one image across the Hyundai Inster, Ioniq 5, Kia Sportage and Kona (community-reported,
-  not yet on our car):** added to the validated-build allowlists for wireless Android Auto, the EV energy model and
+- **`S5W_L` firmware 260820 — one image across the Hyundai Inster, Ioniq 5, Kia Sportage and Kona (confirmed by
+  owners, not on our car):** added to the validated-build allowlists for wireless Android Auto, the EV energy model and
   cluster turn-by-turn, in the "try" firmware tier like 240710 (recognised, but refuses on any byte mismatch). The four
   cars ship the same image; in `libreceiver-lib` every ev-model and cluster landmark is byte-for-byte the already-validated
   builds, so the shims pin them exactly as before, and the AppProjection wireless-start landmarks were confirmed against the
-  firmware's own binaries (the Sportage offsets and report are **h7io**'s, #13; the Inster is #16).
+  firmware's own binaries (the Sportage offsets and report are **h7io**'s, #13; the Inster is #16). Two Inster owners report
+  wireless Android Auto, cluster turn-by-turn (Waze included) and Maps' arrival battery % working on it (#16:
+  DasLetzteEinhorn, Schorsch980).
 
 - **IONIQ 5 in the Android Auto EV model** (**marcelkantor**, #20): a Long Range 77.4 kWh profile, so Google Maps gets
   the car's battery size, consumption and charging curve instead of the generic estimates. Run on an IONIQ 5 EU RWD on
@@ -410,7 +414,8 @@ S5W_L cars and the Sportage wireless-AA offsets, #13 / #16), LocalPaperAI (addio
 and video-tuned connection), thewillwilson (usb2root home-screen reload, PR #10; the imperial-unit encoding),
 JaredReabow (projection-hotspot country, PR #17; wireless Android Auto waiting for the phone until stopped, PR #19),
 marcelkantor (IONIQ 5 on 260820: on-car validation and the EV-model profile, #20), konwin (the EV6 USB-adapter report
-and logs, #8), GitUser-25 (Kona reports, #11 / #12), n-oersch (i30 N report, #18), Meenic
+and logs, #8), DasLetzteEinhorn and Schorsch980 (Inster on 260820, #16), GitUser-25 (Kona reports, #11 / #12), skinkie (Niro EV
+report, #22), n-oersch (i30 N report, #18), Meenic
 ([Firing Order](https://github.com/Meenic/firing-order), the engine simulator N Sound's new engines run on).
 
 ## v2026.12.18 (18 December 2026)

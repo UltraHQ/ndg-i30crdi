@@ -166,9 +166,11 @@ example, names of your own tools) go in `ndg-private.conf` as `TELEMETRY_MARKERS
   `…S5W_L.001.001.260128`). This is the version NDG is built and tested against:
   - **If you are on 260128 and jailbreak with SINON, don't install the November 2026 update (`260820`):** it closes
     SINON's install path. (ERIS targets the legacy updater instead and reports working on 260820 in a VM; its own
-    compatibility list is the reference.) Either way, NDG's in-process patches (Android Auto, EV model, turn-by-turn)
-    are pinned to 260128's binaries: on another version they check their landmarks and switch themselves off, and the
-    rest of NDG is unaffected.
+    compatibility list is the reference.) NDG's in-process patches (Android Auto, EV model, turn-by-turn) check
+    the software they find before touching it, and switch themselves off if it doesn't match; the rest of NDG is
+    unaffected.
+  - Owners also report wireless Android Auto and cluster turn-by-turn working on `260820` (Inster, #16) and `240710`
+    (IONIQ 5, #3). On `240710` wireless Android Auto needs **Untested features** switched on.
 - **Root, via one of the launchers below.** NDG itself does not root the car: it is started by a jailbreak that runs a
   script from the USB stick as root.
 - A USB stick (FAT32 or exFAT).
@@ -383,7 +385,8 @@ Thank you to everyone who tested on their own car, reported, or sent fixes. Code
 - **gschuurman** — Kia Ceed SW: detection and the `cd` build, driven.
 - **ultragain** — Kia EV6 tests (#4): 3D-High cluster directions and preconditioning confirmed live, the EV6's
   battery / heater / coolant decodes, the usb2root re-run report.
-- **cheesedasher** — Ioniq 5 (AU) on firmware 240710 and usb2root reports (#3); the EV model confirmed end to end there.
+- **cheesedasher** — Ioniq 5 (AU) on firmware 240710 and usb2root reports (#3); the EV model, wireless Android Auto and
+  cluster turn-by-turn confirmed there.
 - **Sobuno** — reported usb2root starting NDG many times per plug (on Discord), which led to the start-up lock.
 - **LocalPaperAI** — the 3D-High cluster fix (#1), and addioCable-HyundaiCarplay, which our CarPlay bridge builds on.
 
