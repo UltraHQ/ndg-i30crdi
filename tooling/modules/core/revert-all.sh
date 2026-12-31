@@ -17,9 +17,10 @@ sleep 1; rm -rf /tmp/.ndg_cantx_bin /run/.ndg_cantx_bin /tmp/.ndg_cantx.* 2>/dev
 # : the stick is no longer a kill switch, so this is the manual one: N Sound and wireless Android Auto too
 [ -f "$NDG_MODS/n-sound/stop.sh" ] && sh "$NDG_MODS/n-sound/stop.sh" >>"$L" 2>&1 && echo "N Sound stopped" >>"$L"
 [ -f "$NDG_MODS/core/speed-vol.sh" ] && L="$L" sh "$NDG_MODS/core/speed-vol.sh" off
+[ -f "$NDG_MODS/core/oil-notify.sh" ] && L="$L" sh "$NDG_MODS/core/oil-notify.sh" off
 [ -f "$NDG_MODS/core/_mac_dev.sh" ] && [ -f /run/ndg_macdev_ap/active ] && L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/_mac_dev.sh" off
 [ -f "$NDG_MODS/core/material-vol.sh" ] && L="$L" sh "$NDG_MODS/core/material-vol.sh" off
-[ -f "$NDG_MODS/core/material-extras.sh" ] && for _mx in call widgets media home; do L="$L" sh "$NDG_MODS/core/material-extras.sh" "$_mx" off; done
+[ -f "$NDG_MODS/core/material-extras.sh" ] && for _mx in call widgets media home homemain; do L="$L" sh "$NDG_MODS/core/material-extras.sh" "$_mx" off; done
 [ -f "$NDG_MODS/core/material-ui.sh" ] && L="$L" sh "$NDG_MODS/core/material-ui.sh" off
 [ -f "$NDG_MODS/core/perf-boost.sh" ] && L="$L" sh "$NDG_MODS/core/perf-boost.sh" off
 [ -f "$NDG_MODS/android-auto/wireless-stop.sh" ] && [ -f "$NDG_MODS/android-auto/_aa_state.sh" ] && ( . "$NDG_MODS/android-auto/_aa_state.sh"; aa_owner_pid >/dev/null ) && sh "$NDG_MODS/android-auto/wireless-stop.sh" >>"$L" 2>&1 && echo "wireless Android Auto stopped" >>"$L"

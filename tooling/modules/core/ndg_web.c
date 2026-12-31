@@ -94,6 +94,9 @@ static int query_param(const char *query, const char *key, char *out, size_t cap
                     char hx[3] = { v[1], v[2], 0 };
                     out[i++] = (char)strtol(hx, NULL, 16);
                     v += 3;
+                } else if (*v == '+') {
+                    out[i++] = ' ';
+                    v++;
                 } else {
                     out[i++] = *v++;
                 }
@@ -498,6 +501,43 @@ static void handle_client(int cfd) {
             send_resp(cfd, "200 OK", "application/json", "{\"ok\":1}", 8);
         } else {
             send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"invalid tap\"}", 28);
+        }
+    } else if (strcmp(target, "/api/notify") == 0) {
+        char msg[240] = "", tag[72] = "", style[24] = "info", ms[16] = "4500";
+        if (!q || !query_param(q, "msg", msg, sizeof(msg)) || !msg[0]) {
+            send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":0,\"err\":\"missing msg\"}", 28);
+        } else {
+            (void)query_param(q, "tag", tag, sizeof(tag));
+            (void)query_param(q, "style", style, sizeof(style));
+            (void)query_param(q, "ms", ms, sizeof(ms));
+            const char *bins[] = { "/tmp/.ndg_oil_bin/ndg_notify", "/tmp/.ndg_rt/bin/ndg_notify", NULL };
+            char stick_bin[256] = "";
+            char *sd = read_file_text("/tmp/.ndg_stick_dir", 200);
+            if (sd) {
+                sd[strcspn(sd, "\r\n")] = '\0';
+                snprintf(stick_bin, sizeof(stick_bin), "%s/bin/ndg_notify", sd);
+                free(sd);
+            }
+            const char *bpath = NULL;
+            for (int bi = 0; bins[bi]; bi++) if (access(bins[bi], X_OK) == 0) { bpath = bins[bi]; break; }
+            if (!bpath && stick_bin[0] && access(stick_bin, X_OK) == 0) bpath = stick_bin;
+            if (!bpath) {
+                send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"ndg_notify missing\"}", 35);
+            } else {
+                pid_t pid = fork();
+                if (pid == 0) {
+                    if (tag[0]) execl(bpath, "ndg_notify", msg, "--tag", tag, "--style", style, "--ms", ms, (char *)NULL);
+                    else execl(bpath, "ndg_notify", msg, "--style", style, "--ms", ms, (char *)NULL);
+                    _exit(127);
+                }
+                int st = 0;
+                if (pid > 0) (void)waitpid(pid, &st, 0);
+                if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+                    send_resp(cfd, "200 OK", "application/json", "{\"ok\":1}", 8);
+                } else {
+                    send_resp(cfd, "500 Internal Server Error", "application/json", "{\"ok\":0,\"err\":\"osd dbus failed\"}", 32);
+                }
+            }
         }
     } else if (strcmp(target, "/api/set") == 0) {
         char k[64] = "", v[32] = "";

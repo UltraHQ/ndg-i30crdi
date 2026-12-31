@@ -588,6 +588,10 @@ Item {
     x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
 
     property int priority: AppOSDEngine.getPriority()
+    property int infoCode: AppOSDEngine.getInfo()
+    property bool isNdgOk: infoCode === 901 || infoCode === 902
+    property bool isNdgWarn: infoCode === 903
+    property bool isNdgAlert: infoCode === 904
     property string rawB: AppOSDEngine.getStringB()
     property string msgStr: {
         var s = rawB + AppOSDEngine.language
@@ -599,14 +603,16 @@ Item {
         if (s === "Air clean system Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AIR_CLEAN_OFF_OSD")
         return qsTr(rawB) + AppOSDEngine.language
     }
-    property bool isWarn: priority === 1 || priority === 2
+    property bool isWarn: priority === 1 || priority === 2 || isNdgAlert
+    property bool hasAnyIcon: icon.visible || ndgToastGlyph.visible
     property int maxPillW: DEVICE_WIDTH === 1920 ? 1520 : 1120
-    property int pillW: Math.min(maxPillW, Math.max(400, msgTxt.implicitWidth + (icon.visible ? 114 : 74)))
+    property int pillW: Math.min(maxPillW, Math.max(400, msgTxt.implicitWidth + (hasAnyIcon ? 114 : 74)))
 
     function getThemeIcon() {
-        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 1 || isNdgAlert) return "image://AppOSDManager/general/co_ic_warning.png"
         if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
-        return AppOSDEngine.OSDIconFile(AppOSDEngine.getInfo())
+        if (infoCode === 903) return "image://AppOSDManager/general/co_ic_warning.png"
+        return AppOSDEngine.OSDIconFile(infoCode)
     }
 
     Item {
@@ -624,16 +630,16 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
-            border.color: root.isWarn ? "#77F06A5B" : "#34FFFFFF"
+            border.color: root.isWarn ? "#77F06A5B" : (root.isNdgOk ? "#555BD17A" : (root.isNdgWarn ? "#66FFB74D" : "#34FFFFFF"))
             border.width: 1
 
             Rectangle {
                 id: iconChip
-                visible: icon.visible
+                visible: root.hasAnyIcon
                 anchors.left: parent.left; anchors.leftMargin: 15
                 anchors.verticalCenter: parent.verticalCenter
                 width: 44; height: 44; radius: 22
-                color: root.isWarn ? "#33F06A5B" : "#2264B5F6"
+                color: root.isWarn ? "#33F06A5B" : (root.isNdgOk ? "#295BD17A" : (root.isNdgWarn ? "#2EFFB74D" : "#2264B5F6"))
 
                 QThemeImage {
                     id: icon
@@ -642,7 +648,43 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     themeSource: root.getThemeIcon()
-                    visible: source != ""
+                    visible: !ndgToastGlyph.visible && source != ""
+                }
+
+                Canvas {
+                    id: ndgToastGlyph
+                    anchors.centerIn: parent
+                    width: 24; height: 24
+                    visible: root.isNdgOk
+                    onVisibleChanged: if (visible) requestPaint()
+                    Component.onCompleted: if (visible) requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        if (!ctx) return
+                        ctx.reset()
+                        ctx.strokeStyle = "#5BD17A"
+                        ctx.fillStyle = "#5BD17A"
+                        if (root.infoCode === 902) {
+                            ctx.beginPath()
+                            ctx.arc(12, 17.5, 3.8, 0, Math.PI * 2)
+                            ctx.fill()
+                            ctx.fillRect(10.3, 4.0, 3.4, 11.5)
+                            ctx.beginPath()
+                            ctx.arc(12, 4.0, 1.7, 0, Math.PI * 2)
+                            ctx.fill()
+                            ctx.fillRect(15.2, 6.0, 2.8, 1.6)
+                            ctx.fillRect(15.2, 9.5, 2.2, 1.6)
+                        } else {
+                            ctx.lineWidth = 2.6
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(5.0, 12.5)
+                            ctx.lineTo(9.8, 17.2)
+                            ctx.lineTo(19.0, 7.5)
+                            ctx.stroke()
+                        }
+                    }
                 }
             }
 
@@ -659,7 +701,7 @@ Item {
                 maximumLineCount: 2
                 font.family: "FONT_BOLD"
                 font.pixelSize: lineCount > 1 ? 19 : 24
-                color: root.priority === 1 ? "#FF8A7A" : "#F4F7FA"
+                color: root.isWarn ? "#FF8A7A" : "#F4F7FA"
                 textFormat: Text.PlainText
                 text: root.msgStr
             }
@@ -675,7 +717,7 @@ Item {
 }
 EOF
 
-  # Material 3 Radio / DAB & 2-Line Source+Message Pill (osdGeneralDAB.qml & osdGeneral_2_line.qml)
+  # Material 3 Radio / DAB & 2-Line Source+Message Pill (osdGeneralDAB.qml & osdGeneral_2_line.qml + NDG Notifications)
   cat > "$D/osdGeneralSourceLine.qml" <<'EOF'
 import QtQuick 2.0
 import AppStatusbar_Enum 1.0
@@ -686,21 +728,26 @@ Item {
     x: 0; y: 0; width: DEVICE_WIDTH; height: ConstantModel.STATUSBAR_HEIGHT > 0 ? ConstantModel.STATUSBAR_HEIGHT : 90
 
     property int priority: AppOSDEngine.getPriority()
+    property int infoCode: AppOSDEngine.getInfo()
+    property bool isNdgOk: infoCode === 901 || infoCode === 902
+    property bool isNdgWarn: infoCode === 903
+    property bool isNdgAlert: infoCode === 904 || priority === 1
     property string srcStr: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
     property string bodyStr: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
     property bool isFocusEvt: AppOSDEngine.getEvent() === 41
     property int pillW: DEVICE_WIDTH === 1920 ? 1380 : 1020
 
     function getIcon(index) {
-        if (priority === 1) return "image://AppOSDManager/general/co_ic_warning.png"
+        if (priority === 1 || infoCode === 904) return "image://AppOSDManager/general/co_ic_warning.png"
         if (priority === 2) return "image://AppOSDManager/general/co_ic_warning_red.png"
+        if (infoCode === 903) return "image://AppOSDManager/general/co_ic_warning.png"
         return AppOSDEngine.OSDIconFile(index)
     }
 
     Item {
         id: wrap
         anchors.fill: parent
-        y: 0; opacity: 1.0
+        y: -12; opacity: 0.0
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -712,7 +759,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 7; width: root.pillW; height: 74; radius: 37
             color: "#EB15181E"
-            border.color: root.priority === 1 ? "#66F06A5B" : "#34FFFFFF"
+            border.color: root.isNdgAlert ? "#66F06A5B" : (root.isNdgOk ? "#555BD17A" : (root.isNdgWarn ? "#66FFB74D" : "#34FFFFFF"))
             border.width: 1
 
             Rectangle {
@@ -720,32 +767,72 @@ Item {
                 anchors.left: parent.left; anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 height: 44; radius: 22
-                width: Math.min(DEVICE_WIDTH === 1920 ? 270 : 210, Math.max(96, srcLabel.implicitWidth + (infoIcon.visible ? 44 : 28)))
-                color: root.priority === 1 ? "#38F06A5B" : "#2264B5F6"
-                border.color: root.priority === 1 ? "#55F06A5B" : "#4464B5F6"
+                property bool hasChipIcon: infoIcon.visible || ndgChipGlyph.visible
+                width: Math.min(DEVICE_WIDTH === 1920 ? 290 : 220, Math.max(96, srcLabel.implicitWidth + (hasChipIcon ? 46 : 28)))
+                color: root.isNdgAlert ? "#38F06A5B" : (root.isNdgOk ? "#295BD17A" : (root.isNdgWarn ? "#2EFFB74D" : "#2264B5F6"))
+                border.color: root.isNdgAlert ? "#55F06A5B" : (root.isNdgOk ? "#525BD17A" : (root.isNdgWarn ? "#55FFB74D" : "#4464B5F6"))
                 border.width: 1
 
                 QThemeImage {
                     id: infoIcon
-                    anchors.left: parent.left; anchors.leftMargin: 10
+                    anchors.left: parent.left; anchors.leftMargin: 11
                     anchors.verticalCenter: parent.verticalCenter
                     width: 24; height: 24
                     fillMode: Image.PreserveAspectFit
                     smooth: true
-                    themeSource: root.getIcon(AppOSDEngine.getInfo())
-                    visible: source != ""
+                    themeSource: root.getIcon(root.infoCode)
+                    visible: !ndgChipGlyph.visible && source != ""
+                }
+
+                Canvas {
+                    id: ndgChipGlyph
+                    anchors.left: parent.left; anchors.leftMargin: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 22; height: 22
+                    visible: root.isNdgOk
+                    onVisibleChanged: if (visible) requestPaint()
+                    Component.onCompleted: if (visible) requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        if (!ctx) return
+                        ctx.reset()
+                        var s = width / 24.0
+                        ctx.scale(s, s)
+                        ctx.strokeStyle = "#5BD17A"
+                        ctx.fillStyle = "#5BD17A"
+                        if (root.infoCode === 902) {
+                            ctx.beginPath()
+                            ctx.arc(12, 17.5, 3.8, 0, Math.PI * 2)
+                            ctx.fill()
+                            ctx.fillRect(10.3, 4.0, 3.4, 11.5)
+                            ctx.beginPath()
+                            ctx.arc(12, 4.0, 1.7, 0, Math.PI * 2)
+                            ctx.fill()
+                            ctx.fillRect(15.2, 6.0, 2.8, 1.6)
+                            ctx.fillRect(15.2, 9.5, 2.2, 1.6)
+                        } else {
+                            ctx.lineWidth = 2.6
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(5.0, 12.5)
+                            ctx.lineTo(9.8, 17.2)
+                            ctx.lineTo(19.0, 7.5)
+                            ctx.stroke()
+                        }
+                    }
                 }
 
                 Text {
                     id: srcLabel
-                    anchors.left: infoIcon.visible ? infoIcon.right : parent.left
-                    anchors.leftMargin: infoIcon.visible ? 8 : 14
+                    anchors.left: srcChip.hasChipIcon ? (ndgChipGlyph.visible ? ndgChipGlyph.right : infoIcon.right) : parent.left
+                    anchors.leftMargin: srcChip.hasChipIcon ? 8 : 14
                     anchors.right: parent.right; anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
                     font.family: "FONT_BOLD"
                     font.pixelSize: 20
-                    color: root.priority === 1 ? "#F06A5B" : "#90CAF9"
+                    color: root.isNdgAlert ? "#F06A5B" : (root.isNdgOk ? "#6FE38E" : (root.isNdgWarn ? "#FFCA73" : "#90CAF9"))
                     textFormat: Text.PlainText
                     text: root.srcStr
                 }
@@ -780,6 +867,13 @@ Item {
             }
         }
     }
+
+    ParallelAnimation {
+        id: showAnim
+        NumberAnimation { target: wrap; property: "opacity"; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+        NumberAnimation { target: wrap; property: "y"; to: 0; duration: 180; easing.type: Easing.OutCubic }
+    }
+    Component.onCompleted: showAnim.start()
 }
 EOF
 

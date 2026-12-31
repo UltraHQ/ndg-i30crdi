@@ -152,5 +152,9 @@ fi
 if [ -f "$NDG_MODS/core/speed-vol.sh" ]; then
   if [ "$(get SPEED_VOL)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/speed-vol.sh" on; fi
 fi
+# OIL_WARM_NOTIFY: 90 C Optimal Engine Oil Temperature Top-OSD Notification
+if [ -f "$NDG_MODS/core/oil-notify.sh" ]; then
+  if [ "$(get OIL_WARM_NOTIFY)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/oil-notify.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/oil-notify.sh" on; fi
+fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
 sync; exit 0

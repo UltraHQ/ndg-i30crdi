@@ -2,8 +2,9 @@
 # RAM-only Modular Material 3 Redesigns (each independently toggleable via Tweaks -> MATERIAL REDESIGNS):
 #   call    (MATERIAL_CALL)    -> BluetoothHMI/qml/new2.0/Component/ (dark backdrop, pill call & popup buttons)
 #   widgets (MATERIAL_WIDGETS) -> app/plugins/{ClockWidget,CallWidget} (Material You split-screen clock & call card)
-#   media   (MATERIAL_MEDIA)   -> AppMediaPlayer/qml_new_gui/qml_new2.0/ (dark player backdrop, ripple buttons, sliders)
-#   home    (MATERIAL_HOME)    -> AppHomeScreen/qml_new2.0/component/ (rounded Material 3 app tiles & submenu list pills)
+#   media    (MATERIAL_MEDIA)    -> AppMediaPlayer/qml_new_gui/qml_new2.0/ (dark player backdrop, ripple buttons, sliders)
+#   home     (MATERIAL_HOME)     -> AppHomeScreen/qml_new2.0/component/ (rounded Material 3 app tiles & submenu list pills)
+#   homemain (MATERIAL_HOMEMAIN) -> AppHomeScreen/qml_new2.0/HomeScreen/Screen_HomeScreen_Widget_Advanced.qml + Songbalken bars
 #
 # 100% RAM-only bind mounts (/tmp/.ndg_mat_ex -> /app/...). NEVER restarts AppStandbyClock or AppCamera.
 L="${L:-/dev/null}"
@@ -829,20 +830,818 @@ do_home() {
   fi
 }
 
+# ============================================================ 5. LEFT HOME SCREEN: CLOCK + SONGBALKEN + MAP GRADIENT (MATERIAL_HOMEMAIN)
+HS_HOME=/app/share/AppHomeScreen/qml_new2.0/HomeScreen
+MW_ADV=/app/plugins/MediaWidget/qml_new_gui/qml_new2.0/common
+BT_ADV=/app/plugins/BTAudioWidget/qml
+RAD_ADV=/app/plugins/RadioWidget/qml
+
+write_homemain() {
+  mkdir -p "$D/homemain"
+
+  cat > "$D/homemain/Screen_HomeScreen_Widget_Advanced.qml" <<'EOF'
+import QtQuick 2.0
+import "../component"
+import "../component/common"
+import HMIEVENTS 1.0
+import AppHome_Enum 1.0
+import QtGraphicalEffects 1.0
+
+Item {
+    id: itemPage0
+    width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
+    height: DEVICE_HEIGHT
+    property bool _isWideScr: AppHomeModel.isWideScr
+    property bool isNotSupportWeather: (AppHomeModel.region === AppHome_Enum.E_CountryVariantAustralia && !AppHomeModel.teleVariantFlg) || (AppHomeModel.teleVariantFlg && !(AppHomeModel.WISService && (AppHomeModel.provStatus_valet === 2 || AppHomeModel.provStatus_valet === 3 || AppHomeModel.provStatus_valet === 4)))
+    property bool oilOk: false
+    property real oilTempC: 0.0
+    signal setButtonWidgetActive(bool value)
+
+    function getAMPMText() {
+        if (AppHomeModel.timeValid && AppHomeModel.isTimeFormat12) {
+            return (AppHomeModel.CurrentTimeHour < 12) ? "AM" : "PM"
+        }
+        return ""
+    }
+
+    function getHourTime() {
+        if (!AppHomeModel.timeValid) return "--"
+        if (!AppHomeModel.isTimeFormat12) {
+            return (AppHomeModel.CurrentTimeHour < 10)
+                   ? ("0" + AppHomeModel.CurrentTimeHour.toString())
+                   : AppHomeModel.CurrentTimeHour.toString()
+        }
+        if (AppHomeModel.CurrentTimeHour > 12) return (AppHomeModel.CurrentTimeHour - 12).toString()
+        if (AppHomeModel.CurrentTimeHour === 0) return "12"
+        return AppHomeModel.CurrentTimeHour.toString()
+    }
+
+    function getMinuteTime() {
+        if (!AppHomeModel.timeValid) return "--"
+        return (AppHomeModel.CurrentTimeMin < 10)
+               ? ("0" + AppHomeModel.CurrentTimeMin.toString())
+               : AppHomeModel.CurrentTimeMin.toString()
+    }
+
+    function getTimeSplit() {
+        return (AppHomeModel.language == AppHome_Enum.E_LANGUAGE_FN) ? "." : ":"
+    }
+
+    function pollOilChip() {
+        try {
+            var x = new XMLHttpRequest()
+            x.onreadystatechange = function() {
+                if (x.readyState !== XMLHttpRequest.DONE) return
+                var txt = x.responseText || ""
+                if (!txt) { itemPage0.oilOk = false; return }
+                var j = JSON.parse(txt)
+                if (j && j.OIL_C_OK === 1 && j.OIL_C !== undefined && !isNaN(j.OIL_C)) {
+                    itemPage0.oilTempC = Number(j.OIL_C)
+                    itemPage0.oilOk = true
+                } else {
+                    itemPage0.oilOk = false
+                }
+            }
+            x.open("GET", "file:///tmp/.ndg_can.json", true)
+            x.send()
+        } catch (e) {}
+    }
+
+    Timer {
+        interval: 3000
+        running: itemPage0.visible
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: itemPage0.pollOilChip()
+    }
+
+    // Full-bleed Material 3 dark obsidian base (visible everywhere when map is unavailable)
+    Rectangle {
+        id: home_nomap_bg
+        anchors.fill: parent
+        color: "#0A0E16"
+    }
+
+    // Right: Live interactive Navigation Map (100% stock Loader + tap-to-open Map)
+    Item {
+        id: content
+        anchors.right: parent.right
+        width: AppHomeModel.isWideScr ? 836 : 560
+        height: 720
+        Loader {
+            id: loadMap
+            anchors.fill: parent
+            sourceComponent: AppHomeModel.naviWidget[0] !== undefined ? AppHomeModel.naviWidget[0].sourceInput : null
+            visible: AppHomeModel.isNaviBinExist && AppHomeModel.isNaviAvailable && AppHomeModel.isNaviBootCompleted && AppHomeModel.naviSupport && !AppHomeModel.isShowLoadingNavi
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_HOME_SOUND_BEEP_PLAY)
+                    AppHomeEngine.requestMAPByTouchWidget()
+                }
+            }
+        }
+    }
+
+    // Left solid obsidian surface meeting the map edge seamlessly
+    Rectangle {
+        id: leftSolidBG
+        x: 0; y: 0
+        width: loadMap.visible ? (parent.width - content.width + 2) : parent.width
+        height: parent.height
+        color: "#0A0E16"
+    }
+
+    // Seamless Multi-Stop Horizontal Map Fade Gradient (melts obsidian left panel into live map with zero seam)
+    LinearGradient {
+        id: mapFadeGradient
+        visible: loadMap.visible
+        x: parent.width - content.width
+        y: 0
+        width: AppHomeModel.isWideScr ? 396 : 260
+        height: parent.height
+        start: Qt.point(0, 0)
+        end: Qt.point(width, 0)
+        gradient: Gradient {
+            GradientStop { position: 0.00; color: "#FF0A0E16" }
+            GradientStop { position: 0.18; color: "#EB0A0E16" }
+            GradientStop { position: 0.42; color: "#B80A0E16" }
+            GradientStop { position: 0.68; color: "#600A0E16" }
+            GradientStop { position: 0.86; color: "#1F0A0E16" }
+            GradientStop { position: 1.00; color: "#000A0E16" }
+        }
+    }
+
+    // Subtle top statusbar vignette over bright daytime maps so stock top statusbar icons stay crisp
+    LinearGradient {
+        visible: loadMap.visible
+        anchors.right: parent.right
+        anchors.top: parent.top
+        width: content.width
+        height: 98
+        start: Qt.point(0, 0)
+        end: Qt.point(0, 98)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#B5080B11" }
+            GradientStop { position: 0.6; color: "#44080B11" }
+            GradientStop { position: 1.0; color: "#00080B11" }
+        }
+    }
+
+    // Optional Weather Widget loader (kept 100% compatible with stock telematics)
+    Item {
+        width: parent.width
+        height: 163
+        anchors.right: parent.right
+        anchors.top: parent.top
+        Loader {
+            id: load
+            anchors.fill: parent
+            sourceComponent: isNotSupportWeather ? empty : AppHomeModel.weatherWidgetDL3
+            visible: load.status === Loader.Ready
+            onLoaded: {
+                if (!isNotSupportWeather) {
+                    load.item.weatherGuiVariant = AppHomeModel.guiVariant
+                }
+            }
+        }
+    }
+
+    // Material 3 Date Chip + Live Engine Oil Temperature Pill
+    Row {
+        id: dateTime
+        x: 76
+        y: 186
+        spacing: 12
+
+        Rectangle {
+            height: 40
+            radius: 20
+            width: Math.max(120, dateLabel.implicitWidth + 46)
+            color: "#D4172030"
+            border.color: "#29FFFFFF"
+            border.width: 1
+
+            Rectangle {
+                id: dateDot
+                width: 8; height: 8; radius: 4
+                color: "#64B5F6"
+                anchors.left: parent.left; anchors.leftMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            QText {
+                id: dateLabel
+                anchors.left: dateDot.right; anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 23
+                color: "#CBD7EA"
+                text: AppHomeModel.dateInfo
+            }
+        }
+
+        Rectangle {
+            visible: itemPage0.oilOk
+            height: 40
+            radius: 20
+            width: visible ? Math.max(96, oilLabel.implicitWidth + 42) : 0
+            property bool isWarm: itemPage0.oilTempC >= 90.0
+            property bool isCold: itemPage0.oilTempC < 60.0
+            property bool isHot: itemPage0.oilTempC >= 118.0
+            color: isHot ? "#2EF06A5B" : (isWarm ? "#265BD17A" : (isCold ? "#2464B5F6" : "#D0172030"))
+            border.color: isHot ? "#66F06A5B" : (isWarm ? "#555BD17A" : (isCold ? "#4D64B5F6" : "#29FFFFFF"))
+            border.width: 1
+
+            Rectangle {
+                id: oilDot
+                width: 8; height: 8; radius: 4
+                color: parent.isHot ? "#F06A5B" : (parent.isWarm ? "#5BD17A" : (parent.isCold ? "#64B5F6" : "#CBD7EA"))
+                anchors.left: parent.left; anchors.leftMargin: 15
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            QText {
+                id: oilLabel
+                anchors.left: oilDot.right; anchors.leftMargin: 9
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: parent.isHot ? "#FF9488" : (parent.isWarm ? "#7CE89A" : (parent.isCold ? "#90CAF9" : "#D6E0F0"))
+                text: "Öl " + Math.round(itemPage0.oilTempC) + " °C"
+            }
+        }
+    }
+
+    // Material 3 Hero Digital Clock
+    Item {
+        id: clock
+        x: 72
+        y: 238
+        width: clockRow.width
+        height: 156
+        scale: clockMa.pressed ? 0.97 : 1.0
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
+
+        Row {
+            id: clockRow
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+
+            QText {
+                font.pixelSize: 136
+                font.bold: true
+                color: "#F5F8FE"
+                verticalAlignment: Text.AlignVCenter
+                text: getHourTime()
+            }
+            QText {
+                font.pixelSize: 126
+                font.bold: true
+                color: "#64B5F6"
+                opacity: 0.84
+                verticalAlignment: Text.AlignVCenter
+                text: getTimeSplit()
+            }
+            QText {
+                font.pixelSize: 136
+                font.bold: true
+                color: "#F5F8FE"
+                verticalAlignment: Text.AlignVCenter
+                text: getMinuteTime()
+            }
+            Rectangle {
+                id: clockAMPM
+                visible: getAMPMText() !== ""
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 24
+                height: 36; radius: 18
+                width: visible ? (ampmTxt.implicitWidth + 24) : 0
+                color: "#2264B5F6"
+                border.color: "#4464B5F6"; border.width: 1
+                QText {
+                    id: ampmTxt
+                    anchors.centerIn: parent
+                    font.pixelSize: 20
+                    font.bold: true
+                    color: "#90CAF9"
+                    text: getAMPMText()
+                }
+            }
+        }
+    }
+
+    MouseArea {
+        id: clockMa
+        x: 68; y: 180
+        width: Math.max(360, clock.width + 24)
+        height: 224
+        onClicked: {
+            QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_HOME_SOUND_BEEP_PLAY)
+            AppHomeEngine.request_clock()
+        }
+    }
+
+    // Material 3 Elevated Glass Now-Playing Card ("Songbalken" container behind AppHomeModel.avWidgetHome)
+    Rectangle {
+        visible: true
+        x: 52; y: 505
+        width: AppHomeModel.isWideScr ? 936 : 592
+        height: 170
+        radius: 28
+        color: "#55000000"
+    }
+
+    Rectangle {
+        id: songCardBg
+        x: 52; y: 500
+        width: AppHomeModel.isWideScr ? 936 : 592
+        height: 170
+        radius: 28
+        scale: avTouch.pressed ? 0.988 : 1.0
+        Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#E31C2434" }
+            GradientStop { position: 1.0; color: "#D4121823" }
+        }
+        border.color: avTouch.pressed ? "#64B5F6" : "#2EFFFFFF"
+        border.width: avTouch.pressed ? 2 : 1
+
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "#2E64B5F6"
+            opacity: avTouch.pressed ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: 110 } }
+        }
+
+        // Left vertical Material accent pill (16 px clear of plugin text at x=80)
+        Rectangle {
+            x: 12; y: 26
+            width: 4; height: 118; radius: 2
+            color: "#64B5F6"
+            opacity: 0.92
+        }
+    }
+
+    Item {
+        id: idAvwidget
+        width: AppHomeModel.isWideScr ? 987 : 637
+        height: 720
+
+        Loader {
+            id: loaderAvwidget
+            anchors.fill: parent
+            sourceComponent: AppHomeModel.avWidgetHome
+        }
+
+        MouseArea {
+            id: avTouch
+            x: 52; y: 500
+            width: AppHomeModel.isWideScr ? 936 : 592
+            height: 170
+            onClicked: {
+                AppHomeEngine.handleAVWidgetAdvanceClicked()
+            }
+        }
+    }
+
+    Q_ThemeImage {
+        id: loadingImg
+        width: 117
+        height: 117
+        visible: AppHomeModel.isNaviBinExist && AppHomeModel.naviSupport ? (!AppHomeModel.isNaviAvailable || !AppHomeModel.isNaviBootCompleted) : false
+        anchors {
+            verticalCenter: parent.verticalCenter
+            right: parent.right
+            rightMargin: 359
+        }
+        property int index: 0
+        NumberAnimation on index {
+            running: loadingImg.visible
+            loops: Animation.Infinite
+            duration: defineModel.img_loading.length * 33
+            easing.type: Easing.Linear
+            from: 0
+            to: defineModel.img_loading.length - 1
+        }
+        themeSource: defineModel.img_loading[index]
+    }
+
+    Loader {
+        id: factoryOSDLoader
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        sourceComponent: AppHomeModel.isFactoryMode ? factoryOSDComponent : null
+    }
+
+    Component {
+        id: empty
+        Item {}
+    }
+
+    Component {
+        id: factoryOSDComponent
+        Item {
+            id: factoryOSD
+            height: 216
+            width: 550
+            anchors.top: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: AppHomeModel.isFactoryMode
+            MouseArea { anchors.fill: parent }
+            Rectangle {
+                anchors.fill: parent
+                radius: 24
+                color: "#F018202E"
+                border.color: "#55FFB74D"
+                border.width: 1
+            }
+            QText {
+                id: contentOSD
+                width: AppHomeModel.language == AppHome_Enum.E_LANGUAGE_CN_TC ? 500 : 434
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                anchors.top: parent.top
+                anchors.topMargin: 22
+                anchors.horizontalCenter: parent.horizontalCenter
+                font.pixelSize: 30
+                color: "#F2F6FC"
+                lineHeightMode: Text.FixedHeight
+                lineHeight: 42
+                text: TranslationsModel.STR_PROFILE_FACTORYMODE_CHANGE_USERMODE_GUIDE + AppHomeModel.textUpdate
+            }
+            QEnlargedHorizontalButton {
+                id: addBtn
+                anchors.left: parent.left
+                anchors.leftMargin: (parent.width - width) / 2
+                anchors.top: parent.top
+                anchors.topMargin: 120
+                width: 447
+                btnWidth: 447
+                btnHeight: 82
+                labelFont: "HKMC_FONT_R"
+                icons: [defineModel.home_factorymode_btn_n, defineModel.home_factorymode_btn_p, ""]
+                label: TranslationsModel.STR_PROFILE_FACTORYMODE_SWITCH_TO_USERMODE + AppHomeModel.textUpdate
+                txtColor: "#000000"
+                labelSize: ConstantModel.FONT_SIZE_39
+                isBeepSound: true
+                mouseEnable: true
+                onButtonClicked: AppHomeEngine.onClickSwitchMode()
+            }
+        }
+    }
+}
+EOF
+
+  # Material 3 Timed Progress Bar inside Songbalken (MediaWidget/common/QHMI_PlayingProgess.qml)
+  cat > "$D/homemain/QHMI_PlayingProgess.qml" <<'EOF'
+import QtQuick 2.0
+import MW.Def 1.0
+
+Item {
+    id: root
+    width: forHomeWidgetAdvanced ? (MediaWidgetModelFront.is8InchesScreen ? 520 : 868) : 627
+    height: 20
+
+    property int position: 0
+    property int totalTime: 0
+    property int roundCoef: 1000
+    property bool isNotSupportVideo: false
+    property bool forHomeWidgetAdvanced: false
+    property string dayNightSuffixProgress: ""
+    property bool isNewGuiPlayingProgress: false
+    property int progressbar_value: 0
+
+    onPositionChanged: updatePosition(position)
+    onTotalTimeChanged: updatePosition(position)
+    onWidthChanged: updatePosition(position)
+
+    function initialize() { updatePosition(position) }
+    function updatePosition(pos) { moveCircle(pos) }
+
+    function moveCircle(ms) {
+        var distance = 0
+        var roundPos = Math.floor(ms / roundCoef) * roundCoef
+        var delta = 1000 - (ms - roundPos)
+        if ((delta < 50) && (delta > 0)) roundPos = roundPos + 1000
+        var roundTotal = Math.floor(totalTime / roundCoef) * roundCoef
+        var progWidth = root.width
+        if (roundTotal > 0 && progWidth > 0) {
+            distance = Math.floor(roundPos * progWidth / roundTotal)
+            if (distance > progWidth) distance = progWidth
+            if (distance < 0) distance = 0
+        }
+        progressbar_value = distance
+    }
+
+    Rectangle {
+        id: track
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: parent.width
+        height: 8
+        radius: 4
+        color: "#273142"
+
+        Rectangle {
+            id: fill
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            radius: 4
+            width: root.progressbar_value > 0 ? Math.max(8, root.progressbar_value) : 0
+            color: "#64B5F6"
+            Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        }
+
+        Rectangle {
+            visible: root.progressbar_value > 0
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14; height: 14; radius: 7
+            x: Math.max(0, Math.min(parent.width - width, fill.width - width / 2))
+            color: "#F5F8FF"
+            border.color: "#64B5F6"
+            border.width: 2
+        }
+    }
+
+    Component.onCompleted: initialize()
+}
+EOF
+
+  # Material 3 Streaming Bar inside Songbalken (Android Auto / CarPlay / Sound of Nature)
+  cat > "$D/homemain/QHMI_PlayerProgessSoundOfNature.qml" <<'EOF'
+import MW.Def 1.0
+import QtQuick 2.0
+import MediaWidgetQMLConst 1.0
+
+Item {
+    id: root
+    property bool isWidget: false
+    property bool isRunning: true
+    property string dayNightSuffixPlayerProgressSoN: ""
+    property bool isGenesisProgressSoN: false
+    width: isWidget ? (MediaWidgetModelFront.is8InchesScreen ? 520 : 868) : 640
+    height: isWidget ? 8 : 10
+
+    Rectangle {
+        id: track
+        anchors.fill: parent
+        radius: height / 2
+        color: "#252F40"
+        clip: true
+
+        Rectangle {
+            id: wave
+            y: 0
+            height: parent.height
+            width: Math.round(parent.width * 0.28)
+            radius: height / 2
+            color: "#64B5F6"
+            opacity: 0.88
+            x: 0
+
+            SequentialAnimation on x {
+                running: root.visible
+                loops: Animation.Infinite
+                NumberAnimation { from: 0; to: Math.max(0, track.width - wave.width); duration: 2200; easing.type: Easing.InOutSine }
+                NumberAnimation { from: Math.max(0, track.width - wave.width); to: 0; duration: 2200; easing.type: Easing.InOutSine }
+            }
+        }
+    }
+}
+EOF
+
+  # Material 3 Bluetooth Audio Songbalken Progress & Streaming Bars
+  cat > "$D/homemain/QHMI_Progress.qml" <<'EOF'
+import QtQuick 2.0
+
+Item {
+    id: root
+    width: BTAudioWidgetFront.is8InchesScreen ? 520 : 868
+    height: 12
+
+    property double currentTime: BTAudioWidgetFront.currentTime
+    property double totalTime: BTAudioWidgetFront.totalTime
+    property double position: (currentTime <= totalTime && totalTime > 0) ? currentTime : 0
+    property real ratio: (totalTime > 0) ? Math.max(0.0, Math.min(1.0, position / totalTime)) : 0.0
+
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: parent.width
+        height: 8
+        radius: 4
+        color: "#273142"
+
+        Rectangle {
+            id: fill
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            radius: 4
+            width: root.ratio > 0 ? Math.max(8, Math.round(parent.width * root.ratio)) : 0
+            color: "#64B5F6"
+            Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        }
+
+        Rectangle {
+            visible: root.ratio > 0
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14; height: 14; radius: 7
+            x: Math.max(0, Math.min(parent.width - width, fill.width - width / 2))
+            color: "#F5F8FF"
+            border.color: "#64B5F6"
+            border.width: 2
+        }
+    }
+}
+EOF
+
+  cat > "$D/homemain/QHMI_Progress_Animation.qml" <<'EOF'
+import QtQuick 2.4
+
+Item {
+    id: root
+    height: 8
+    width: BTAudioWidgetFront.is8InchesScreen ? 520 : 868
+    property bool isSupportPlayMusic: (BTAudioWidgetFront.isWidgetVisible || BTAudioWidgetFront.isHideButtonSS) && BTAudioWidgetFront.playStatus
+
+    Rectangle {
+        id: track
+        anchors.fill: parent
+        radius: 4
+        color: "#252F40"
+        clip: true
+
+        Rectangle {
+            id: wave
+            y: 0
+            height: parent.height
+            width: Math.round(parent.width * 0.28)
+            radius: 4
+            color: "#64B5F6"
+            opacity: root.isSupportPlayMusic ? 0.88 : 0.35
+            x: 0
+
+            SequentialAnimation on x {
+                running: root.visible && root.isSupportPlayMusic
+                loops: Animation.Infinite
+                NumberAnimation { from: 0; to: Math.max(0, track.width - wave.width); duration: 2200; easing.type: Easing.InOutSine }
+                NumberAnimation { from: Math.max(0, track.width - wave.width); to: 0; duration: 2200; easing.type: Easing.InOutSine }
+            }
+        }
+    }
+}
+EOF
+
+  # Material 3 DAB / FM Radio HomeScreen Songbalken
+  cat > "$D/homemain/QHMI_RadioWidget_ScreenMain_EURADIO_HomeScreen.qml" <<'EOF'
+import QtQuick 2.0
+import "../Js/Defines.js" as Defs
+import RADIO_ENUMS 1.0
+import ImageItem 1.0
+
+Item {
+    id: idRadioHomeWidget
+    StringInfo { id: stringInfo }
+
+    Item {
+        id: idRadioWidgetBandNameContainer
+        anchors.top: parent.top
+        anchors.topMargin: 548
+        anchors.left: parent.left
+        anchors.leftMargin: 80
+        Text {
+            id: idRadioWidgetBandName
+            width: 868
+            anchors.verticalCenter: parent.top
+            anchors.left: parent.left
+            elide: Text.ElideRight
+            color: "#F4F7FC"
+            font.pixelSize: 35
+            font.bold: true
+            text: (RadioWidgetModel.isAVOffStatus || RadioWidgetModel.isRadioOff)
+                  ? (RadioWidgetModel.isAVOffStatus
+                     ? (getSourceRadio() + " " + RadioStringInfo.SS_STR_EURADIO_AVOFF + RadioWidgetModel.textUpdate)
+                     : (RadioStringInfo.SS_STR_EURADIO_RADIOOFF + RadioWidgetModel.textUpdate))
+                  : ((RadioWidgetModel.frequency == "")
+                     ? (RadioWidgetModel.noChannelName == "" ? RadioWidgetModel.stationName : RadioWidgetModel.noChannelName)
+                     : (RadioWidgetModel.frequency + " " + RadioWidgetModel.stationName))
+        }
+    }
+
+    Item {
+        id: idRadioWidgetStationNameContainer
+        visible: (!RadioWidgetModel.isRadioOff && !RadioWidgetModel.isAVOffStatus)
+        anchors.top: parent.top
+        anchors.topMargin: 598
+        anchors.left: parent.left
+        anchors.leftMargin: 80
+        Text {
+            id: idRadioWidgetStationName
+            width: 868
+            anchors.verticalCenter: parent.top
+            anchors.left: parent.left
+            elide: Text.ElideRight
+            color: RadioWidgetModel.presearch ? "#64B5F6" : "#96A5BC"
+            font.pixelSize: 30
+            text: (RadioWidgetModel.radioText !== undefined && RadioWidgetModel.radioText !== "")
+                  ? RadioWidgetModel.radioText
+                  : getSourceRadio()
+        }
+    }
+
+    Rectangle {
+        id: idRadioWidgetStreaming
+        visible: (!RadioWidgetModel.isRadioOff && !RadioWidgetModel.isAVOffStatus)
+        anchors.top: parent.top
+        anchors.topMargin: 639
+        anchors.left: parent.left
+        anchors.leftMargin: 80
+        width: 868
+        height: 8
+        radius: 4
+        color: "#252F40"
+        clip: true
+
+        Rectangle {
+            id: rWave
+            height: parent.height
+            width: 240
+            radius: 4
+            color: "#64B5F6"
+            opacity: 0.88
+            x: 0
+
+            SequentialAnimation on x {
+                running: idRadioWidgetStreaming.visible
+                loops: Animation.Infinite
+                NumberAnimation { from: 0; to: 628; duration: 2200; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 628; to: 0; duration: 2200; easing.type: Easing.InOutSine }
+            }
+        }
+    }
+
+    function getSourceRadio() {
+        switch (RadioWidgetModel.sourceRadio) {
+        case RADIO_ENUMS.E_RADIO_SOURCE_AM:
+        case RADIO_ENUMS.E_RADIO_SOURCE_EU_AM:
+            return "AM"
+        case RADIO_ENUMS.E_RADIO_SOURCE_EU_DABFM:
+            return RadioWidgetModel.bDabOnOff ? "DAB / FM" : "FM"
+        default:
+            return "FM"
+        }
+    }
+
+    Connections {
+        target: RadioFunction
+        onRetranslateUi: stringInfo.retranslateUi(languageId)
+    }
+}
+EOF
+}
+
+do_homemain() {
+  if [ "$1" = "on" ]; then
+    [ -d "$HS_HOME" ] || return 0
+    write_homemain
+    bind_one "$D/homemain/Screen_HomeScreen_Widget_Advanced.qml" "$HS_HOME/Screen_HomeScreen_Widget_Advanced.qml"
+    [ -d "$MW_ADV" ] && bind_one "$D/homemain/QHMI_PlayingProgess.qml" "$MW_ADV/QHMI_PlayingProgess.qml"
+    [ -d "$MW_ADV" ] && bind_one "$D/homemain/QHMI_PlayerProgessSoundOfNature.qml" "$MW_ADV/QHMI_PlayerProgessSoundOfNature.qml"
+    [ -d "$BT_ADV" ] && bind_one "$D/homemain/QHMI_Progress.qml" "$BT_ADV/QHMI_Progress.qml"
+    [ -d "$BT_ADV" ] && bind_one "$D/homemain/QHMI_Progress_Animation.qml" "$BT_ADV/QHMI_Progress_Animation.qml"
+    [ -d "$RAD_ADV" ] && bind_one "$D/homemain/QHMI_RadioWidget_ScreenMain_EURADIO_HomeScreen.qml" "$RAD_ADV/QHMI_RadioWidget_ScreenMain_EURADIO_HomeScreen.qml"
+    echo "material-extras: HOMEMAIN ON" >>"$L"
+  else
+    unbind_one "$HS_HOME/Screen_HomeScreen_Widget_Advanced.qml"
+    unbind_one "$MW_ADV/QHMI_PlayingProgess.qml"
+    unbind_one "$MW_ADV/QHMI_PlayerProgessSoundOfNature.qml"
+    unbind_one "$BT_ADV/QHMI_Progress.qml"
+    unbind_one "$BT_ADV/QHMI_Progress_Animation.qml"
+    unbind_one "$RAD_ADV/QHMI_RadioWidget_ScreenMain_EURADIO_HomeScreen.qml"
+    echo "material-extras: HOMEMAIN OFF" >>"$L"
+  fi
+}
+
 get_cfg() {
   _v=$(sed -n "s/^$1=\([01]\)$/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)
   echo "${_v:-1}"
 }
 
 case "${1:-apply}" in
-  call)    do_call    "${2:-on}" ;;
-  widgets) do_widgets "${2:-on}" ;;
-  media)   do_media   "${2:-on}" ;;
-  home)    do_home    "${2:-on}" ;;
+  call)     do_call     "${2:-on}" ;;
+  widgets)  do_widgets  "${2:-on}" ;;
+  media)    do_media    "${2:-on}" ;;
+  home)     do_home     "${2:-on}" ;;
+  homemain) do_homemain "${2:-on}" ;;
   apply|*)
-    [ "$(get_cfg MATERIAL_CALL)" = "1" ]    && do_call on    || do_call off
-    [ "$(get_cfg MATERIAL_WIDGETS)" = "1" ] && do_widgets on || do_widgets off
-    [ "$(get_cfg MATERIAL_MEDIA)" = "1" ]   && do_media on   || do_media off
-    [ "$(get_cfg MATERIAL_HOME)" = "1" ]    && do_home on    || do_home off
+    [ "$(get_cfg MATERIAL_CALL)" = "1" ]     && do_call on     || do_call off
+    [ "$(get_cfg MATERIAL_WIDGETS)" = "1" ]  && do_widgets on  || do_widgets off
+    [ "$(get_cfg MATERIAL_MEDIA)" = "1" ]    && do_media on    || do_media off
+    [ "$(get_cfg MATERIAL_HOME)" = "1" ]     && do_home on     || do_home off
+    [ "$(get_cfg MATERIAL_HOMEMAIN)" = "1" ] && do_homemain on || do_homemain off
     ;;
 esac
