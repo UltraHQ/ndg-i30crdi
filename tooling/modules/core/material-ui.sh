@@ -363,10 +363,10 @@ QRootScreen {
     property bool isPressedConfirm: false
     property bool isCalling: AppStandbyClockModel.isCalling
     property int greetTick: 0
-    property real sublineSeed: Math.random()
+    property real msgRand: Math.random()
 
     onVisibleChanged: {
-        if (visible) sublineSeed = Math.random()
+        if (visible) msgRand = Math.random()
     }
 
     function resolveHour24() {
@@ -390,67 +390,67 @@ QRootScreen {
             var d = Number(AppStandbyClockModel.time[3])
             var mo = Number(AppStandbyClockModel.time[4])
             var y = Number(AppStandbyClockModel.time[5])
-            if (!isNaN(d) && d >= 1 && d <= 31 && !isNaN(mo) && mo >= 1 && mo <= 12 && !isNaN(y) && y > 0) {
+            if (!isNaN(d) && !isNaN(mo) && !isNaN(y) && d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y > 0) {
                 if (y < 100) y += 2000
-                var dow = (new Date(y, mo - 1, d)).getDay()
-                return (dow === 0 || dow === 6)
+                var wd = (new Date(y, mo - 1, d)).getDay()
+                return (wd === 0 || wd === 6)
             }
         }
-        var dw = (new Date()).getDay()
-        return (dw === 0 || dw === 6)
+        var nowWd = (new Date()).getDay()
+        return (nowWd === 0 || nowWd === 6)
     }
 
-    function greetingSlot() {
+    function resolveSlot() {
         var h = resolveHour24()
-        var wknd = resolveIsWeekend()
         if (h >= 5 && h < 7) return "early"
-        if (h >= 7 && h < 10) return wknd ? "midday" : "morning"
+        if (h >= 7 && h < 10) return resolveIsWeekend() ? "midday" : "morning"
         if (h >= 10 && h < 14) return "midday"
         if (h >= 14 && h < 18) return "afternoon"
         if (h >= 18 && h < 22) return "evening"
         return "night"
     }
 
-    function greetingTitle(name) {
-        var slot = greetingSlot()
-        if (slot === "early" || slot === "morning") return "Guten Morgen, " + name + "."
-        if (slot === "midday") return "Hallo, " + name + "."
-        if (slot === "afternoon") return "Guten Nachmittag, " + name + "."
-        if (slot === "evening") return "Guten Abend, " + name + "."
+    function greetingTitle() {
+        var s = resolveSlot()
+        var name = activeUserName()
+        if (s === "early" || s === "morning") return "Guten Morgen, " + name + "."
+        if (s === "midday") return "Hallo, " + name + "."
+        if (s === "afternoon") return "Guten Nachmittag, " + name + "."
+        if (s === "evening") return "Guten Abend, " + name + "."
         return "Noch wach, " + name + "?"
     }
 
     function greetingSubline() {
-        var slot = greetingSlot()
+        var s = resolveSlot()
         var pool = []
-        if (slot === "early") {
+        if (s === "early") {
             pool = [
                 "Noch vor dem großen Wahnsinn unterwegs. Genieß die paar ruhigen Minuten, bevor die Straßen gleich komplett überlaufen.",
                 "Draußen läuft alles noch auf Sparflamme. Perfekter Moment, um ganz entspannt warmzufahren und sauber in den Tag zu kommen.",
                 "So früh auf der Straße hat einfach einen eigenen Vibe. Kein Gedränge, kein Gehetze, einfach rollen lassen."
             ]
-        } else if (slot === "morning") {
+        } else if (s === "morning") {
             pool = [
                 "Draußen kämpfen gerade alle ums Überleben im Morgenverkehr. Du hast Musik, Ruhe und null Grund, dir diesen Stress anzutun.",
                 "Die ganzen Pendler sind schon wieder auf 180. Bleib entspannt auf deiner Spur und lass sie ihren Puls alleine hochjagen.",
                 "Volle Straßen, halbwache Leute - beste Kombination, um einfach die Anlage aufzudrehen und im eigenen Film zu bleiben.",
                 "Egal wie zäh es da draußen gerade läuft, hier drin bestimmst du das Tempo und die Stimmung."
             ]
-        } else if (slot === "midday") {
+        } else if (s === "midday") {
             pool = [
                 "Der erste große Trubel hat sich endlich gelegt. Perfekte Zeit, um ohne Hektik sauber deine Kilometer abzureißen.",
                 "Mitten am Tag, klarer Kopf, gute Playlist. Mehr brauchst du für eine entspannte Fahrt eigentlich nicht.",
                 "Alles läuft im normalen Takt. Einsteigen, durchatmen und den ganzen Lärm einfach draußen vor der Tür lassen.",
                 "Kein Morgenstress mehr, noch kein Nachmittagschaos - genau das richtige Fenster zum Fahren."
             ]
-        } else if (slot === "afternoon") {
+        } else if (s === "afternoon") {
             pool = [
                 "Die Straßen ziehen wieder an, aber das muss dich nicht jucken. Gute Musik rein, Fokus nach vorn und einfach laufen lassen.",
                 "Jetzt kommen wieder die ganzen Spezialisten aus ihren Löchern. Dreh den Sound ein Stück hoch und lass sie entspannt vorbeiziehen.",
                 "Draußen wird es wieder unruhiger, hier drin bleiben Temperatur, Sound und Vibe genau auf Punkt.",
                 "Perfekte Zeit, um einfach mal rauszukommen und den Kopf frei zu kriegen. Alles andere kann warten, bis du wieder parkst."
             ]
-        } else if (slot === "evening") {
+        } else if (s === "evening") {
             pool = [
                 "Der große Tageslärm lässt langsam nach. Ab jetzt geht es nicht mehr ums bloße Ankommen, sondern einfach um die Fahrt.",
                 "Der Tag ist so gut wie durch und die Zeit gehört wieder komplett dir. Lehn dich zurück und genieß die Runde.",
@@ -465,8 +465,8 @@ QRootScreen {
                 "Kein Verkehr, keine Hektik, nur Straßenlaternen und der nächste Track. Wenn du jetzt fährst, dann richtig."
             ]
         }
-        var idx = Math.floor(root.sublineSeed * pool.length) % pool.length
-        return pool[idx]
+        var idx = Math.floor(msgRand * pool.length) % pool.length
+        return pool[idx >= 0 ? idx : 0]
     }
 
     function activeUserName() {
@@ -698,14 +698,14 @@ QRootScreen {
             }
         }
 
-        // Centered Big Time-of-Day Greeting
+        // Centered Big Time-of-Day Greeting + Randomized Pool Subline
         Column {
             id: txtDrive
-            width: parent.width - 80
+            width: parent.width - 96
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: -22
-            spacing: 18
+            anchors.verticalCenterOffset: -24
+            spacing: 24
 
             QText {
                 id: txtDriveSafely
@@ -713,20 +713,22 @@ QRootScreen {
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
-                font.pixelSize: isWideScreen ? 68 : 50
+                font.pixelSize: isWideScreen ? 68 : 48
                 font.bold: true
                 color: "#F4F7FC"
-                text: root.greetingTitle(root.activeUserName())
+                text: root.greetingTitle()
             }
 
             QText {
-                width: Math.min(parent.width, Math.round((isWideScreen ? 1920 : 1280) * 0.62))
+                width: Math.min(parent.width, isWideScreen ? 1080 : 720)
                 anchors.horizontalCenter: parent.horizontalCenter
                 horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
-                lineHeight: 1.35
-                font.pixelSize: isWideScreen ? 25 : 21
-                color: "#A4B1C4"
+                maximumLineCount: 3
+                lineHeight: 1.32
+                font.pixelSize: isWideScreen ? 27 : 22
+                color: "#99AAC2"
                 text: root.greetingSubline()
             }
         }
@@ -837,10 +839,10 @@ QRootScreen {
 
     property bool isWideScreen: AppStandbyClockModel.wideScreen
     property int greetTick: 0
-    property real sublineSeed: Math.random()
+    property real msgRand: Math.random()
 
     onVisibleChanged: {
-        if (visible) sublineSeed = Math.random()
+        if (visible) msgRand = Math.random()
     }
 
     function resolveHour24() {
@@ -864,67 +866,66 @@ QRootScreen {
             var d = Number(AppStandbyClockModel.time[3])
             var mo = Number(AppStandbyClockModel.time[4])
             var y = Number(AppStandbyClockModel.time[5])
-            if (!isNaN(d) && d >= 1 && d <= 31 && !isNaN(mo) && mo >= 1 && mo <= 12 && !isNaN(y) && y > 0) {
+            if (!isNaN(d) && !isNaN(mo) && !isNaN(y) && d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y > 0) {
                 if (y < 100) y += 2000
-                var dow = (new Date(y, mo - 1, d)).getDay()
-                return (dow === 0 || dow === 6)
+                var wd = (new Date(y, mo - 1, d)).getDay()
+                return (wd === 0 || wd === 6)
             }
         }
-        var dw = (new Date()).getDay()
-        return (dw === 0 || dw === 6)
+        var nowWd = (new Date()).getDay()
+        return (nowWd === 0 || nowWd === 6)
     }
 
-    function greetingSlot() {
+    function resolveSlot() {
         var h = resolveHour24()
-        var wknd = resolveIsWeekend()
         if (h >= 5 && h < 7) return "early"
-        if (h >= 7 && h < 10) return wknd ? "midday" : "morning"
+        if (h >= 7 && h < 10) return resolveIsWeekend() ? "midday" : "morning"
         if (h >= 10 && h < 14) return "midday"
         if (h >= 14 && h < 18) return "afternoon"
         if (h >= 18 && h < 22) return "evening"
         return "night"
     }
 
-    function greetingTitle(name) {
-        var slot = greetingSlot()
-        if (slot === "early" || slot === "morning") return "Guten Morgen, " + name + "."
-        if (slot === "midday") return "Hallo, " + name + "."
-        if (slot === "afternoon") return "Guten Nachmittag, " + name + "."
-        if (slot === "evening") return "Guten Abend, " + name + "."
-        return "Noch wach, " + name + "?"
+    function greetingTitle() {
+        var s = resolveSlot()
+        if (s === "early" || s === "morning") return "Guten Morgen, Emre."
+        if (s === "midday") return "Hallo, Emre."
+        if (s === "afternoon") return "Guten Nachmittag, Emre."
+        if (s === "evening") return "Guten Abend, Emre."
+        return "Noch wach, Emre?"
     }
 
     function greetingSubline() {
-        var slot = greetingSlot()
+        var s = resolveSlot()
         var pool = []
-        if (slot === "early") {
+        if (s === "early") {
             pool = [
                 "Noch vor dem großen Wahnsinn unterwegs. Genieß die paar ruhigen Minuten, bevor die Straßen gleich komplett überlaufen.",
                 "Draußen läuft alles noch auf Sparflamme. Perfekter Moment, um ganz entspannt warmzufahren und sauber in den Tag zu kommen.",
                 "So früh auf der Straße hat einfach einen eigenen Vibe. Kein Gedränge, kein Gehetze, einfach rollen lassen."
             ]
-        } else if (slot === "morning") {
+        } else if (s === "morning") {
             pool = [
                 "Draußen kämpfen gerade alle ums Überleben im Morgenverkehr. Du hast Musik, Ruhe und null Grund, dir diesen Stress anzutun.",
                 "Die ganzen Pendler sind schon wieder auf 180. Bleib entspannt auf deiner Spur und lass sie ihren Puls alleine hochjagen.",
                 "Volle Straßen, halbwache Leute - beste Kombination, um einfach die Anlage aufzudrehen und im eigenen Film zu bleiben.",
                 "Egal wie zäh es da draußen gerade läuft, hier drin bestimmst du das Tempo und die Stimmung."
             ]
-        } else if (slot === "midday") {
+        } else if (s === "midday") {
             pool = [
                 "Der erste große Trubel hat sich endlich gelegt. Perfekte Zeit, um ohne Hektik sauber deine Kilometer abzureißen.",
                 "Mitten am Tag, klarer Kopf, gute Playlist. Mehr brauchst du für eine entspannte Fahrt eigentlich nicht.",
                 "Alles läuft im normalen Takt. Einsteigen, durchatmen und den ganzen Lärm einfach draußen vor der Tür lassen.",
                 "Kein Morgenstress mehr, noch kein Nachmittagschaos - genau das richtige Fenster zum Fahren."
             ]
-        } else if (slot === "afternoon") {
+        } else if (s === "afternoon") {
             pool = [
                 "Die Straßen ziehen wieder an, aber das muss dich nicht jucken. Gute Musik rein, Fokus nach vorn und einfach laufen lassen.",
                 "Jetzt kommen wieder die ganzen Spezialisten aus ihren Löchern. Dreh den Sound ein Stück hoch und lass sie entspannt vorbeiziehen.",
                 "Draußen wird es wieder unruhiger, hier drin bleiben Temperatur, Sound und Vibe genau auf Punkt.",
                 "Perfekte Zeit, um einfach mal rauszukommen und den Kopf frei zu kriegen. Alles andere kann warten, bis du wieder parkst."
             ]
-        } else if (slot === "evening") {
+        } else if (s === "evening") {
             pool = [
                 "Der große Tageslärm lässt langsam nach. Ab jetzt geht es nicht mehr ums bloße Ankommen, sondern einfach um die Fahrt.",
                 "Der Tag ist so gut wie durch und die Zeit gehört wieder komplett dir. Lehn dich zurück und genieß die Runde.",
@@ -939,8 +940,8 @@ QRootScreen {
                 "Kein Verkehr, keine Hektik, nur Straßenlaternen und der nächste Track. Wenn du jetzt fährst, dann richtig."
             ]
         }
-        var idx = Math.floor(root.sublineSeed * pool.length) % pool.length
-        return pool[idx]
+        var idx = Math.floor(msgRand * pool.length) % pool.length
+        return pool[idx >= 0 ? idx : 0]
     }
 
     Timer {
@@ -967,29 +968,33 @@ QRootScreen {
         border.width: 1
 
         Column {
-            width: parent.width - 80
+            width: parent.width - 96
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: -28
-            spacing: 18
+            anchors.verticalCenterOffset: -26
+            spacing: 24
 
             QText {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                font.pixelSize: isWideScreen ? 70 : 52
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.WordWrap
+                font.pixelSize: isWideScreen ? 70 : 50
                 font.bold: true
                 color: "#F4F7FC"
-                text: root.greetingTitle("Emre")
+                text: root.greetingTitle()
             }
 
             QText {
-                width: Math.min(parent.width, Math.round((isWideScreen ? 1920 : 1280) * 0.62))
+                width: Math.min(parent.width, isWideScreen ? 1240 : 880)
                 anchors.horizontalCenter: parent.horizontalCenter
                 horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
-                lineHeight: 1.35
-                font.pixelSize: isWideScreen ? 26 : 22
-                color: "#A4B1C4"
+                maximumLineCount: 3
+                lineHeight: 1.32
+                font.pixelSize: isWideScreen ? 27 : 22
+                color: "#99AAC2"
                 text: root.greetingSubline()
             }
         }
