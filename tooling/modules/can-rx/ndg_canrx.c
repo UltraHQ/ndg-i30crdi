@@ -77,7 +77,7 @@
  *
  * State JSON: {"T":ms,"IDS":n,"FAM":"2D|3DL|3DH|?","FAMN":[n2D,n3DL,n3DH],"CAR":"Inster/2D|Ioniq 5/3DHigh|unknown",
  *        "CARFAM":"2D|3DL|3DH|?","CARCODE":"AX","CANDB":"2D|3DL|3DH|?","CARQ":"how it was decided",
- *        "SRCSEL":{..},"FAST_SRC":"fast|slow|none","FAST_SEEN":0|1,"KW":x,"KW_OK":0|1,"KW_SRC":"..","KW_AGE":ms,
+ *        "SRCSEL":{..},"FAST_SRC":"fast|slow|none","FAST_SEEN":0|1,"UP_MS":ms since start,"KW":x,"KW_OK":0|1,"KW_SRC":"..","KW_AGE":ms,
  *        <field>... , "F":{"if:id":"hex",...}}
  * <field>_OK = 1 once the value has been decoded since start (frames are on-change); <field>_AGE = ms since.
  * Battery keys (d, can-rx/FIELDS.md): BATT_KW (+ discharge / - charge), BATT_V, BATT_A, BT_MIN, BT_MAX, BT_INLET,
@@ -109,6 +109,7 @@
 #undef sig_t
 #include <fcntl.h>
 #include <libgen.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -148,7 +149,9 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        U_AMB_DM, U_PDW, U_RVM, U_CLU_WELSND, U_CLU_WIPER, U_CLU_ICY, U_CLU_DM, U_CLU_THEME, U_WASHREC, U_DEHUM, U_DEFOG,
        /* f: 3D-High charge-door state (beckershoff cad1471; Fidel10 car-validated on a 2021 Ioniq 5 Gen5W 260128) */
        CDOOR,
-       /* g: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
+       /* g: battery state of health, % (IONIQ 5 only, 3DH 0x057; after addioCable dedca57). null until seen */
+       SOH,
+       /* h: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
        OIL_C, COOL_C, FUEL_C, ATF_C, RPM, BOOST_BAR, BOOST_MAX, TQI_PCT, TQ_REF, ENG_NM, ENG_KW, ENG_PS,
        THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, INJ_MG, RAIL_BAR, RAIL_TGT, IBS_A, IBS_W, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
        TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN, NFLD };
@@ -160,7 +163,7 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "KW1","DRV_ONLY","OTHER_KW","DLOSS_KW","AC_RPM","AC_ON","PTC_ON","COOL_ACT","COOL_T1","COOL_T2","REGEN_LVL","DRIVE_MODE","MOTOR_NM",
   "U_AUTOLOCK","U_AUTOUNLOCK","U_HLDELAY","U_TURN1T","U_RWIPER","U_WCHG","U_ROA","U_RWINDOW","U_HBA","U_AMB_BRT","U_AMB_DIM",
   "U_AMB_DM","U_PDW","U_RVM","U_CLU_WELSND","U_CLU_WIPER","U_CLU_ICY","U_CLU_DM","U_CLU_THEME","U_WASHREC","U_DEHUM","U_DEFOG",
-  "CDOOR",
+  "CDOOR","SOH",
   "OIL_C","COOL_C","FUEL_C","ATF_C","RPM","BOOST_BAR","BOOST_MAX","TQI_PCT","TQ_REF","ENG_NM","ENG_KW","ENG_PS",
   "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","INJ_MG","RAIL_BAR","RAIL_TGT","IBS_A","IBS_W","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
   "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN" };
@@ -235,6 +238,8 @@ static const char *car_model(const char *code){
   return NULL; }
 /* the Kia EV6 (car-type code CV, or CV1 as an EV6 reported it in ultragain's issue): gates its 3D-High extras */
 static int car_ev6(void){ return !strcmp(car_code,"CV") || !strcmp(car_code,"CV1"); }
+/* the Hyundai IONIQ 5 (car-type code NE): gates the frames addioCable checked on that model only (0x31C, 0x057) */
+static int car_ioniq5(void){ return !strcmp(car_code,"NE"); }
 static const char *famlong(int f){ return f==0?"2D":f==1?"3DLow":f==2?"3DHigh":"?"; }
 /* CAR decision: frames first (what is really on the bus), optCanDB to confirm; if both are known and DISAGREE the car is
  * "unknown" (nothing actionable is shown). Name from the MICOM car-type code, "car <code>" if the code is unmapped,
@@ -261,7 +266,7 @@ static const char *p_adas = "/tmp/.ndg_adas.json";
 typedef struct { int ok; int acc_main, acc_mode, vset, gap, obj, objst, alert, info, stopreq, vsmw;
   double objdist, objrel, objlat, prev_dist, est_rel; long prev_dist_t; int rel_valid;
   int ldws, syswarn, ldwl, ldwr, hba, fcwreq, act, toiflt; double lkastq;
-  double drvtq; int mdpstoi; int crsw, crmain; uint8_t fca[8]; int fca_ok; long t_lfa_on; int lfa_n; long lfa_ms; } adas_t;
+  double drvtq; int mdpstoi; int crsw, crmain; uint8_t fca[8]; int fca_ok; int fusion, fcwusm, fcafail, fcastat, tsrst, daw, cam_ok, tsr_ok; long t_lfa_on; int lfa_n; long lfa_ms; } adas_t;
 static adas_t A, A0; static int A0set;
 /* FAST feed: chassis + ADAS numbers for the Speed/ADAS pages, written every 100 ms to a ~300-byte file so the
    QML (interpreter-only JS on the car) needs no big-JSON parse or row search. Decodes: drive-checked. */
@@ -306,13 +311,18 @@ static void other_sample(void); static void th_sample(void); static void th_json
    decoded (the hub's "fast CAN data not detected on this car" note). Not fast: the speed comes from the slow SPD (mph
    converted) and the wheel speeds from the 2D 0x130 frame, so the Speed page still moves on a car without the can1 mirror. */
 static int fast_seen;
+static long w3_ms = -1;   /* last 3D-High 0x0A2 wheel-speed frame (on change), -1 = never */
 static const char *fast_src(void);
 static void write_fast(void){
   char tmp[300]; snprintf(tmp,sizeof tmp,"%s.tmp",p_fast); FILE *o=fopen(tmp,"w"); if (!o) return;
   const char *fs = fast_src(); double spd = F.spd, w[4] = {F.w[0],F.w[1],F.w[2],F.w[3]}; int wok = F.ok_w;
   if (strcmp(fs,"fast")){
     if (fset[SPD]){ spd = fv[SPD]; if (fset[SPDU] && fv[SPDU] == 1.0) spd *= 1.609344; }    /* SPDU 1 = mph */
-    if (!wok && fset[WFL] && fset[WFR] && fset[WRL] && fset[WRR]){ w[0]=fv[WFL]; w[1]=fv[WFR]; w[2]=fv[WRL]; w[3]=fv[WRR]; wok=1; } }
+    if (!wok && fset[WFL] && fset[WFR] && fset[WRL] && fset[WRR]){ w[0]=fv[WFL]; w[1]=fv[WFR]; w[2]=fv[WRL]; w[3]=fv[WRR]; wok=1; }
+    /* 3D-High 0x0A2 (on change): moving wheels change it every ~50 ms, so a frame < 1 s old is current; an older one is
+       only trusted when it said standstill (the car sends one all-zero frame on stopping, then nothing) */
+    if (w3_ms >= 0){ double m = (F.w[0]+F.w[1]+F.w[2]+F.w[3])/4;
+      if (now_ms()-w3_ms <= 1000 || m == 0.0) spd = m; } }
   int has_lead = (A.obj && A.objdist > 0.5 && A.objdist < 195.0);
   double rel_ms = has_lead ? (A.rel_valid ? A.objrel : A.est_rel) : 0.0;
   double rel_kmh = rel_ms * 3.6;
@@ -367,6 +377,19 @@ static void adas_diff(void){
   if (A.hba!=A0.hba) adas_ev("High beam assist lamp %s", A.hba?"on":"off");
   if (A.fcwreq!=A0.fcwreq && A.fcwreq) adas_ev("FCW brake-assist request (LKAS11)");
   if (A.toiflt!=A0.toiflt && A.toiflt) adas_ev("Lane steering FAULT flag");
+  /* The front camera's other status fields (opendbc hyundai_can.dbc LKAS11 / FCA11 / LKAS12; the layouts fit this car's bytes,
+     the value meanings are not published). On-car 2026-12-22, one cold morning: lane warning 0 -> 14, fusion 0 -> 1, FCW setting
+     1 -> 7, FCA fail info 0 -> 1, sign recognition 0 -> 2 (speed limit FF) and attention 5 -> 13, all within 5 ms: the camera
+     declaring itself unavailable, which the cluster shows as one warning per function. */
+  if (A.cam_ok && A0.cam_ok){
+    if (A.fusion!=A0.fusion) adas_ev("Front camera fusion state %d -> %d", A0.fusion, A.fusion);
+    if (A.fcwusm!=A0.fcwusm && (A.fcwusm==7 || A0.fcwusm==7)) adas_ev("Front camera FCW setting display %d -> %d (7 seen with the camera unavailable)", A0.fcwusm, A.fcwusm); }
+  if (A.fca_ok && A0.fca_ok){
+    if (A.fcafail!=A0.fcafail) adas_ev("Forward collision assist FAIL info %d -> %d", A0.fcafail, A.fcafail);
+    if (A.fcastat!=A0.fcastat) adas_ev("Forward collision assist status %d -> %d", A0.fcastat, A.fcastat); }
+  if (A.tsr_ok && A0.tsr_ok){
+    if (A.tsrst!=A0.tsrst) adas_ev("Speed limit sign recognition status %d -> %d", A0.tsrst, A.tsrst);
+    if (A.daw!=A0.daw) adas_ev("Driver attention warning status %d -> %d", A0.daw, A.daw); }
   if (A.act && !A0.act){ A.t_lfa_on=now_ms(); A.lfa_n++; }
   if (!A.act && A0.act && A.t_lfa_on) A.lfa_ms += now_ms()-A.t_lfa_on;
   if (A.fca_ok && A0.fca_ok){ int ch=0; for (int k=0;k<8;k++) if (k!=4 && k!=7 && A.fca[k]!=A0.fca[k]) ch=1;   /* b4/b7 = counter/checksum */
@@ -426,11 +449,13 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     put(REGEN_LVL, v, "can1:202"); return;                              /* (15 is published as-is; drive-controls README) */
   /* N Sound inputs (fast feed only; features/drive-controls/README.md): accelerator raw (0 foot off .. ~127 seen at full
      load, Low-Med) and TCS13 DriverBraking (opendbc, Med). */
-  case 0x200: NEED(fam == 0); if (len >= 5){ F.ap = B(4); F.ok_ap = 1; } return;
+  /* 0x200 B1 bits 3-5 = gear selector: 0 P, 5 D, 6 N, 7 R, 10 Hz. Equals can0 0x169 B0 low nibble (sent on a change only) in every
+     settled sample of 24 h of driving, 70 times into R. Mapped to N Sound's prnd: 0 D, 1 P, 2 R, 3 N. Up to 2026-12-31 this was
+     0x490 B2 >> 4, which is the parking brake (1 applied, 2 while it releases): reverse read as D. */
+  case 0x200: NEED(fam == 0); if (len >= 2){ v = (B(1) >> 3) & 7;
+      if (v == 0 || v >= 5){ F.prnd = v == 0 ? 1 : v == 5 ? 0 : v == 6 ? 3 : 2; F.ok_prnd = 1; } }
+    if (len >= 5){ F.ap = B(4); F.ok_ap = 1; } return;
   case 0x394: NEED(fam < 2); if (len >= 7){ F.brk = (B(6) >> 7) & 1; F.ok_brk = 1; } return;
-  /* gear selector (THEORY from the drive: B2 high nibble 1 = P, 2 = R, 0 = D every time the car moved; N not
-     caught, 3 by the pattern). Fast feed only, for N Sound's gear reaction. */
-  case 0x490: NEED(fam == 0); if (len >= 3){ F.prnd = B(2) >> 4; F.ok_prnd = 1; } return;
   case 0x201: NEED(fam == 0); if (len < 5) return;                      /* motor torque, signed LE x0.1 "Nm" (scale assumed), - = regen */
     put(MOTOR_NM, (int16_t)(B(3) | (B(4)<<8)) * 0.1, "can1:201"); return;
   case 0x4DE: NEED(fam == 0); if (len < 3) return;                      /* on change. B0 = battery coolant pump command (raw; LDC load
@@ -458,7 +483,7 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
               adas_diff(); } return;   /* SCC11 */
   case 0x421: NEED(fam < 2); A.vsmw=(u>>4)&3; A.acc_mode=(u>>13)&3; A.stopreq=(u>>15)&1; adas_diff(); return;              /* SCC12 */
   case 0x340: NEED(fam < 2); A.ldws=(u>>2)&15; A.syswarn=(u>>6)&15; A.ldwl=(u>>10)&3; A.ldwr=(u>>12)&3; A.hba=(u>>14)&1; A.fcwreq=(u>>15)&1;
-              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; adas_diff(); return;          /* LKAS11 */
+              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; A.fusion=(u>>45)&3; A.fcwusm=(u>>56)&7; A.cam_ok=1; adas_diff(); return;          /* LKAS11 */
   case 0x251: NEED(fam < 2); A.drvtq=(u&0x7ff)*0.0078125-8.0; A.mdpstoi=(u>>13)&1; return;                                 /* MDPS12 */
   case 0x2B0: NEED(fam < 2); F.steer=(int16_t)(u&0xffff)*0.1; F.ok_s=1; return;                                           /* SAS11 angle, +left */
   case 0x386: NEED(fam < 2); for (int k=0;k<4;k++) F.w[k]=((u>>(16*k))&0x3fff)*0.03125; F.ok_w=1; return;                 /* WHL_SPD11 FL FR RL RR */
@@ -510,7 +535,7 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     if (B(4) > 0 && B(4) < 0xff) put(TPMS_RL, B(4), "can1:593");
     if (B(5) > 0 && B(5) < 0xff) put(TPMS_RR, B(5), "can1:593");
     return;
-  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
+  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fcafail=(u>>32)&7; A.fcastat=(u>>18)&3; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
   case 0x4F1: NEED(fam < 2); A.crsw=u&7; A.crmain=(u>>3)&1;
               F.spd=((unsigned)(u>>8)&0x1ff)*0.5; F.ok_v=1; fast_seen=1;
               put(SPD1, ((unsigned)(u>>8)&0x1ff)*0.5, "can1:4F1");     /* CLU11 CF_Clu_Vanz (opendbc layout, fits) */
@@ -542,7 +567,7 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     }
     return; /* CRDi Common-Rail pressure (B0=target, B1=actual, 20 bar/LSB: ~360 bar idle .. ~2080 bar full load) */
   case 0x5B0: NEED(fam < 2); v = u & 0xffffff; if (v != 0xffffff) put(ODO1, v*0.1, "can1:5B0"); return;  /* CLU12 odometer */
-  case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
+  case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); A.tsrst=(u>>12)&3; A.daw=(u>>40)&15; A.tsr_ok=1; adas_diff(); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
   /* preconditioning (on-car, one full cycle; PRECONDITIONING.md s4.1). 10 Hz, unlike the can0 0x55E/0x57E. */
   case 0x4E2: NEED(fam == 0); v = B(7);                                /* 0x06 idle -> 0x19 armed (nav to charger) -> 0x59 heating */
               put(PCST, (v & 0x40) ? 2 : ((v & 0x18) == 0x18 ? 1 : 0), "can1:4E2"); return;
@@ -744,6 +769,24 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   /* ultragain's issue (Kia EV6, can1): 0x364 B3 battery coolant pump (raw), B4 heater inlet degC, B5 return degC. EV6 only. */
   case 0x364: NEED(fam == 2); if (len < 6 || !car_ev6()) return;
     put(COOL_ACT, B(3), "3DH:364"); put(BT_INLET, (int8_t)B(4), "3DH:364"); put(BT_OUTLET, (int8_t)B(5), "3DH:364"); return;
+  /* Outside temperature on 3D-High cars, after addioCable (77ee7c6). 0x226 B3 = degC + 40 in 1 degC steps (a 0 before any
+     value is the frame not filled yet); it is sent on change only and can take minutes after the start. On the IONIQ 5
+     0x31C B0 = (degC + 41) x 2 is finer and there within seconds, so once it was seen 0x226 no longer sets AMB. 0x31C is
+     only checked on the IONIQ 5 (car type NE). */
+  case 0x226: case 0x8822501: NEED(fam == 2); if (len < 4) return;
+    if (!(ok(AMB) && fsrc[AMB] && !strcmp(fsrc[AMB],"3DH:31C")) && B(3) <= 140 && (B(3) != 0 || ok(AMB)))
+      put(AMB, (int)B(3) - 40, "3DH:226");
+    return;
+  case 0x31C: NEED(fam == 2); if (eff || len < 8 || !car_ioniq5()) return;
+    if (B(0) >= 2 && B(0) <= 202) put(AMB, B(0)*0.5 - 41, "3DH:31C");
+    return;
+  /* Battery state of health, after addioCable (dedca57): BMS frame 0x057 (29-bit 0x01405502), B7 = SoH in % (94 on a car
+     that reads 94.5 % over OBD). B0B1 / B2B3 = highest / lowest cell voltage in mV, little endian: they tell a real frame
+     from one the BMS has not filled yet. 50..100 % only. Only checked on the IONIQ 5 (car type NE). */
+  case 0x057: case 0x1405502: NEED(fam == 2); if (len < 8 || !car_ioniq5()) return;
+    { unsigned hi = B(0) | (B(1)<<8), lo = B(2) | (B(3)<<8);
+      if (lo >= 2000 && hi <= 4500 && lo <= hi && B(7) >= 50 && B(7) <= 100) put(SOH, B(7), "3DH:057"); }
+    return;
   case 0x2B7: case 0xAC2B502: NEED(fam == 2); put(DTE, (B(1)&7)*256 + B(0), "3DH:2B7"); return;      /* VCU_DteBaseVal */
   case 0x316: case 0xC431501: NEED(fam == 2); put(DTEC, (B(4)&0x3f)*16 + (B(3)>>4), "3DH:316"); return; /* CLU_EVDTEDisp */
   case 0x227: case 0x8822502: NEED(fam == 2);                                 /* 2D: 0x227 = HU precond TX */
@@ -761,6 +804,13 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   case 0x036: NEED(fam == 2); if (eff || len < 5) return; v = B(4);
     if (v == 0 || (v >= 5 && v <= 7)){ put(GEAR, v, "3DH:036"); F.prnd = v == 0 ? 1 : v == 5 ? 0 : v == 6 ? 3 : 2; F.ok_prnd = 1; }
     return;
+  /* cheesedasher (Ioniq 5 AU, fw 240710; checked on his 2026-12-19 drive recording): 0x0A2 = the four wheel speeds, 16-bit
+     little endian x0.03125 km/h (FL FR RL RR, the WHL_SPD11 layout), on change: ~20 Hz while the car moves, one all-zero
+     frame when it stops. At steady speed the mean reads ~4 % under the cluster's 0x1AB (the cluster's usual over-read);
+     0x1AB itself updates every 100-600 ms. Feeds the wheel speeds and, while fresh, the FAST feed's speed (write_fast). */
+  case 0x0A2: NEED(fam == 2); if (eff || len < 8) return;
+    for (int k=0;k<4;k++) F.w[k]=((u>>(16*k))&0x3fff)*0.03125;
+    F.ok_w = 1; w3_ms = now_ms(); return;
   case 0x1AB: NEED(fam == 2);                                /* CLU_DisSpdVal - ONLY in 3DHigh (2D 0x1AB = VCU flags) */
     put(SPD, (B(6) + (unsigned)((u>>54)&0xc))*0.5, "3DH:1AB"); /* vendor-exact: byte6 + ((byte7&3)<<2), x0.5 */
     put(SPDU, (u>>30)&3, "3DH:1AB");                         /* CF_Clu_SPEED_UNIT = table entry 1 (byte3 bit6 len2) */
@@ -979,6 +1029,23 @@ static long rec_min_mb = 64;   /* auto-pause recording when the stick has less t
 static int  rec_lowpause = 0;  /* 1 = recording auto-paused because the stick is low on space (distinct from the hub pause) */
 static int  rec_raw = 0;       /* NDG_LOG_RAW=1: identifier frames are recorded as they are (the owner's own debugging) */
 static long rec_sync_t;        /* last fsync of the recording (Oldcustard cdae7fe) */
+/* The fsync runs in a detached thread, never in the receive loop: on a busy USB stick one fsync blocked for seconds,
+   /tmp/.ndg_can.json stopped changing, and the hub pages (which call the data stale after 3 s without a change) kept
+   blanking their values. The thread reopens the file read-only by path (fsync of any fd flushes the inode; no dup:
+   the receive-only audit forbids it) and then the directory; one at a time, a busy one makes the next request a no-op. */
+static volatile int rec_syncing;
+static void *rec_sync_thr(void *a){
+  char *p = a; int fd = open(p, O_RDONLY); if (fd >= 0){ fsync(fd); close(fd); }
+  char dc[420]; snprintf(dc, sizeof dc, "%s", p); int dfd = open(dirname(dc), O_RDONLY); if (dfd >= 0){ fsync(dfd); close(dfd); }
+  free(p); __sync_lock_release(&rec_syncing); return 0; }
+static void rec_sync_bg(const char *path){
+  if (__sync_lock_test_and_set(&rec_syncing, 1)) return;
+  char *p = strdup(path); pthread_t th; pthread_attr_t at;
+  if (!p){ __sync_lock_release(&rec_syncing); return; }
+  pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+  if (pthread_create(&th, &at, rec_sync_thr, p)){ free(p); __sync_lock_release(&rec_syncing); }
+  pthread_attr_destroy(&at); }
+static char rec_curpath[420];   /* the part being written (for rec_sync_bg) */
 static int rec_path_ok(const char *p){
   return (!strncmp(p,"/media/",7) || !strncmp(p,"/mnt/",5) || !strncmp(p,"/run/media/",11)) && !strstr(p,"..") && strlen(p) < 380; }
 
@@ -1032,8 +1099,7 @@ static void rec_open_part(const char *why){
   if (!rec_raw) fputs("# privacy: data bytes of 0x515-0x517 (vehicle identifier text) and of every frame carrying VIN-shaped text (17 chars, also split over frames of one ID or byte-reversed per frame) written as 00; LOG_RAW=1 keeps them\n",rec);
   /* Oldcustard cdae7fe: commit the new file's directory entry now - on 2026-12-14 a whole drive's recording (12008
      frames logged) was missing from the stick afterwards, its FAT directory entry never written before power-off */
-  fflush(rec); fsync(fileno(rec)); rec_sync_t = now_ms();
-  { char dc[420]; snprintf(dc,sizeof dc,"%s",p); int dfd=open(dirname(dc),O_RDONLY); if (dfd>=0){ fsync(dfd); close(dfd); } } }
+  fflush(rec); snprintf(rec_curpath,sizeof rec_curpath,"%s",p); rec_sync_bg(rec_curpath); rec_sync_t = now_ms(); }
 
 /* ---- privacy: VIN-shaped text (LOG_RAW=0). Per (bus, ID): three 17-character windows over the data bytes, in order,
    after an ISO-TP header (first frame 2 bytes, consecutive frame 1) and byte-reversed per frame, each continuing over
@@ -1131,7 +1197,7 @@ static void rec_tick(void){
     while (rq_tail != rq_head && (t-rec_t0) - rq[rq_tail % RQN].t >= rec_hold_ms) rq_write_one();
     if (rec){ fflush(rec);
       if (ferror(rec)){ snprintf(recerr,sizeof recerr,"write error (stick removed?)"); rec_fclose(); nq_n=0; rq_tail=rq_head; }
-      else if (t - rec_sync_t >= 10000){ rec_sync_t = t; fsync(fileno(rec)); } } }   /* Oldcustard cdae7fe: <= 10 s lost at power-off */
+      else if (t - rec_sync_t >= 10000){ rec_sync_t = t; rec_sync_bg(rec_curpath); } } }   /* Oldcustard cdae7fe: <= 10 s lost at power-off */
   rec_free(); rec_rate();
   /* low-space auto-pause: stop writing before the stick fills so the session log/outputs always have room.
      Resumes on its own once there is headroom again (e.g. after rotation files are pulled). Independent of the hub pause. */
@@ -1171,6 +1237,8 @@ static void write_state(const char *state, long t){
   fprintf(o,",\"CANDB\":\"%s\",\"CARQ\":",cf<0?"?":famname[cf]); jstr(o,car_q);
   fprintf(o,",\"SRCSEL\":{\"CLIM\":\"%s\",\"SPD\":\"%s\",\"DTE\":\"%s\",\"ODO\":\"%s\"}", sel_clim, sel_spd, sel_dte, sel_odo);
   fprintf(o,",\"FAST_SRC\":\"%s\",\"FAST_SEEN\":%d", fast_src(), fast_seen);
+  { static long t0 = -1; if (t0 < 0) t0 = t; fprintf(o,",\"UP_MS\":%ld", t - t0); }   /* since the first state write (CANService:
+                                                     an on-change frame not seen in this long has not changed) */
   th_json(o);
   for (int f=0; f<NFLD; f++){
     int g = out_map(f);
@@ -1287,7 +1355,7 @@ static void chg_write(int force){
  * tq motor torque (can1 0x201, Inster); without it (3D-High) the drive power kW (mkw: + driving, - regen), which spans about
  *  the same range as N Sound's load scale (beckershoff 45a6cc9).
  * ap accelerator raw (can1 0x200 B4) | brk driver braking 0/1 (can1 0x394 B6 bit 7); -1 = not seen yet (N Sound).
- *  prnd gear selector 0 D, 1 P, 2 R, 3 N (Inster can1 0x490 B2 >> 4, theory; 3D-High 0x036 B4 mapped, from a drive), -1 = not seen. */
+ *  prnd gear selector 0 D, 1 P, 2 R, 3 N (Inster can1 0x200 B1 bits 3-5, 3D-High 0x036 B4, both mapped, from drives), -1 = not seen. */
 static double fv0(int f){ int g = out_map(f); return g >= 0 ? fv[g] : 0.0; }
 static void fast_power(FILE *o){
   int pok = fresh(BATT_KW); double bkw = ok(BATT_KW) ? fv[BATT_KW] : 0.0;

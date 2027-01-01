@@ -56,6 +56,7 @@ ap_down(){
     kill "$p" 2>/dev/null
   done
   while iptables -D INPUT -i "$WLAN" -p udp --dport 67 -j ACCEPT 2>/dev/null; do :; done
+  radio_post
   ip addr flush dev "$WLAN" 2>/dev/null
   ip link set "$WLAN" down 2>/dev/null
   iw dev "$WLAN" set type managed 2>/dev/null
@@ -68,9 +69,8 @@ ap_down(){
   ( tmo 3 connmanctl enable wifi >/dev/null 2>&1 ) & _cm=$!; tmo 6 systemctl start supplicantmanager.path >/dev/null 2>&1; wait "$_cm" 2>/dev/null
   rm -rf "$ROOT"; echo "shared projection AP stopped; wlan0 returned to managed mode"
 }
-# regulatory country: projection-config.sh decides it (US default: unlocks UNII-1 36-48 without EU NO_IR/indoor-only
-# blocks and runs UNII-3 149-161 at full 200 mW instead of EU 25 mW SRD).
-ap_country(){ _c=${PROJ_COUNTRY:-$(cat /tmp/.ndg_ap_country 2>/dev/null)}; case "$_c" in [A-Z][A-Z]) echo "$_c";; *) echo US;; esac; }
+# regulatory country: projection-config.sh decides it (PT default; UNII-1 36-48 auto-upgrades EU codes to US in start_ap1 so BCM4359 CLM does not NO_IR block SoftAP).
+ap_country(){ _c=${PROJ_COUNTRY:-$(cat /tmp/.ndg_ap_country 2>/dev/null)}; case "$_c" in [A-Z][A-Z]) echo "$_c";; *) echo PT;; esac; }
 # a home-Wi-Fi client unit that some installs add (wifi-connect.service; not part of NDG) would take wlan0 back from the
 # AP: stop it while a projection owns the radio (Oldcustard 59baa46 ap_guard). Absent unit = nothing happens.
 # udhcpd for the AP ($bb = the stick's busybox when there is one); pid in $ROOT/udhcpd.pid
@@ -82,70 +82,126 @@ dhcp_up(){
 client_guard(){ command -v systemctl >/dev/null 2>&1 || return 0
   tmo 3 systemctl is-active wifi-connect.service >/dev/null 2>&1 || return 0
   tmo 10 systemctl stop wifi-connect.service >/dev/null 2>&1; echo "ap: stopped wifi-connect.service (a home-Wi-Fi client would take wlan0 back)"; }
-start_ap_try(){
-  _ssid=$1; _psk=$2; _ch=$3; _hidden=$4; _ctry=$5; _freq=$((5000 + _ch * 5))
-  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$_ctry" >/dev/null 2>&1; tmo 4 wl -i "$WLAN" chanspec "$_ch/20" >/dev/null 2>&1; }
-  ip link set "$WLAN" down 2>/dev/null
-  iw dev "$WLAN" set type __ap 2>/dev/null || { echo "iw could not set wlan0 to AP mode"; return 1; }
-  ip link set "$WLAN" up 2>/dev/null
-  ip addr flush dev "$WLAN" 2>/dev/null
-  ip addr add "$IP/24" dev "$WLAN" 2>/dev/null || { echo "could not assign $IP to wlan0"; return 1; }
-  mkdir -p "$ROOT/ctrl" "$ROOT/owners"
-  cat > "$ROOT/wpa.conf" <<EOF
-ctrl_interface=$ROOT/ctrl
-ap_scan=2
-max_num_sta=2
-network={
- ssid="$_ssid"
- mode=2
- frequency=$_freq
- key_mgmt=WPA-PSK
- proto=RSN
- pairwise=CCMP
- group=CCMP
- psk="$_psk"
- ignore_broadcast_ssid=$_hidden
+# PROJ_AP_WIDE (default 1): 802.11ac 80 MHz (VHT80, HT40 under it) instead of 20 MHz: about 4x the PHY rate for AA / CarPlay
+# video (after addioCable: p2p_go_ht40 / p2p_go_vht in the mode=2 config). If the AP does not come up that way it is started
+# again at 20 MHz in the same acquire (logged). 0 = always 20 MHz (as before).
+ap_wide(){ [ "${PJ_WIDE:-$(sed -n 's/^PROJ_AP_WIDE=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)}" != 0 ]; }
+# AA_NET_TUNE (default 1): socket buffer ceilings big enough for the native helper's 2 MB :5288 receive buffer, and the Wi-Fi
+# chip's channel-interference mitigation off (the AP's channel is fixed; chanim moves were followed by video stalls in
+# addioCable's traces). 0 = leave both alone.
+net_tune(){
+  [ "$(sed -n 's/^AA_NET_TUNE=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" = 0 ] && return 0
+  for _k in rmem_max wmem_max; do _v=$(cat /proc/sys/net/core/$_k 2>/dev/null); [ "${_v:-0}" -lt 4194304 ] && echo 4194304 > /proc/sys/net/core/$_k 2>/dev/null; done
+  if command -v wl >/dev/null 2>&1; then _cr=$(tmo 4 wl -i "$WLAN" chanim_mode 0 2>&1)
+  elif [ -x "${NDG_CODE:-/nonexistent}/bin/iap2bt" ]; then _cr=$(tmo 4 "$NDG_CODE/bin/iap2bt" wlcmd "$WLAN" chanim_mode 0 2>&1)
+  else _cr="no wl / iap2bt"; fi
+  echo "ap: net tune: rmem_max $(cat /proc/sys/net/core/rmem_max 2>/dev/null) wmem_max $(cat /proc/sys/net/core/wmem_max 2>/dev/null); chanim_mode 0: $(echo "$_cr" | tr '\n' ' ' | cut -c1-120)"
 }
-EOF
-  chmod 600 "$ROOT/wpa.conf"; chmod 700 "$ROOT"
-  : > "$ROOT/wpa.log"
-  wpa_supplicant -t -Dnl80211 -i"$WLAN" -c"$ROOT/wpa.conf" >>"$ROOT/wpa.log" 2>&1 & echo $! > "$ROOT/wpa.pid"
-  n=0; while [ "$n" -lt 40 ]; do   # up to 10 s
-    grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null && return 0
-    kill -0 "$(cat "$ROOT/wpa.pid")" 2>/dev/null || { echo "wpa_supplicant exited (ch=$_ch country=$_ctry): $(tail -n 6 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
-    sleep 0.25; n=$((n+1))
-  done
-  echo "wpa_supplicant did not report AP-ENABLED within 10 s (ch=$_ch country=$_ctry): $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"
-  kill "$(cat "$ROOT/wpa.pid" 2>/dev/null)" 2>/dev/null
-  return 1
+# Untested radio settings (only with AA_NET_TUNE on AND Untested features on; after addioCable's findings on the same
+# Broadcom chip, not seen on our car): the Wi-Fi Direct part of wpa_supplicant off (its background scans), U-APSD power save
+# off for the AP (its video / voice queues stalled for seconds), no off-channel scans while the AP runs, and on a European
+# head unit on channels 149-161 a 40 MHz AP instead of 80 MHz: 80 MHz there reaches 5815 MHz, into the road-toll band
+# (5795-5815 MHz), which punched holes in the stream under toll gantries. radio_post puts the chip's settings back.
+radio_untested(){ [ "$(sed -n 's/^AA_NET_TUNE=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" != 0 ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && command -v wl >/dev/null 2>&1; }
+radio_eu(){ if [ -n "${PJ_EU:-}" ]; then [ "$PJ_EU" = 1 ]; else grep -q '\.EUR\.' /etc/version.txt 2>/dev/null || [ -e /app/bin/AppEURadio ]; fi; }
+# radio_width WIDE CH -> 80 | 40 | 20: what start_ap1 asks for
+radio_width(){ [ "$1" = 1 ] || { echo 20; return; }; if radio_untested && radio_eu && [ "$2" -ge 149 ]; then echo 40; else echo 80; fi; }
+radio_pre(){   # $1 = width (80/40/20). mpc 0 before 'down': without the chip clock bw_cap answers "clock not active"
+  radio_untested || return 0
+  tmo 3 wl -i "$WLAN" mpc 0 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" down >/dev/null 2>&1; tmo 3 wl -i "$WLAN" mpc 0 >/dev/null 2>&1
+  if [ "$1" = 40 ]; then tmo 3 wl -i "$WLAN" bw_cap 5g 0x3 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" vhtmode 0 >/dev/null 2>&1; echo 40 > "$ROOT/radio_bw" 2>/dev/null; fi
+  tmo 3 wl -i "$WLAN" wme_apsd 0 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" scansuppress 1 >/dev/null 2>&1
+  tmo 3 wl -i "$WLAN" up >/dev/null 2>&1; tmo 3 wl -i "$WLAN" mpc 0 >/dev/null 2>&1
+  : > "$ROOT/radio_untested" 2>/dev/null
+  echo "ap: radio (untested settings): width $1 MHz; bw_cap $(tmo 3 wl -i "$WLAN" bw_cap 5g 2>&1 | tr '\n' ' ' | cut -c1-20) vhtmode $(tmo 3 wl -i "$WLAN" vhtmode 2>&1 | tr '\n' ' ' | cut -c1-12) wme_apsd $(tmo 3 wl -i "$WLAN" wme_apsd 2>&1 | tr '\n' ' ' | cut -c1-12) scansuppress $(tmo 3 wl -i "$WLAN" scansuppress 2>&1 | tr '\n' ' ' | cut -c1-12) mpc $(tmo 3 wl -i "$WLAN" mpc 2>&1 | tr '\n' ' ' | cut -c1-12)"
+}
+radio_post(){   # the chip as the factory leaves it, before wlan0 goes back to the home-Wi-Fi client
+  [ -f "$ROOT/radio_untested" ] && command -v wl >/dev/null 2>&1 || return 0
+  tmo 3 wl -i "$WLAN" scansuppress 0 >/dev/null 2>&1
+  tmo 3 wl -i "$WLAN" down >/dev/null 2>&1
+  [ -f "$ROOT/radio_bw" ] && { tmo 3 wl -i "$WLAN" bw_cap 5g 0x7 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" vhtmode 1 >/dev/null 2>&1; }
+  tmo 3 wl -i "$WLAN" wme_apsd 1 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" mpc 1 >/dev/null 2>&1; tmo 3 wl -i "$WLAN" up >/dev/null 2>&1
+  rm -f "$ROOT/radio_untested" "$ROOT/radio_bw"; echo "ap: radio settings put back (scans, U-APSD, 80 MHz capability, power save)"
 }
 start_ap(){
-  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}
+  if ap_wide && start_ap1 "$@" 1; then return 0; fi
+  ap_wide && { echo "ap: 80 MHz start failed - retrying at 20 MHz (PROJ_AP_WIDE=0 skips the 80 MHz attempt)"; _k=$(cat "$ROOT/wpa.pid" 2>/dev/null); [ -n "$_k" ] && kill -9 "$_k" 2>/dev/null; sleep 0.5; }
+  if start_ap1 "$@" 0; then return 0; fi
+  # If BCM4359 CLM still hard-blocks UNII-1 (36-48) for AP mode, automatically fall back to ch 153 (US).
+  case "$3" in
+    36|40|44|48)
+      echo "ap: ch $3 rejected by Wi-Fi CLM/driver; falling back to ch 153 (US)"
+      _k=$(cat "$ROOT/wpa.pid" 2>/dev/null); [ -n "$_k" ] && kill -9 "$_k" 2>/dev/null; sleep 0.5
+      if ap_wide && PROJ_COUNTRY=US start_ap1 "$1" "$2" 153 "$4" "${5:-0}" 1; then return 0; fi
+      _k=$(cat "$ROOT/wpa.pid" 2>/dev/null); [ -n "$_k" ] && kill -9 "$_k" 2>/dev/null; sleep 0.5
+      PROJ_COUNTRY=US start_ap1 "$1" "$2" 153 "$4" "${5:-0}" 0 && return 0
+      ;;
+  esac
+  return 1
+}
+start_ap1(){
+  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}; wide=${6:-0}; freq=$((5000 + ch * 5))
   [ -d "/sys/class/net/$WLAN" ] || { grep -qi bcmdhd /proc/modules 2>/dev/null || modprobe bcmdhd 2>/dev/null; n=0; while [ ! -d "/sys/class/net/$WLAN" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done; }
   [ -d "/sys/class/net/$WLAN" ] || { echo "no wlan0 device"; return 1; }
+  _ctry=$(ap_country)
+  # EU automotive CLM blobs (PT/DE/etc.) mark UNII-1 (36-48) NO_IR / indoor-only; force US when ch < 149.
+  case "$ch" in 36|40|44|48) case "$_ctry" in US|CA|KR|JP|Q2|XZ) ;; *) _ctry=US;; esac;; esac
+  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$_ctry" >/dev/null 2>&1; [ "$wide" = 1 ] || tmo 4 wl -i "$WLAN" chanspec "$ch/20" >/dev/null 2>&1; }
   tmo 8 systemctl stop supplicantmanager.path supplicantmanager.service >/dev/null 2>&1
   client_guard
   _k=$(pidof wpa_supplicant 2>/dev/null); [ -n "$_k" ] && kill -9 $_k 2>/dev/null
   echo "ap: client Wi-Fi stopped (+$(el)s)"
   # wait for the killed client to go (was a blind 1 s)
   _n=0; while [ -n "$(pidof wpa_supplicant 2>/dev/null)" ] && [ "$_n" -lt 8 ]; do sleep 0.25; _n=$((_n+1)); done
-  _ctry=$(ap_country)
-  # EU automotive CLM blobs (DE/PT/etc.) mark UNII-1 (36-48) NO_IR / indoor-only; force US when ch < 149.
-  case "$ch" in 36|40|44|48) case "$_ctry" in US|CA|KR|JP|Q2|XZ) ;; *) _ctry=US;; esac;; esac
-  if ! start_ap_try "$ssid" "$psk" "$ch" "$hidden" "$_ctry"; then
-    # If BCM4359 CLM still hard-blocks UNII-1 (36-48) for AP mode, automatically fall back to ch 153 (US, 200 mW).
-    case "$ch" in
-      36|40|44|48)
-        echo "ap: ch $ch rejected by Wi-Fi CLM/driver under $_ctry; falling back to ch 153 (US)"
-        ch=153; _ctry=US
-        start_ap_try "$ssid" "$psk" "$ch" "$hidden" "$_ctry" || return 1
-        ;;
-      *) return 1;;
-    esac
-  fi
+  _bw=$(radio_width "$wide" "$ch"); radio_pre "$_bw"
+  ip link set "$WLAN" down 2>/dev/null
+  iw dev "$WLAN" set type __ap 2>/dev/null || { echo "iw could not set wlan0 to AP mode"; return 1; }
+  ip link set "$WLAN" up 2>/dev/null
+  ip addr flush dev "$WLAN" 2>/dev/null
+  ip addr add "$IP/24" dev "$WLAN" 2>/dev/null || { echo "could not assign $IP to wlan0"; return 1; }
+  mkdir -p "$ROOT/ctrl" "$ROOT/owners"
+  _wl=""; [ "$_bw" = 80 ] && _wl="p2p_go_ht40=1
+p2p_go_vht=1"
+  [ "$_bw" = 40 ] && _wl="p2p_go_ht40=1"
+  radio_untested && _wl="p2p_disabled=1
+$_wl"
+  cat > "$ROOT/wpa.conf" <<EOF
+ctrl_interface=$ROOT/ctrl
+ap_scan=2
+$_wl
+max_num_sta=2
+network={
+ ssid="$ssid"
+ mode=2
+ frequency=$freq
+ key_mgmt=WPA-PSK
+ proto=RSN
+ pairwise=CCMP
+ group=CCMP
+ psk="$psk"
+ ignore_broadcast_ssid=$hidden
+}
+EOF
+  chmod 600 "$ROOT/wpa.conf"; chmod 700 "$ROOT"
+  : > "$ROOT/wpa.log"
+  wpa_supplicant -t -Dnl80211 -i"$WLAN" -c"$ROOT/wpa.conf" >>"$ROOT/wpa.log" 2>&1 & echo $! > "$ROOT/wpa.pid"
+  n=0; while [ "$n" -lt 40 ]; do   # up to 10 s
+    grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null && break
+    kill -0 "$(cat "$ROOT/wpa.pid")" 2>/dev/null || { echo "wpa_supplicant exited (ch=$ch country=$_ctry): $(tail -n 6 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
+    sleep 0.25; n=$((n+1))
+  done
+  grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null || { echo "wpa_supplicant did not report AP-ENABLED within 10 s (ch=$ch country=$_ctry): $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
   command -v wl >/dev/null 2>&1 && tmo 3 wl -i "$WLAN" PM 0 >/dev/null 2>&1
   command -v iw >/dev/null 2>&1 && tmo 3 iw dev "$WLAN" set power_save off >/dev/null 2>&1
-  echo "ap: AP-ENABLED (+$(el)s, ch=$ch, country=$_ctry, PM=0)"
+  echo "ap: AP-ENABLED (+$(el)s, ch=$ch, $([ "$_bw" = 20 ] && echo "20 MHz" || echo "$_bw MHz requested"))"
+  net_tune
+  # what the radio is really doing (drops were tied to the country / channel on one car, PR #17): country asked for and
+  # read back, channel width and transmit power
+  _rc="no wl"; command -v wl >/dev/null 2>&1 && _rc=$(tmo 4 wl -i "$WLAN" country 2>&1 | tr '\n' ' ' | cut -c1-40)
+  # `iw dev info` prints no channel / txpower line on the car (every plug logged an empty tail): ask the driver instead
+  _rw=$(tmo 4 iw dev "$WLAN" info 2>/dev/null | grep -E 'channel|txpower' | tr -s ' \t\n' ' ' | cut -c1-120)
+  [ -n "$_rw" ] || { command -v wl >/dev/null 2>&1 && _rw="chanspec $(tmo 4 wl -i "$WLAN" chanspec 2>&1 | tr '\n' ' ' | cut -c1-30), txpwr $(tmo 4 wl -i "$WLAN" txpwr1 2>&1 | tr '\n' ' ' | cut -c1-60)"; }
+  echo "ap: radio: country asked $_ctry, reports ${_rc}; ${_rw}"
   printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file %s/leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$WLAN" "$ROOT" "$IP" "$IP" > "$ROOT/udhcpd.conf"
   # udhcpd exits at once when $IP is missing from wlan0, and the car's own Wi-Fi client can flush it between
   # AP-ENABLED and here: the phone then joins the AP but never gets an address (WifiConnectStatus -11).

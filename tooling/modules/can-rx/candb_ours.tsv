@@ -11,7 +11,7 @@
 0	0x19F	12 V battery SoC	B1	0	1	0	%	-	H	0	V2D signalBatt_SoC; 85 % on-car
 1	0x594	BMS raw SoC	B5	0	0.5	0	%	-	M	1	VTMS BMS1 CR_Bms_Soc_Pc; x0.5 scale inferred (26 % vs display 23.5 %)
 1	0x200	READY flag? (B1 bit7)	(B1>>7)&1	0	1	0		-	L	1	VTMS VCU1 EV: CF_Vcu_EvRdy/CF_Vcu_GarSelDisp; bit positions guessed from parked capture
-1	0x200	Gear display? (B5 hi nibble)	B5>>4	0	1	0	code	-	L	1	VTMS CF_Vcu_GarSelDisp; position guessed, codes unknown until a drive capture
+1	0x200	Gear selector (0 P, 5 D, 6 N, 7 R)	(B1>>3)&7	0	1	0	code	-	H	1	CF_Vcu_GarSelDisp; equals can0 0x169 B0 low nibble in 24 h of driving, 70 times into R
 1	0x200	B2 (dist_km?)	B2	0	1	0		-	L	1	VTMS lists dist_km; meaning unconfirmed
 0	0x56F	Motor energy counter	B0*256+B1	0	1	0	Wh	-	H	0	V2D CR_Mcu_Mot_Power_Wh (code-exact, big-endian)
 0	0x56F	Regen energy counter	B2*256+B3	0	1	0	Wh	-	H	0	V2D CR_Mcu_Gen_Power_Wh (code-exact)

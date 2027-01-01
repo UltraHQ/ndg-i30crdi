@@ -15,8 +15,21 @@ preconditioning from Google Maps" (`AA_PRECOND` 0 off / 1 chargers / 2 any desti
 **Since drive 1 (not yet deployed):** frames are sent only on change (as AppNavi does). Distances are shown as Maps
 displays them. Roundabouts get the factory AppNavi icon from the phone's exit angle; `AA_TBT_ROUNDABOUT=0` turns that off. Re-route
 blips keep the last arrow ≤ 2.5 s. Small distance increases are smoothed; near/far switches at 400/450 m. `AA_TBT_REFRESH_S=N`
-re-sends every N s (test aid). The destination page needs the phone's rich AAP 1.6 messages. The receiver now asks for 1.6 itself (`AA_NAV_AAP16=1`, wired +
-wireless) and logs every field of them (`DUMP` lines; `AA_NAV_DUMP`). Details and evidence: `features/aa-cluster-tbt/README.md` "Drive 1".
+re-sends every N s (test aid). The destination page needs the phone's rich AAP 1.6 messages.
+
+**AA connection version — `AA_NAV_MODE`** (default `2`, the "Android Auto connection" card on the AA page). The receiver
+sets the version byte the AA library asks the phone for (wired + wireless). `0` stock (factory 1.5). `1` = 1.6 (rich
+guidance `0x8006/0x8007`: destination distance / ETA, lanes, waypoints — this is what the cluster destination page and the
+Maps → preconditioning charger detection read; the receiver logs every field, `DUMP` lines, `AA_NAV_DUMP`). `2` = latest:
+the newest the phone knows (6.2 as of Android Auto 18.2), which unlocks parked video apps (YouTube; the phone must also
+allow it — Android Auto shows "Parked video playback available"). The factory receiver is library version 1.5 and answers a
+message type it does not know with "unexpected message", which makes the phone end the session, so at `latest` the receiver
+hooks `MessageRouter::routeMessage` / `sendUnexpectedMessage` (GOT) and logs (`UNHANDLED ch= type= len=`) and discards those
+messages instead. Confirmed on the Inster (6.2, parked YouTube, only the phone's energy-forecast message discarded).
+`arm.sh` runs whenever `AA_NAV_MODE` is 1/2 (default) as well as for cluster TBT / preconditioning; the follower stays idle
+unless cluster TBT / precond is on. Internally the mode is written as `AA_NAV_AAP16` / `AA_NAV_LATEST` for the receiver
+binary, and changed live with `aap16 on|off` / `latest on|off` on the command pipe; `AA_NAV_VER=M.m` (developer) pins a
+specific version above 1.7 at mode 2. Details and evidence: `features/aa-cluster-tbt/README.md` "Drive 1".
 
 **Round 3 (not yet deployed):**
 - A step with no turn shows AppNavi's route frame instead of the compass.
@@ -35,6 +48,18 @@ relay still wants preconditioning, the timer hands back with no cancel and the r
 unplug (every sender gets SIGTERM) the timer sends the car's cancel. Tests: `../can-tx/test_dbus_mock.sh` (36).
 
 **Module layout:** the follower `aa-cluster-tbt/follow.sh` and `aa-cluster-tbt/_cantx.sh` live here now (release ships them).
+
+**Supervisor:** `follow.sh start` runs `CANService nav-follow` under one small shell loop (`follow_supervise` in
+`_cantx.sh`). It starts the follower again when it ended without being asked to (killed, crashed: the pid file is still
+there) or when its status file `/tmp/.ndg_cantx.json` (rewritten every 2 s) is older than 45 s, at most six times per plug,
+and writes the reason to the `CANTX_*.log` ("ended unasked (killed by signal 9)", "gave no sign of life ... state, wchan,
+stack"). A SIGTERM (Stop, unplug, a new plug, revert) is a clean exit and is not followed by a restart; `follow.sh stop`
+also sets `/tmp/.ndg_cantx.follow.stop`.
+What it is for (Inster, 2026-12-28, three cold starts): during start-up the head unit's app manager stops the factory
+navigation app and starts it again, sometimes twice. About 5 s after each such stop the follower was killed with
+signal 9. The follower has to carry the name `CANService` (micommanager's allowlist), so it is probably taken for the
+navigation's own helper of that name. The supervisor had it running again within about a second each time and the
+cluster kept its directions for the whole drive.
 The hand-test helpers in `aa-cluster-tbt/_cantx.sh` sit in `# >>> mod:can-tx` blocks, so release strips them.
 
 **Approval scope** (AGENTS.md): the only frames allowed while driving; every frame is logged to `logs/<ts>/CANTX_*.log`.

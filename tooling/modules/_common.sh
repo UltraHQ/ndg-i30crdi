@@ -24,12 +24,29 @@ mkdir -p "$OUT" 2>/dev/null; L="$OUT/log.txt"
 # privacy filter (ndg_scrub / ndg_scrub_cp / ndg_hash / ndg_raw): anything that can carry an identifier goes through it
 . "$NDG_MODS/_privacy.sh" 2>/dev/null || { ndg_raw(){ return 1; }; ndg_scrub(){ cat >/dev/null; echo "(not logged: privacy filter missing)"; }; ndg_scrub_cp(){ return 1; }; ndg_scrub_tree(){ return 0; }; ndg_hash(){ echo "id#?"; }; }
 ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
+# Drop a long-lived background watcher below the UI / audio / AppProjection on this 2-CPU unit: our shell poll loops
+# (grep over /proc every few seconds) were among the top CPU users while a drive ran (sysmon 2026-12-22), and at nice 0
+# they compete on equal footing with the head unit's own apps. renice/ionice to idle so we only run when a core is free;
+# this changes scheduling only, never what the watcher does or how often. Guarded: busybox may lack either applet.
+ndg_lopri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:-15}" -p $$ >/dev/null 2>&1; command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1; }
+# The opposite for a short start-up path the driver is waiting on: at boot both cores are 100 % busy with 20-40 tasks
+# queued for minutes (sysmon 2026-12-24), so a start that needs a few CPU-seconds took over a minute of wall time at
+# nice 0. ndg_hipri lifts this shell (and what it starts) to nice -10; ndg_nopri puts it back. Scheduling only.
+ndg_hipri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:--10}" -p $$ >/dev/null 2>&1; }
+ndg_nopri(){ command -v renice >/dev/null 2>&1 && renice -n 0 -p $$ >/dev/null 2>&1; }
 # car busybox has NO `timeout` applet -> shell-watchdog fallback so T actually caps (a no-op would let a
 # blocking call hang the whole module/payload). See payload.sh for the rationale.
 if command -v timeout >/dev/null 2>&1; then T(){ _t=$1; shift; timeout "$_t" "$@"; }
 else T(){ _t=$1; shift; "$@" & _tp=$!; ( sleep "$_t"; kill -9 "$_tp" 2>/dev/null ) >/dev/null 2>&1 & _tw=$!; wait "$_tp" 2>/dev/null; _tr=$?; { kill "$_tw"; wait "$_tw"; } >/dev/null 2>&1; return "$_tr"; }; fi   # reap the killed watchdog under a redirect: no "Terminated (sleep ...; kill -9 ...)" job notice in the logs
-sec(){ echo "===== $* [$(ts)] =====" >>"$L"; sync 2>/dev/null; }
-run(){ _t=$1; shift; echo "+ $*" >>"$L"; T "$_t" "$@" >>"$L" 2>&1; _rr=$?; echo "  rc=$_rr [$(ts)]" >>"$L"; return "$_rr"; }   # returns the command's rc (was always 0: `run ... || STOP` never fired)
+# flush the logs to the stick WITHOUT waiting: `sync` flushes every filesystem, and on a busy boot (or while the stick is
+# being written) it blocked 20-35 s per call - wireless AA sat in it after its S3/S5/S6 headers. One background sync at a
+# time (coalesced across modules); the kernel writes the rest back on its own within ~30 s anyway.
+ndg_sync_bg(){ _sp=$(cat /tmp/.ndg_sync.pid 2>/dev/null); [ -n "$_sp" ] && [ -d "/proc/$_sp" ] && return 0
+  ( sync ) </dev/null >/dev/null 2>&1 & echo $! > /tmp/.ndg_sync.pid 2>/dev/null; }
+sec(){ echo "===== $* [$(ts)] =====" >>"$L"; ndg_sync_bg; }
+# the shared-AP command line carries the hotspot key (acquire OWNER PID SSID KEY ...): logged as <secret>
+run(){ _t=$1; shift; case "$*" in *"projection-ap.sh acquire "*) echo "+ $*" | sed 's/\(projection-ap[.]sh acquire [^ ]* [^ ]* [^ ]* \)[^ ]*/\1<secret>/' >>"$L";; *) echo "+ $*" >>"$L";; esac
+  T "$_t" "$@" >>"$L" 2>&1; _rr=$?; echo "  rc=$_rr [$(ts)]" >>"$L"; return "$_rr"; }   # returns the command's rc (was always 0: `run ... || STOP` never fired)
 # app/session bus (appphev, vbtd and other vendor services live here, NOT --system). /tmp/session_appmgr* is
 # often absent in our context -> fall back to a running session-bus app's /proc environ.
 # Pick a session-bus address that ACTUALLY CONNECTS. /tmp/session_appmgr can be STALE (address is set
@@ -69,4 +86,4 @@ connman_shadow(){
   rm -rf /tmp/.ndg_connman; mkdir -p /tmp/.ndg_connman; cp -a "$_cd"/. /tmp/.ndg_connman/ 2>/dev/null
   mount --bind /tmp/.ndg_connman "$_cd" 2>/dev/null && echo "[ndg] connman storage shadowed (tmpfs) — tether/profiles non-persistent, /rw_data untouched" >>"${L:-/dev/null}"
 }
-finish(){ echo "== module $MOD done rc=${1:-0} $(ts) -> $OUT ==" >>"$L"; sync 2>/dev/null; exit "${1:-0}"; }
+finish(){ echo "== module $MOD done rc=${1:-0} $(ts) -> $OUT ==" >>"$L"; ndg_sync_bg; exit "${1:-0}"; }

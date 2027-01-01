@@ -29,7 +29,7 @@ if [ -f "$PROJ_FILE" ]; then
     case "$k" in SSID) PROJ_SSID=$v;; CHANNEL) PROJ_CH=$v;; HIDDEN) PROJ_HIDDEN=$v;; NAME) PROJ_NAME=$v;; COUNTRY) [ -n "${AA_AP_COUNTRY:-}" ] || PROJ_COUNTRY=$v;; esac
   done < "$PROJ_FILE"
 fi
-PROJ_COUNTRY=$(printf '%s' "$PROJ_COUNTRY" | tr -cd 'A-Za-z' | tr 'a-z' 'A-Z'); [ "${#PROJ_COUNTRY}" = 2 ] || PROJ_COUNTRY=US
+PROJ_COUNTRY=$(printf '%s' "$PROJ_COUNTRY" | tr -cd 'A-Za-z' | tr 'a-z' 'A-Z'); [ "${#PROJ_COUNTRY}" = 2 ] || PROJ_COUNTRY=PT
 printf '%s\n' "$PROJ_COUNTRY" > /tmp/.ndg_ap_country 2>/dev/null
 case "$PROJ_SSID" in ''|*[!A-Za-z0-9._-]*) PROJ_SSID=InsterAA;; esac
 [ "${#PROJ_SSID}" -le 32 ] || PROJ_SSID=InsterAA
@@ -39,4 +39,4 @@ case "$PROJ_NAME" in *[!A-Za-z0-9._\ -]*|'') PROJ_NAME=;; esac
 PROJ_NAME=$(printf '%s' "$PROJ_NAME" | cut -c1-32)
 # Validated vbtd-51 fingerprints (comma list, same set as wireless.sh EXP_VBT): 260128, 260319.
 # The shared bridge and the CarPlay worker both accept any of these and refuse anything else.
-PROJ_VBT_HASHES=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387
+PROJ_VBT_HASHES=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387,36276845dce4d3ff0e7236d30b6e011762f57a3333e22708b37ada248b630b16

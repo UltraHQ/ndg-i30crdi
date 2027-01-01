@@ -12,7 +12,7 @@ for f in /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg
   [ -e "$f" ] && { echo "ABORT: $f exists on this host (another tool is using it)"; exit 1; }; done
 T=$(mktemp -d /tmp/cantx_mock.XXXX); pass=0; fail=0
 ok(){ pass=$((pass+1)); echo "  PASS  $*"; }; ko(){ fail=$((fail+1)); echo "  FAIL  $*"; }
-cleanup(){  kill $TP $MP $DP ${NF:-} 2>/dev/null; p=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 1.5; rm -f /tmp/.ndg_aa_nav.json /tmp/.ndg_settings.conf /tmp/.ndg_cantx.follow.pid; rm -f /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg_cantx.rate /tmp/.ndg_cantx.ring /tmp/.ndg_cantx.json /tmp/.ndg_cantx.hold.pid /tmp/.ndg_session_dir /tmp/.ndg_cantx.pc.lock /tmp/.ndg_cantx.rate.lock /tmp/.ndg_cantx.pc_want /tmp/.ndg_cantx.pc_handoff; rm -rf /tmp/.ndg_ptimer* /tmp/.ndg_cantx_bus "$T"; }
+cleanup(){  kill $TP $MP $DP ${NF:-} 2>/dev/null; p=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 1.5; rm -f /tmp/.ndg_aa_nav.json /tmp/.ndg_settings.conf /tmp/.ndg_cantx.follow.pid /tmp/.ndg_cantx.follow.sup /tmp/.ndg_cantx.follow.stop; rm -f /tmp/.ndg_can.json /tmp/.ndg_canall.json /tmp/.ndg_cantx.lock /tmp/.ndg_cantx.rate /tmp/.ndg_cantx.ring /tmp/.ndg_cantx.json /tmp/.ndg_cantx.hold.pid /tmp/.ndg_session_dir /tmp/.ndg_cantx.pc.lock /tmp/.ndg_cantx.rate.lock /tmp/.ndg_cantx.pc_want /tmp/.ndg_cantx.pc_handoff; rm -rf /tmp/.ndg_ptimer* /tmp/.ndg_cantx_bus "$T"; }
 trap cleanup EXIT
 cat > "$T/bus.conf" <<EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -52,12 +52,21 @@ cp "$T/all.json" /tmp/.ndg_canall.json; cp "$T/can.json" /tmp/.ndg_can.json
 # the capture is the Inster's: payload.sh supplies the car type on the car (CARCODE AX); CANService now requires it
 python3 -I -c "import json;p='/tmp/.ndg_can.json';j=json.load(open(p));j['CARCODE']='AX';json.dump(j,open(p,'w'),separators=(',',':'))"
 # the Ioniq 5 test IDs 0x4E8/0x4CC are refused on an Inster (CARFAM 2D): their tests run with the capture relabelled 3DH
-fam(){ python3 -I -c "import json,sys;p='/tmp/.ndg_can.json';j=json.load(open(p));j['CARFAM']=sys.argv[1];j['CARCODE']='AX' if sys.argv[1]=='2D' else 'NE';json.dump(j,open(p,'w'),separators=(',',':'))" "$1"; }
+# 3D-High has no can1: its parked check reads can0 0x0A2 wheel speeds (all < 5 km/h), a live can0 row and ndg_canrx's uptime,
+# so the relabel adds those (made-up values, as in test_cantx.sh's *_i5 twins)
+fam(){ python3 -I -c "
+import json,sys
+p='/tmp/.ndg_can.json';j=json.load(open(p));f=sys.argv[1];j['CARFAM']=f;j['CARCODE']='AX' if f=='2D' else 'NE'
+q='/tmp/.ndg_canall.json';a=json.load(open(q));X=[[0,'41C',8,10,1.0,200,'0000406001000000'],[0,'0A2',8,10,20,40,'0000000000000000']]
+a['R']=[r for r in a['R'] if r not in X]
+if f!='2D': a['R']+=X;j['UP_MS']=60000
+json.dump(j,open(p,'w'),separators=(',',':'));json.dump(a,open(q,'w'),separators=(',',':'))" "$1"; }
 fam 3DH
 printf 'TRY_UNTESTED=1\nTRY_3D_CAN=1\n' > /tmp/.ndg_settings.conf # : Ioniq 5 (3DH) TX needs both opt-ins
 ( while :; do touch /tmp/.ndg_canall.json /tmp/.ndg_can.json; sleep 0.4; done ) & TP=$!
 SRC_BIN="${CANSERVICE:-$BIN/CANService}"   # CANSERVICE=<file>: test a build before it goes to bin/
 mkdir -p "$T/x"; cp "$SRC_BIN" "$T/x/CANService"; cp "$SRC_BIN" "$T/x/dbus-send"   # same binary, other name
+export NDG_LOG_RAW=1   # CANService hides the TBT text (street / destination names) in its log unless asked; the log checks read it
 export NDG_DBUS_SOCK=$T/bus
 export NDG_CANTX_STAGE_TEST=$T   # host has no tmpfs /run or /tmp; real staging requires tmpfs
 "$T/x/CANService" --log "$T/tx.log" send 0x0C7 00 00 00 40 03 00 00 00 > "$T/o1" 2>&1; r1=$?
@@ -127,15 +136,17 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   FPID=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
   [ -n "$FPID" ] && [ -d /proc/$FPID ] && [ ! -s "$T/calls.txt" ] && ok "58 start with AA_CLUSTER_TBT=0: follower pid $FPID idle, nothing reached the bus" || ko "58 idle $(cat "$T/p58") $(cat "$T/calls.txt")"
   echo "AA_CLUSTER_TBT=1" > /tmp/.ndg_settings.conf; sleep 2.5
-  grep -q '^01 15 08 0D 00 00 0C 01 5E 00 00 | got binary_list and insert - CANService' "$T/calls.txt" && grep -q '^01 23 08 FF FF FF 00 FF FF 00 58 | got' "$T/calls.txt" \
+  grep -q '^01 15 08 0D 00 00 0C 01 5E 00 60 | got binary_list and insert - CANService' "$T/calls.txt" && grep -q '^01 23 08 FF FF FF 00 FF FF FF 3C | got' "$T/calls.txt" \
     && grep -q '^TP 04 9B 17 F0 52 00 69 00 6E 00 67 00 73 00 74 00 72 00 61 00 DF 00 65 00 00 00 | got' "$T/calls.txt" \
-    && ok "hub toggle ON -> right 350 m (0x115), bar 88 % (0x123), street 'Ringstraße' (TP 0x49B) reach micommanager byte-exact as CANService" || ko "follow on $(cat "$T/calls.txt")"
+    && ok "hub toggle ON -> right 350 m (0x115, AppNavi layout: bar level 6 in byte 7), bar level 6/9 (0x123), street 'Ringstraße' (TP 0x49B) reach micommanager byte-exact as CANService" || ko "follow on $(cat "$T/calls.txt")"
   "$T/x/CANService" --log "$T/tx.log" cluster-clear > "$T/o7" 2>&1; r7=$?
   [ $r7 = 6 ] && ok "a CAN TX page test while guidance is shown -> BUSY (rc 6), never interleaved" || ko "busy r7=$r7 $(cat "$T/o7")"
-  [ -z "$(grep -v '^01 15 \|^01 23 \|^01 E7 \|^TP 04 9B ' "$T/calls.txt")" ] && ok "follower traffic = 0x115/0x123/0x1E7/TP 0x49B only ($(grep -c . "$T/calls.txt") calls)" || ko "foreign: $(grep -v '^01 15 \|^01 23 \|^TP 04 9B ' "$T/calls.txt")"
-  echo '{"active":0}' > "$T/ov"; sleep 3
-  tail -5 "$T/calls.txt" | grep -c '^01 15 08 08 00 00 00 00 00 00 F0' | grep -q 2 && tail -2 "$T/calls.txt" | grep -q '^01 E7 08 FF FF FF 00 FF FF FF 00' && tail -1 "$T/calls.txt" | grep -q '^TP 04 9B 04 F4 00 00 00' \
-    && ok "phone ends guidance -> 2x 0x115 CLEAR + bar 0, then the destination cleared like AppNavi (0x1E7 invalid + empty name), then idle" || ko "clear on stop $(tail -6 "$T/calls.txt")"
+  [ -z "$(grep -v '^01 15 \|^01 23 \|^01 E7 \|^05 07 \|^03 CA \|^TP 04 9B ' "$T/calls.txt")" ] && ok "follower traffic = 0x115/0x123/0x1E7/0x507/0x3CA/TP 0x49B only ($(grep -c . "$T/calls.txt") calls)" || ko "foreign: $(grep -v '^01 15 \|^01 23 \|^01 E7 \|^05 07 \|^03 CA \|^TP 04 9B ' "$T/calls.txt")"
+  wc -l < "$T/calls.txt" > "$T/n0"; echo '{"active":0}' > "$T/ov"; sleep 3
+  # the AppNavi route-end order: 0x115 type 09, destination cleared (0x1E7 invalid + empty name), 0x507/0x3CA, names, then 0x115 08 + bar 0
+  E=$(tail -n +$(( $(cat "$T/n0") + 1 )) "$T/calls.txt" | grep -v '^TP 04 9B [0-9A-F][0-9A-F] F0 [^0]' | cut -d'|' -f1 | sed 's/ *$//' | tr '\n' ';')
+  [ "$E" = "01 15 08 09 FF FF 00 FF FF FF FF;01 E7 08 FF FF FF 00 FF FF FF 00;TP 04 9B 04 F4 00 00 00;05 07 08 FF FF FF FF FF FF FF FF;03 CA 08 FF FF FF FF FF FF FF FF;TP 04 9B 03 F2 00 00;TP 04 9B 03 F0 00 00;01 15 08 08 00 00 00 00 00 00 F0;01 23 08 FF FF FF 00 FF FF FF 00;" ] \
+    && ok "phone ends guidance -> 0x115 route end (09, then 08) + bar 0, the destination cleared like AppNavi (0x1E7 invalid + empty name, 0x507/0x3CA, names), then idle" || ko "clear on stop $E"
   "$T/x/CANService" --log "$T/tx.log" nav-clear > "$T/o8" 2>&1; r8=$?
   [ $r8 = 0 ] && ok "idle follower holds no lock: the CAN TX page works again (rc 0)" || ko "idle lock r8=$r8 $(cat "$T/o8")"
   echo '{}' > "$T/ov"; sleep 2; : > "$T/calls.txt"
@@ -143,15 +154,29 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   [ ! -e /tmp/.ndg_cantx.follow.pid ] && [ ! -d /proc/$FPID ] && [ "$(grep -c '^01 15 08 08 00 00 00 00 00 00 F0' "$T/calls.txt")" -ge 2 ] && ok "57 STOP ALL stops the follower: it clears (SIGTERM path) and exits" || ko "57 follower $(cat "$T/p57b") $(cat "$T/calls.txt")"
   sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/p58" 2>&1; sleep 2; : > "$T/calls.txt"
   sh "$U/modules/aa-cluster-tbt/follow.sh" stop > "$T/p58s" 2>&1; sleep 0.3
-  [ ! -e /tmp/.ndg_cantx.follow.pid ] && [ "$(grep -c '^01 15 08 08 00 00 00 00 00 00 F0' "$T/calls.txt")" = 2 ] && ok "58 stop (what 81 / the toggle use) -> CLEAR x2, follower gone" || ko "58 stop $(cat "$T/p58s") $(cat "$T/calls.txt")"
-  grep -q 'SENT id=0x115 \[0D 00 00 0C 01 5E 00 00\] nav-follow right 350 m, shows 350 m ([^)]*; near; AA type 8) -> D-Bus method_return (acceptance: see DLT MMUS) | follow: setting AA_CLUSTER_TBT=1; nav record fresh; guidance ACTIVE; car Inster (AX, 2D)' "$(cat /tmp/.ndg_cantx.logpath)" \
-    && ok "every follower frame is in the USB CANTX log with its interlock: $(grep -m1 'SENT id=0x115 \[0D' "$(cat /tmp/.ndg_cantx.logpath)" | cut -c1-120)…" || ko "follow log $(grep nav-follow "$(cat /tmp/.ndg_cantx.logpath)" | head -3)"
+  [ ! -e /tmp/.ndg_cantx.follow.pid ] && grep -q '^01 15 08 09 FF FF 00 FF FF FF FF' "$T/calls.txt" && [ "$(grep -c '^01 15 08 08 00 00 00 00 00 00 F0' "$T/calls.txt")" = 1 ] && tail -1 "$T/calls.txt" | grep -q '^01 23 08 FF FF FF 00 FF FF FF 00' && ok "58 stop (what 81 / the toggle use) -> route end 09 + 08 CLEAR + bar 0, follower gone" || ko "58 stop $(cat "$T/p58s") $(cat "$T/calls.txt")"
+  grep -q 'SENT id=0x115 \[0D 00 00 0C 01 5E 00 60\] nav-follow right 350 m, shows 350 m ([^)]*; near, bar 6/9; AA type 8) -> D-Bus method_return (acceptance: see DLT MMUS) | follow: setting AA_CLUSTER_TBT=1; nav record fresh; guidance ACTIVE; car Inster (AX, 2D)' "$(cat /tmp/.ndg_cantx.logpath)" \
+    && ok "every follower frame is in the USB CANTX log with its interlock: $(grep -m1 'SENT id=0x115 \[0D' "$(cat /tmp/.ndg_cantx.logpath)" | cut -c1-120)…" || ko "follow log $(grep -m1 "SENT id=0x115 .0D" "$(cat /tmp/.ndg_cantx.logpath)")"
+  # ---- the follower's supervisor: killed or stuck -> started again, with the reason in the log; a stop stays a stop
+  FL0=$(cat /tmp/.ndg_cantx.logpath)
+  NDG_FOLLOW_STALE_S=4 sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/s58" 2>&1; sleep 2; F1=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  kill -9 "$F1" 2>/dev/null; sleep 5; F2=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  [ -n "$F1" ] && [ -n "$F2" ] && [ "$F2" != "$F1" ] && [ -d "/proc/$F2" ] && grep -q "follower pid $F1 ended unasked (killed by signal 9) - starting it again (1/6)" "$FL0" \
+    && ok "follower killed (SIGKILL) -> its supervisor starts it again and logs why" || ko "supervisor kill F1=$F1 F2=$F2 $(tail -3 "$FL0")"
+  sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/s58b" 2>&1
+  [ "$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)" = "$F2" ] && grep -q 'already running' "$T/s58b" && ok "start while it runs: still one follower" || ko "second start $(cat "$T/s58b")"
+  kill -STOP "$F2" 2>/dev/null; sleep 13; F3=$(cat /tmp/.ndg_cantx.follow.pid 2>/dev/null)
+  [ -n "$F3" ] && [ "$F3" != "$F2" ] && [ -d "/proc/$F3" ] && [ ! -d "/proc/$F2" ] && grep -q "follower pid $F2 gave no sign of life for [0-9]* s (state T " "$FL0" \
+    && ok "follower stuck (no heartbeat) -> stopped and started again, its state logged" || ko "supervisor stuck F2=$F2 F3=$F3 $(tail -3 "$FL0")"
+  sh "$U/modules/aa-cluster-tbt/follow.sh" stop > /dev/null 2>&1; sleep 3
+  nf=0; for p in /proc/[0-9]*; do case "$({ tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null)" in *CANService*nav-follow*) nf=$((nf+1));; esac; done
+  [ "$nf" = 0 ] && [ ! -e /tmp/.ndg_cantx.follow.pid ] && [ ! -e /tmp/.ndg_cantx.follow.sup ] && ok "stop: the follower stays stopped (no restart, supervisor gone)" || ko "stop left nf=$nf $(ls /tmp/.ndg_cantx.follow.* 2>/dev/null)"
   # ---- turn-by-turn + Maps preconditioning + the MANUAL timer at the same time (the maintainer: both channels run
   #      together; manual overrides Maps; when manual ends, Maps takes preconditioning back without a cancel)
   cp "$HERE"/../precond/*.sh "$U/modules/precond/"; mkdir -p "$T/pcstg"; export NDG_PC_STAGE_TEST=$T/pcstg
   PCAN='^02 27 08 FF 00 00 00 00 00 00 00'        # the vendor cancel (0x227 status 0 / connector 0)
-  echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz"}' > "$T/ov"
-  printf 'AA_CLUSTER_TBT=1\nAA_PRECOND=2\nPRECOND_MIN=1\nPRECOND_KM=5\nPRECOND_CONN=3\n' > /tmp/.ndg_settings.conf
+  echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","dests":"IONITY Testplatz","ndest":1,"dchg":"180/30000/-1"}' > "$T/ov"
+  printf 'AA_CLUSTER_TBT=1\nAA_PRECOND=1\nPRECOND_MIN=1\nPRECOND_KM=5\nPRECOND_CONN=3\n' > /tmp/.ndg_settings.conf
   : > "$T/calls.txt"; sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/q58" 2>&1; sleep 3; FL=$(cat /tmp/.ndg_cantx.logpath)
   grep -q '^01 15 ' "$T/calls.txt" && grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q '^05 58 ' "$T/calls.txt" \
     && ok "follower: cluster guidance (0x115) AND Maps preconditioning (0x227 ultra + 0x558) from one process" || ko "relay+nav $(cat "$T/calls.txt")"
@@ -159,7 +184,7 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   grep -q 'on: 5 km / 1 min' /tmp/.ndg_ptimer_status && grep -q 'manual preconditioning timer is running - it overrides Maps; relay paused (no cancel' "$FL" \
     && grep -q 'precond-timer 0x227 status 2 conn 3' "$PL" && ! grep -q "$PCAN" "$T/calls.txt" \
     && ok "manual START while Maps relays: NOT busy, relay stands down without a cancel, the timer's own 0x227 goes out" || ko "manual start $(cat /tmp/.ndg_ptimer_status) $(cat "$T/q45") $(grep -c . "$T/calls.txt")"
-  n1=$(grep -c '^01 15 ' "$T/calls.txt"); echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","distance_m":150}' > "$T/ov"; sleep 1.5
+  n1=$(grep -c '^01 15 ' "$T/calls.txt"); echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","dests":"IONITY Testplatz","ndest":1,"dchg":"180/30000/-1","distance_m":150}' > "$T/ov"; sleep 1.5
   [ "$(grep -c '^01 15 ' "$T/calls.txt")" -gt "$n1" ] && ok "turn-by-turn keeps updating the cluster while the manual timer runs" || ko "nav during timer $(cat "$T/calls.txt")"
   sleep 4; grep -q 'precond-relay 0x558' "$FL" && [ -z "$(sed -n '/manual preconditioning timer is running/,$p' "$FL" | grep 'SENT id=0x558.*precond-relay')" ] \
     && ok "while manual runs, every 0x558 is the timer's (no relay 0x558: one precond sender at a time)" || ko "relay 0x558 during timer"
@@ -167,13 +192,13 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   grep -q 'handed back to the Maps relay' "$PL" && grep -q 'HANDOFF from the manual timer' "$FL" && ! grep -q "$PCAN" "$T/calls.txt" \
     && grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q 'Maps preconditioning (Android Auto) carries on' /tmp/.ndg_ptimer_status \
     && ok "manual STOP while Maps wants it: no cancel, Maps sends its own 0x227 + 0x558 at once ('$(cut -d' ' -f2- /tmp/.ndg_ptimer_status)')" || ko "handback $(cat "$T/q46") $(cat "$T/calls.txt") $(tail -5 "$PL")"
-  : > "$T/calls.txt"; sed -i 's/^AA_PRECOND=2/AA_PRECOND=0/' /tmp/.ndg_settings.conf; sleep 1.5
+  : > "$T/calls.txt"; sed -i 's/^AA_PRECOND=1/AA_PRECOND=0/' /tmp/.ndg_settings.conf; sleep 1.5
   grep -q "$PCAN" "$T/calls.txt" && ok "Maps switched off after the handback -> the relay owes and sends the vendor cancel" || ko "relay cancel after handback $(cat "$T/calls.txt")"
   : > "$T/calls.txt"; sh "$U/modules/precond/start.sh" > "$T/q45b" 2>&1; sleep 2; sh "$U/modules/precond/stop.sh" > "$T/q46b" 2>&1; sleep 0.5
   grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q "$PCAN" "$T/calls.txt" && grep -q 'off: stopped$' /tmp/.ndg_ptimer_status \
     && ok "manual START/STOP with Maps preconditioning off: the timer sends the vendor cancel itself" || ko "manual alone $(cat "$T/calls.txt") $(cat /tmp/.ndg_ptimer_status)"
   # unplug: payload.sh SIGTERMs every CANService at once -> no handoff to a dying follower; the cancel goes out
-  sed -i 's/^AA_PRECOND=0/AA_PRECOND=2/' /tmp/.ndg_settings.conf; sleep 1.5; sh "$U/modules/precond/start.sh" > /dev/null 2>&1; sleep 2
+  sed -i 's/^AA_PRECOND=0/AA_PRECOND=1/' /tmp/.ndg_settings.conf; sleep 1.5; sh "$U/modules/precond/start.sh" > /dev/null 2>&1; sleep 2
   hb0=$(grep -c HANDOFF "$FL"); : > "$T/calls.txt"; for p in /proc/[0-9]*; do case "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" in *CANService*precond-timer*|*CANService*nav-follow*) kill -TERM "${p#/proc/}";; esac; done; sleep 4
   [ "$(grep -c "$PCAN" "$T/calls.txt")" -ge 1 ] && [ -z "$(sed -n "/$PCAN/,\$p" "$T/calls.txt" | grep '^02 27 08 FF 00 00 02')" ] && [ "$(grep -c HANDOFF "$FL")" = "$hb0" ] \
     && ok "unplug (SIGTERM to both at once): the vendor cancel goes out, nothing re-arms afterwards" || ko "unplug $(cat "$T/calls.txt") $(tail -6 "$PL")"

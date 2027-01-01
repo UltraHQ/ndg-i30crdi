@@ -28,7 +28,8 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 # <<< mod:aa-cluster-tbt
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
-OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_OIL=$(get CLUSTER_OIL)
+OLD_DBG=$(get DEBUG_TOOLS)
+OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_NAVMODE=$(get AA_NAV_MODE); OLD_OIL=$(get CLUSTER_OIL)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
@@ -44,6 +45,14 @@ OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_R
   # RAM first: the hub re-reads it every 2 s, so a toggle shows / takes effect now, not after the stick write
   mv -f "$RAMC.tmp" "$RAMC"
   cp "$RAMC.stick" "$CONF" 2>>"$L" && sync; echo "saved:" >>"$L"; cat "$RAMC.stick" >>"$L"; rm -f "$RAMC.stick"; }
+# Developer tools switched OFF: stop what they started in this plug (their switches are hidden now, so nothing else would).
+# Only stop flags (each recorder closes its file itself, within a second or so); SSH is left alone (it may be the
+# session that is changing this). A recording paused here starts again only if Developer tools is on at the next plug.
+if [ "$OLD_DBG" = 1 ] && [ "$(get DEBUG_TOOLS)" != 1 ]; then
+  [ -f /tmp/.ndg_canrec ] && [ ! -f /tmp/.ndg_canrec.pause ] && : > /tmp/.ndg_canrec.pause && echo "developer tools off: CAN recording paused" >>"$L"
+  for _rp in screen:/tmp/.ndg_screen wrec:/tmp/.ndg_wrec; do _rf=${_rp#*:}; _p=$(cat "$_rf.pid" 2>/dev/null)
+    [ -n "$_p" ] && [ -d "/proc/$_p" ] && : > "${_rf}_stop" && echo "developer tools off: screen recording (${_rp%%:*}) stopping" >>"$L"; done
+fi
 # TRY_UNTESTED may have changed: recompute this car's support tiers (RUN_* / EV_MODEL_OK in ndg_car.conf, the hub's json)
 [ -f "$NDG_MODS/core/_support.sh" ] && sh "$NDG_MODS/core/_support.sh" >>"$L" 2>&1
 DPI=$(get AA_DPI)
@@ -53,12 +62,21 @@ DPI=$(get AA_DPI)
 NEWAA=0; { [ -n "$OLD_DPI" ] && [ "$DPI" != "$OLD_DPI" ]; } && NEWAA=1
 EV=$(get AA_EV_MODEL); { [ "$EV" = 1 ] && [ "$OLD_EV" != 1 ] && aa_ev_ok; } && NEWAA=1
 TBT=$(get AA_CLUSTER_TBT); PC=$(get AA_PRECOND); [ -n "$PCS_REAL" ] && PC=$PCS_REAL
-want(){ [ "$1" = 1 ] || [ "$2" = 1 ] || [ "$2" = 2 ]; }
-W_OLD=0; want "$OLD_TBT" "$OLD_PC" && W_OLD=1; W_NEW=0; want "$TBT" "$PC" && W_NEW=1
+# the receiver is wanted when cluster TBT or preconditioning is on, OR the AA connection version is 1.6 / latest (mode >= 1):
+# a non-stock version is what the receiver patches, so it must be armed to apply it (and to log+discard unknown messages).
+want(){ [ "$1" = 1 ] || [ "$2" = 1 ] || [ "$2" = 2 ] || [ "$3" = 1 ] || [ "$3" = 2 ]; }
+W_OLD=0; want "$OLD_TBT" "$OLD_PC" "$OLD_NAVMODE" && W_OLD=1; W_NEW=0; want "$TBT" "$PC" "$(get AA_NAV_MODE)" && W_NEW=1
 [ "$W_NEW" = 1 ] && [ "$W_OLD" = 0 ] && NEWAA=1
 RC=0
 if [ "$NEWAA" = 1 ] && [ "$(get AA_AUTO_RECONNECT)" != 0 ] && aa_session_active; then
-  RC=1; echo "phone connected ($AA_SESSION) and a new Android Auto feature/size was switched on -> restarting the projection app so it applies now (AA_AUTO_RECONNECT=1)" >>"$L"; fi
+  # a phone on the USB cable (or a wireless adapter in the USB port): no restart. On an EV6 the restarted app never took
+  # the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s each),
+  # which held up every other screen change until a reset (konwin, #8). The change applies at the next plug-in of the cable.
+  if [ "$AA_SESSION" = wired ]; then
+    echo "phone connected (wired) and a new Android Auto feature/size was switched on: the projection app is NOT restarted for a USB phone -> unplug and replug the cable / adapter once to apply it" >>"$L"
+  else
+    RC=1; echo "phone connected ($AA_SESSION) and a new Android Auto feature/size was switched on -> restarting the projection app so it applies now (AA_AUTO_RECONNECT=1)" >>"$L"
+  fi; fi
 case "$DPI" in ''|*[!0-9]*) DPI=0;; esac
 if [ "$DPI" -ge 100 ] && [ "$DPI" -le 400 ]; then echo "$DPI" > /tmp/.ndg_aa_dpi   # 240 = factory (sent live so a reconnect reverts)
   P=$(pidof AppProjection 2>/dev/null | cut -d' ' -f1)
@@ -115,13 +133,16 @@ if [ "$OIL" != "$OLD_OIL" ] && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ]; then
     echo "cluster oil: CLUSTER_OIL=0 (follower re-reads within 0.5 s)" >>"$L"
   fi
 fi
-# AA_NAV_RICH (developer experiment: ask the phone for AA 1.7): straight to an armed receiver over its command pipe; it is
-# negotiated when the phone connects, so it applies from the next phone connection
-if [ "$(get AA_NAV_RICH)" != "$OLD_RICH" ] && [ -p /tmp/aa_nav.cmd ]; then
-  _r=off; [ "$(get AA_NAV_RICH)" = 1 ] && _r=on
-  ( printf 'rich %s\n' "$_r" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _rp=$!   # no reader -> killed after 5 s
-  ( sleep 5; kill "$_rp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
-  echo "AA 1.7 experiment: rich $_r handed to the receiver (applies from the next phone connection)" >>"$L"
+# AA_NAV_MODE (stock 1.5 / 1.6 / latest 6.2): hand the receiver the aap16 + latest state over its command pipe. The version
+# is negotiated when the phone connects, so it applies from the next phone connection. 0: aap16 off. 1: aap16 on + latest
+# off. 2: aap16 on + latest on. (The receiver binary still speaks the aap16/latest commands; AA_NAV_MODE is the UI over them.)
+if [ "$(get AA_NAV_MODE)" != "$OLD_NAVMODE" ] && [ -p /tmp/aa_nav.cmd ]; then
+  case "$(get AA_NAV_MODE)" in 0) _cmd='aap16 off';; 1) _cmd='aap16 on
+latest off';; *) _cmd='aap16 on
+latest on';; esac
+  ( printf '%s\n' "$_cmd" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _np=$!   # no reader -> killed after 5 s
+  ( sleep 5; kill "$_np" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
+  echo "AA connection: mode $(get AA_NAV_MODE) handed to the receiver (applies from the next phone connection)" >>"$L"
 fi
 [ $RC = 1 ] && { ( unset NDG_NO_SBUS; sh "$NDG_MODS/android-auto/restart-projection.sh" ) >/dev/null 2>&1 </dev/null & echo "restart projection started: it re-arms every enabled feature" >>"$L"; }
 # CarPlay -> cluster (CP_CLUSTER_TBT, UNTESTED feature, needs TRY_UNTESTED=1 too): while the CarPlay worker runs, make sure
@@ -157,4 +178,4 @@ if [ -f "$NDG_MODS/core/oil-notify.sh" ]; then
   if [ "$(get OIL_WARM_NOTIFY)" = 0 ]; then L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/oil-notify.sh" off; else L="$L" NDG_CODE="$NDG_CODE" USB_ROOT="$USB_ROOT" sh "$NDG_MODS/core/oil-notify.sh" on; fi
 fi
 # Profile (PROFILE_*): saved only; applied on command (Profile page › Apply now = tap profile.apply), never on a change here.
-sync; exit 0
+ndg_sync_bg; exit 0   # the settings file itself was synced when saved (above)

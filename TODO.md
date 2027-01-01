@@ -1,5 +1,10 @@
 # NDG: open engineering (reverse engineering needed)
 
+## Wireless projection AP country
+
+The AP country override is documented and host-tested. Confirm on more non-Portugal vehicles whether selecting the
+operating country improves reconnect stability, and verify the setting across a full reboot and a longer drive.
+
 ## Profile: Driver Attention Warning (DAW) and Speed-limit warning
 
 The Profile page (module `profile`, untested; applied on command only) can save Leave / Off / On for both, but:
@@ -81,19 +86,44 @@ frames altogether (AA_NAVI_MUTE=1). `AA_TBT_NATIVE_LANES=1` restores the old yie
 
 aa_nav.so, ndg_aa_native.so, ndg_vbtd_bridge.so are now built from recovered source (on the stick from 20261217-1546). The
 previous prebuilt copies are in tooling/private/prebuilt/retired/next-e5db889/ if wireless AA or cluster TBT regress.
-test_canrx.sh / test_cantx.sh: ~20 / ~53 cases need the CAN captures lost in the wipe (or still expect main's
-behaviour); re-record a capture (parked + a short drive) and rebase the tests.
+test_canrx.sh now SKIPs the cases that need the captures lost in the wipe (19 synthetic checks pass); test_cantx.sh still
+has 25 failing cases (lost captures, or still expecting main's behaviour). Re-record a capture (parked + AC charge + a short
+drive) into a private test-captures folder and rebase both.
 
 ## E-GMP fast data
 
-N Sound / Speed page on 3D-High cars run on the slow, on-change data (cluster speed 0x1AB, drive power): the Inster's
-10 Hz can1 mirror (speed 0x4F1, pack 0x595, motor 0x524) has not been found on E-GMP. Ask an IONIQ 5/6 / EV6 owner for a
-parked + short-drive CAN recording (both buses) and look for 10-50 Hz frames carrying speed, torque / power and pedal.
+E-GMP head units see can0 only (cheesedasher's 240710 Ioniq 5: can1/can2 silent), all of it on change. 0x0A2 (four wheel
+speeds, ~20 Hz while moving) now feeds the Speed page / N Sound and the 3D-High parked check. Still missing: a brake bit
+(none in his 2026-12-19 drive; 0x465 / 0x382 never changed) and a fast torque / pedal frame.
+
+## Android Auto helper on firmware 240710 (per-firmware tables)
+
+ndg_aa_native.c has a 240710 entry in APPFW[] (cheesedasher's byte report of 2026-12-20, plus our own fixes: the route
+slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wildcarded). Passes on 260128 in the emulator;
+**not yet run on 240710**. From his first log on it, pin into the table: the derived CAAPCtrl vtable (logged
+"derived"), the head-unit vtable (logged "from the symbol"), and which landmark group, if any, fails. Still wanted from him:
+- AppProjection's build-id (`readelf -n`), so the table can be keyed by it.
+- vbtd-51 on 240710: no offsets needed (bridge resolves by symbol since d700140) and an unlisted vbtd-51 is now tried
+  with TRY_UNTESTED=1. Its hash (1ce5bcb4..) joins EXP_VBT / PROJ_VBT_HASHES / bridge-ensure.sh once his vbtd.log shows
+  "landmarks VALIDATED" and a phone links (the slot / event layout is not checked at run time).
+- navi_mute on 240710: the plain-overload hook and a landmark-keyed entry (sites 0x2431022 / 0x2ad20f8, PLT / GOT and
+  the senders derived at run time) are in; host test test/navi_mute_landmark_test.sh. From his first log: the
+  "landmark-keyed" line (derived PLT / GOT should be 0x10c3800 / 0x6352240 if his file offsets equal the addresses) and
+  the AppNavi build-id (`readelf -n`, a0b7a1dc..), so the entry can be keyed by it like 260319 / 260127.
+
+## Preconditioning on E-GMP
+
+- precond-timer (the manual button) now re-sends its 0x227 / 0x0C7 when another app's route state contradicts it, like the
+  Maps relay (ultragain #4). Host-tested only: wants an EV6 / Ioniq 5 run with a factory-navigation route started mid-countdown.
+- 3D-High preconditioning runs with TRY_UNTESTED=1 alone (EV6-confirmed frames); confirm on an Ioniq 5 (cheesedasher).
+- CarPlay: write the 0xF0 channel-open record in ndg_vbtd_bridge.c's poll_thread (mtp-24's suggestion) and drop
+  cp-marker.sh's FIFO write; about 2 of 3 cold starts still stall after the iAP2 negotiation on his Sportage.
 
 ## Contributors' work not yet ported
 
 - Issue #3 (Ioniq 5 AU, 240710): EV model end-to-end confirmed; 240710 already a "try" tier in _support.sh.
-- cheesedasher 6436c98: 240710 provisional can-rx overrides.
+- cheesedasher's fork (a199166): 0x0A2 is ported (as wheel speeds + fast speed); his 0x465 brake candidate is not (it never
+  changed on his drive).
 - On the car: ndg_inject now falls back to a worker thread parked in poll/epoll/select/nanosleep (>= 256 KiB stack)
   when the main thread is busy (ultragain #4, vbtd-51 in futex). Host-tested only; watch S7 in session.log. The futex
   fallback from #4 was not taken (the heap lock is a futex: deadlock risk). startup-confirm under usb2root: documented
@@ -102,3 +132,59 @@ parked + short-drive CAN recording (both buses) and look for 10-50 Hz frames car
 - Oldcustard / gschuurman resident (persistent) install: opt-in, untested-flagged; combine gschuurman's installer UI with
   Oldcustard's guards (fw pin, crash-loop, disabled file, stick wins); never CAN TX without a stick.
 - addioCable 32c17d7 / f311a26: CarPlay phone switcher QML, wired-or-wireless popup text (need an app reload on-car).
+
+## Open from the 2026-12-24 issue pass
+
+- Wired Android Auto after a projection restart (konwin #8, EV6 + USB wireless adapter): the restarted AppProjection never
+  switched the phone to accessory mode again and ApplicationManager looped on show-timeouts. settings-apply.sh no longer
+  restarts for a wired session; Tools > Restart projection still does. To find out: does a plain cable behave the same,
+  does an ignition cycle clear it, and would re-authorising the USB device (sysfs `authorized` 0 -> 1) make the phone
+  reconnect once the helpers are armed (that would also apply settings at boot when the adapter is plugged in first).
+- Hotspot country (PR #17): in the 4359 CLM blob PT and AU allow the same channels, widths and powers; they differ in one
+  flag (0x20, set for PT / DE, clear for AU / GB / ES; probably the EU energy-detect rule, unconfirmed). Stock connmand
+  sets DE on EU / Turkey cars, MX on Russia / Mexico, else leaves the nvram default (GB/0). So default PT on a non-EU car
+  is not what stock does: pick the country from the car's region (/tmp/GENERAL_REGION/*, /tmp/country_code_*,
+  /sys/module/micom/parameters/country; check on a car first). Our "ap: radio:" log line gets nothing from `iw` on the
+  car: use `wl chanspec` / `wl curpower`.
+- Non-electric cars (#18): the hub hides the battery pages from MICOM's ECO type; the i30 N's value is not known yet
+  (wants his session.log "car:" line). ADAS lane-keeping state and engine rpm / torque need a CAN recording from that car.
+- Kona (#11): the Charging curve page said "no charge seen since plug-in" during a DC session; wants his canrx.log /
+  a recording of a charge.
+
+
+## From addioCable v1.2.x (2026-12-24 comparison)
+
+Ported, untested, behind "Untested features": the ping clock / 15 s ping timeout / 120 s receive timeout (`AA_LINK_FIX`,
+ndg_aa_native), the hotspot radio settings (projection-ap.sh `radio_pre`) and the Bluetooth auto-connect pause
+(wireless.sh `bt_page`). On the emulator (260128) the helper found and armed all five slots (ping x3, receive timeout, audio window); nothing has run with a phone.
+- Car test: one wireless drive with Untested features on. Look for "link fix:" in native.log, "ap: radio (untested
+  settings)" and "Bluetooth auto-connect paused" in the module log; check the home-Wi-Fi client still scans after Stop and
+  the phone's Bluetooth reconnects after a walk-away. Is `setAutoConnectableAttribute` kept across a reboot? (Looks like
+  run-time state in vbtd, not proven.)
+- Not ported yet: closing a dead :5288 session at once when the phone leaves the hotspot (TCP_INFO + no stations);
+  waiting for AP + IP + DHCP before inviting the phone (compare with S5-S8 first).
+- EV model live values ported 12-24 (`AA_EV_LIVE`, with Untested features), host-tested only. Open: no SoH signal known
+  for the Inster; on 2D the aux values have no age limit (do 0x56A / 0x5F5 repeat?); the 72.6 road load was fitted
+  upstream together with a drivetrain-loss table we do not send; its motor 160 kW / OBC 10.9 kW figures need checking;
+  the aux-by-temperature table is upstream's single table, not per car.
+- CarPlay ports done 12-24 (audio upmix / resampler, theme, teardown, turn order, units), none run on a car. Open:
+  - iap2bt `ev.rs` hard-codes the IONIQ 5 77.4 kWh pack and plugs: wrong for the Inster and every other car. Take the
+    capacity / connectors from ev-model's `cars.json` profile.
+  - Small-distance rounding in steps of 10 and near-turn yards on 3D-High (addioCable fd944f9) belong in `ndg_cantx.c`
+    (`imp_disp`, `list_dist`, the near 0x4CC frame's unit byte). Shared with Android Auto's validated path: car test first.
+  - cpaac's `snd_pcm_delay` smoothing applies to every handle in AppProjection, Android Auto's too if it calls it.
+  - The upmix reads the playback device at AudioStreamContext +0x80 (guarded by a vtable check); the pooled 48 kHz
+    devices being 2-channel is addioCable's claim, not checked here.
+
+## Apple Maps EV data from cars.json (untested)
+
+The CarPlay bridge now takes the car from `ev-model/cars.json` (`CP_EV`, with Untested features). To check on a car:
+the bridge log's "ev: car … battery … plugs …" line, that Apple Maps offers charging stops with a sensible arrival
+charge, and that the charge level follows the car. Open points: the consumption model is the IONIQ 5 table scaled by
+`wh_per_km` (only the Inster has one; the 10 values' speed axis is not known, so a car's own road load cannot be used
+yet); cars without a curve keep the IONIQ 5 charging powers; plugs are always CCS2 + Type 2.
+
+## Stick check
+
+`ndg-files.lst` is an existence / non-empty check only (no sizes or hashes: reading every file from the stick at each
+plug costs boot time). A file cut short but not empty is not caught. Consider a size check for the scripts alone.

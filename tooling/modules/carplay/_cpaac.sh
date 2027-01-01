@@ -4,9 +4,15 @@
 # by one AppProjection restart (worker.sh). Needs $L (log) and $BIN (the build's binaries).
 FW=/app/lib/libCarPlayAppFramework.so
 CPFW=/run/.ndg_cp_fw                                  # the shim's DT_NEEDED is $CPFW/libCarPlayAppFramework.real.so
-CPAAC_FW_SHA=e3603e6b0744cf07724cc5cc79ea01ea3d9207d7eaf37c544c7ce26536ecd7a2   # the only framework the shim knows
+CPAAC_FW_SHA="e3603e6b0744cf07724cc5cc79ea01ea3d9207d7eaf37c544c7ce26536ecd7a2 a19b62aea8cb6ca08a4dfd344856676e04910028713391492e4b5d0c3e4e513f"   # frameworks the shim knows: 260128, 260319
 CPAACLOG=/run/iap2bt/cpaac.log
+cpaac_fw_known(){ case " $CPAAC_FW_SHA " in *" ${1:-none} "*) return 0;; esac; return 1; }   # $1 = sha256 of a framework
 ap_pid(){ pidof AppProjection 2>/dev/null | cut -d' ' -f1; }
+restart_ap(){   # kill AppProjection, the launcher relaunches it; prints the new pid (empty if none in 30 s)
+  _old=$(pidof AppProjection 2>/dev/null); for _q in $_old; do kill "$_q" 2>/dev/null; done
+  _i=0; while [ $_i -lt 60 ]; do
+    for _q in $(pidof AppProjection 2>/dev/null); do case " $_old " in *" $_q "*) ;; *) echo "$_q"; return 0;; esac; done
+    sleep 0.5; _i=$((_i+1)); done; return 1; }
 fw_bound(){ grep -q " $FW " /proc/mounts 2>/dev/null; }
 unbind_fw(){ _n=0; while umount -l "$FW" 2>/dev/null; do _n=$((_n+1)); [ "$_n" -ge 8 ] && break; done; [ "$_n" -gt 0 ] && echo "audio shim: unbound $_n framework mount(s)" >>"$L"; return 0; }
 shim_in_ap(){ _p=$(ap_pid); [ -n "$_p" ] && grep -q "/run/.ndg_cp_fw/libCarPlayAppFramework.real.so" "/proc/$_p/maps" 2>/dev/null; }
@@ -32,11 +38,49 @@ cp_stage_bind(){
   unbind_fw   # $FW must be the genuine framework when it is copied (its sha is checked below)
   mkdir -p /run/.ndg_cp_fw; chmod 755 /run/.ndg_cp_fw
   _rn=/run/.ndg_cp_fw/libCarPlayAppFramework.real.so; _sn=/run/.ndg_cp_fw/libcpaac.so
-  if ! cp "$FW" "$_rn.new" || ! cp "$BIN/libcpaac.so" "$_sn.new" || [ "$(sha256sum "$_rn.new" | cut -c1-64)" != "$CPAAC_FW_SHA" ]; then
+  if ! cp "$FW" "$_rn.new" || ! cp "$BIN/libcpaac.so" "$_sn.new" || ! cpaac_fw_known "$(sha256sum "$_rn.new" | cut -c1-64)"; then
     rm -f "$_rn.new" "$_sn.new"; echo "audio shim: staging into /run/.ndg_cp_fw failed - skipped" >>"$L"; return 1; fi
   mv -f "$_rn.new" "$_rn"; mv -f "$_sn.new" "$_sn"; chmod 755 "$_rn" "$_sn"
   smk '_' /run/.ndg_cp_fw "$_rn" "$_sn"
   cp_runfiles
+  rm -f /run/iap2bt/also.done; cp_stage_preload
   mount --bind "$_sn" "$FW" 2>>"$L" || { echo "audio shim: bind FAILED - skipped" >>"$L"; return 1; }
   return 0
+}
+# Shared shim (CP_AA_PRELOAD=1, default): the AppProjection restart for the audio shim also loads the Android Auto helpers
+# that this plug's settings want, so they are in the new process from its start instead of being ptrace-injected after it.
+# libcpaac.so dlopen()s each path in $CPFW/also.list once liblinux-head-unit + libreceiver-lib are mapped (only names it
+# knows, only from $CPFW), skips one that is already mapped, then writes /run/iap2bt/also.done "<pid> <n>". The arm scripts
+# (wireless.sh S2, ev-model/arm.sh, aa-cluster-tbt/arm.sh) wait for that (_aa_pid.sh aa_shim_preload_wait), find the helper
+# loaded and only re-arm it. An empty list = nothing preloaded: the injections work as before.
+cp_runf(){ for _f in "$@"; do : >> "$_f"; chmod 666 "$_f"; smk '*' "$_f"; done; }
+cp_fifo(){ [ -p "$1" ] || { rm -f "$1"; mkfifo "$1"; }; chmod 666 "$1"; smk '*' "$1"; }
+cp_sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
+# The same gates as payload.sh's own launches: the wireless helper not on a Bluetooth-only head unit (pcb 11/12, vbtd-63),
+# the EV model only on a car payload.sh accepted (EV_MODEL_OK=1 in /tmp/.ndg_car.conf). At plug the premount runs before the
+# car is identified, so payload.sh calls cp_stage_preload again after that (only while the shim has not loaded them yet:
+# it reads the list once, when AppProjection's receiver libraries are up).
+cp_stage_preload(){
+  _al=$CPFW/also.list; rm -f "$_al.new"
+  [ "$(cp_sv CP_AA_PRELOAD)" = 0 ] && { rm -f "$_al"; echo "audio shim: CP_AA_PRELOAD=0 - Android Auto helpers are injected separately" >>"$L"; return 0; }
+  _want=""; _pc=$(cp_sv AA_PRECOND)
+  _pcb=$(tr -cd '0-9' < /sys/module/micom/parameters/pcb_version 2>/dev/null | head -c 4); _vb=$(basename "$(readlink -f /tmp/vbtd 2>/dev/null)" 2>/dev/null)
+  case "$_pcb:$_vb" in 11:*|12:*|*:vbtd-63) ;; *) [ "$(cp_sv AA_WIRELESS_AUTO)" = 1 ] && _want="$_want ndg_aa_native.so";; esac
+  [ "$(cp_sv AA_EV_MODEL)" = 1 ] && grep -qx 'EV_MODEL_OK=1' /tmp/.ndg_car.conf 2>/dev/null && _want="$_want ev_aa_model.so"
+  { [ "$(cp_sv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; } && _want="$_want aa_nav.so"
+  : > "$_al.new"; _got=""
+  # the helpers' run files, made here as the arm scripts make them (world-writable, Smack '*'): a helper loaded by the shim
+  # would otherwise create them itself with AppProjection's label, and the arm scripts (label '_') could not write them
+  for _so in $_want; do case "$_so" in
+    ndg_aa_native.so) mkdir -p /run/ndg_aa; chmod 777 /run/ndg_aa; : >> /run/ndg_aa/native.log; chmod 666 /run/ndg_aa/native.log
+      smk '*' /run/ndg_aa /run/ndg_aa/native.log;;
+    ev_aa_model.so) cp_runf /tmp/ev_aa_model.log /tmp/ev_aa_model.conf; cp_fifo /tmp/ev_aa_model.cmd;;
+    aa_nav.so) cp_runf /tmp/aa_nav.log /tmp/aa_nav.log.1 /tmp/aa_nav.conf /tmp/.ndg_aa_nav.json; cp_fifo /tmp/aa_nav.cmd;; esac; done
+  for _so in $_want; do
+    [ -f "$BIN/$_so" ] || continue
+    cp "$BIN/$_so" "$CPFW/$_so.new" && mv -f "$CPFW/$_so.new" "$CPFW/$_so" || { rm -f "$CPFW/$_so.new"; continue; }   # new inode: never rewrite a mapped .so
+    chmod 755 "$CPFW/$_so"; smk '_' "$CPFW/$_so"; echo "$CPFW/$_so" >> "$_al.new"; _got="$_got $_so"
+  done
+  chmod 644 "$_al.new"; smk '_' "$_al.new"; mv -f "$_al.new" "$_al"
+  echo "audio shim: Android Auto helpers loaded with it:${_got:- none}" >>"$L"
 }

@@ -157,10 +157,11 @@ case "$L" in /dev/*) ;; *) OUTD="$(dirname "$L")/startup"
       else strings "$f" 2>/dev/null | grep -E "$PAT" >> "$OUTD/dlt_standby.txt"; fi; done
     # AA first-use notice: which persistence file holds APP_PROJECTION_AA_INITPOPUP_SHOW and its bytes (READ-ONLY;
     # 1 = the notice shows at every connection, 0 = answered). Written by AppProjection when its button is pressed.
-    # Developer tools only: a recursive grep of /Data takes 50-100 s of disk and CPU right after boot (the AA notice
-    # probe reads AppProjection's known store files instead).
+    # Developer tools only. Only AppProjection's own store files are read (40 KB each): a recursive grep of /Data,
+    # /rw_data and /var/lib, as this was until 2026-12-27, ran for 8 minutes at 30-80 % of a core on the car, into the
+    # drive, and held back the overlay result below (short sessions ended without it). It only ever found these files.
     if grep -q '^DEBUG_TOOLS=1' /tmp/.ndg_settings.conf 2>/dev/null; then
-    for f in $(grep -rl APP_PROJECTION_AA_INITPOPUP_SHOW /Data /rw_data /var/lib 2>/dev/null | head -n 5); do
+    for f in $(grep -l APP_PROJECTION_AA_INITPOPUP_SHOW /Data/mnt-wt/AppProjection/*.itz /Data/mnt-backup/*AppProjection*.itz 2>/dev/null | head -n 8); do
       echo "== $f ($(ls -l "$f" 2>/dev/null))"; grep -a -o 'APP_PROJECTION_AA_INITPOPUP_SHOW.\{0,24\}' "$f" 2>/dev/null | od -c | head -n 4
     done > "$OUTD/aa_initpopup_store.txt" 2>&1; fi
     # did OUR overlay run? (mark atime moved = the app compiled our copy; never moved = it had compiled the factory screen first)

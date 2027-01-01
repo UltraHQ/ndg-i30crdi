@@ -15,6 +15,9 @@
 # Revert: NDG_REVERT=1 -> slot restored in place. CANService stopping, or AA_NAVI_MUTE=0, lets AppNavi's frames through
 #   within 3 s. Reboot (or an AppNavi restart) removes it.
 # Tunables: NAVI_MUTE_WAIT (s to wait for AppNavi, default 60; plug: 240)  NAVI_MUTE_WATCH (s to copy the log, default 7200)
+# AppNavi not running after NAVI_MUTE_WAIT (a late plug, or the factory navigation not started yet / closed): keep looking
+# every 10 s for up to NAVI_MUTE_WATCH s while the stick is in and load it when AppNavi appears (it can only fight our
+# cluster frames while it runs).
 . "$(dirname "$0")/../_common.sh"
 BIN="$NDG_CODE/bin"; SO=navi_mute.so
 SLOG=/tmp/navi_mute.log; FIFO=/tmp/navi_mute.cmd
@@ -24,7 +27,7 @@ loaded(){ [ -n "$1" ] && grep -q "$SO" "/proc/$1/maps" 2>/dev/null; }
 fifo_send(){ [ -p "$FIFO" ] || return 1; T 3 sh -c "echo '$1' > $FIFO"; }
 S0=0; wait_log(){ i=0; while [ $i -lt "$2" ]; do tail -n +$((S0+1)) "$SLOG" 2>/dev/null | grep -qE "$1" && return 0; sleep 1; i=$((i+1)); done; return 1; }
 cpk(){ cp "$1" "$2.new" 2>/dev/null && [ -s "$2.new" ] && mv -f "$2.new" "$2" || rm -f "$2.new" 2>/dev/null; }
-grab(){ cpk "$SLOG" "$OUT/navi_mute.log"; sync; }
+grab(){ cpk "$SLOG" "$OUT/navi_mute.log"; ndg_sync_bg; }
 P=$(pidof1 AppNavi)
 
 if [ "${NDG_REVERT:-0}" = 1 ]; then
@@ -38,7 +41,7 @@ fi
 
 sec "S0 guards"
 grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_NAVI_MUTE is not 1"; finish 2; }
-grep -qE '^(AA_CLUSTER_TBT=1|CP_CLUSTER_TBT=1|CLUSTER_OIL=[12])' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: no cluster display feature enabled"; finish 2; }
+grep -qE '^(AA_CLUSTER_TBT=1|CP_CLUSTER_TBT=1|CLUSTER_OIL=[12])' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: neither AA_CLUSTER_TBT nor CP_CLUSTER_TBT (nor CLUSTER_OIL) is enabled (nothing of ours to protect)"; finish 2; }
 # The muted frames depend on the car family, and AppNavi's build-id alone does not tell it (one firmware serves several
 # cars): optCanDB 2/3 or "...High" = 3D-High; Inster (AX) and Hyundai i30 (PD, verified 2D cluster) = 2D; else refused.
 _cdb=$(sed -n 's/^OPTCANDB=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
@@ -48,12 +51,21 @@ case "$_cdb" in 2|3|*High*|*high*) FAM=3DH;; *) { [ "$_ins" = 1 ] || [ "$_car" =
 [ -n "$FAM" ] || { mark "REFUSED: unsupported car family (optCanDB=${_cdb:-unknown}, INSTER=${_ins:-?}, CARTYPE=${_car:-?})"; finish 2; }
 echo "  car family $FAM (optCanDB=${_cdb:-?}, INSTER=${_ins:-?}, CARTYPE=${_car:-?})" >>"$L"
 for f in ndg_inject "$SO"; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
-W=${NAVI_MUTE_WAIT:-60}; i=0
+W=${NAVI_MUTE_WAIT:-60}; WATCH=${NAVI_MUTE_WATCH:-7200}; i=0
 while [ -z "$P" ] && [ $i -lt "$W" ]; do sleep 1; i=$((i+1)); P=$(pidof1 AppNavi); done
-[ -n "$P" ] || { mark "REFUSED: AppNavi not running (waited ${W}s)"; finish 3; }
-# a freshly started AppNavi: wait until the same pid has lived 10 s (it restarts during boot on some starts)
-sleep 10; [ "$(pidof1 AppNavi)" = "$P" ] || { P=$(pidof1 AppNavi); sleep 10; }
-[ -n "$P" ] && [ "$(pidof1 AppNavi)" = "$P" ] || { mark "REFUSED: AppNavi keeps restarting"; finish 3; }
+if [ -z "$P" ]; then
+  mark "AppNavi not running after ${W}s - watching for it for up to ${WATCH}s (loads when it starts)"; ndg_sync_bg
+  s=0; while [ -z "$P" ] && [ $s -lt "$WATCH" ] && ndg_stick_in && grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null; do
+    sleep "${NAVI_MUTE_POLL:-10}"; s=$((s+${NAVI_MUTE_POLL:-10})); P=$(pidof1 AppNavi); done
+  [ -n "$P" ] || { mark "REFUSED: AppNavi did not start (watched ${s}s, or the stick / AA_NAVI_MUTE went)"; finish 3; }
+  echo "  AppNavi appeared after ${W}s + ${s}s (pid $P)" >>"$L"
+fi
+# a freshly started AppNavi: wait until the same pid has lived 10 s. It restarts once during boot on most starts, and a
+# start under full load takes longer than one more 10 s (on-car 2026-12-27: refused after 20 s, AppNavi was up for good
+# 15 s later and wrote over our arrows for the whole drive): keep checking for up to 3 minutes.
+_k=0; while :; do sleep 10; _q=$(pidof1 AppNavi); [ -n "$_q" ] && [ "$_q" = "$P" ] && break
+  _k=$((_k+1)); [ "$_k" -lt 18 ] || { mark "REFUSED: AppNavi keeps restarting (watched $((_k*10)) s)"; finish 3; }
+  [ "$_q" != "$P" ] && echo "  AppNavi pid ${P:-none} -> ${_q:-none} (restarting), waiting" >>"$L"; P=$_q; done
 echo "  AppNavi pid=$P exe=$(readlink /proc/$P/exe 2>/dev/null) smack=$(cat /proc/$P/attr/current 2>/dev/null)" >>"$L"
 
 sec "S1 RAM files (tmpfs only)"
@@ -83,20 +95,19 @@ inject(){   # $1 = pid
 if loaded "$P"; then
   sec "S2 already loaded in AppNavi pid $P -> re-arm"
   fifo_send arm || { mark "STOP: loaded but $FIFO missing"; finish 5; }
-  wait_log "already|ARMED:|arm: REFUSED" 5
+  wait_log "already|ARMED:|ARMED \(generic\):|arm: REFUSED" 5
 else
   sec "S2 stage + inject navi_mute.so into AppNavi (no restart)"
   inject "$P"; rc=$?; [ $rc = 0 ] || { grab; finish $rc; }
-  wait_log "ARMED:|NOT validated|arm: REFUSED|arm: FAILED" 6
+  wait_log "ARMED:|ARMED \(generic\):|NOT validated|arm: REFUSED|arm: FAILED" 6
 fi
 NEW=$(tail -n +$((S0+1)) "$SLOG" 2>/dev/null); echo "$NEW" >>"$L"
-if echo "$NEW" | grep -q "ARMED:\|already"; then mark "ARMED in AppNavi pid $P (muting only while nav-follow guides)"
+if echo "$NEW" | grep -q "ARMED:\|ARMED (generic):\|already"; then mark "ARMED in AppNavi pid $P (muting only while nav-follow guides)"
 elif [ -z "$NEW" ]; then mark "WARN: the shim wrote nothing to $SLOG (SMACK? see /run/ndg_navimute/navi_mute.log)"; tail -20 /run/ndg_navimute/navi_mute.log >>"$L" 2>/dev/null
 else mark "STOP: loaded but NOT armed (landmark validation refused - nothing hooked; other firmware?)"; grab; finish 6; fi
 grab
 
 # watcher: log to the stick; if AppNavi restarts (new pid, shim gone) load it again, at most 3 times
-WATCH=${NAVI_MUTE_WATCH:-7200}
 if [ "$WATCH" -gt 0 ] 2>/dev/null; then
   ( s=0; re=0
     while [ $s -lt "$WATCH" ] && grep -q " $USB_MNT " /proc/mounts 2>/dev/null; do

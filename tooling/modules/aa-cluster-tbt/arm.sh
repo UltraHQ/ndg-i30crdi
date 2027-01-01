@@ -16,15 +16,21 @@
 # Tunables: AA_NAV_WAIT (s to wait for AppProjection, default 60; plug: 240)  AA_NAV_START (1: send NavigationStatusStart 0x8001)
 #   AA_NAV_RAWLOG (200: hex-log the first N raw nav messages)  AA_NAV_WATCH (s to copy the shim log to the stick, default 7200)
 #   AA_NAV_DUMP (4000: decoded field dumps of the rich nav messages, discovery)
-#   Stick setting AA_NAV_AAP16 (default 1): the receiver itself asks the phone for AAP 1.6 (rich 0x8006/0x8007: destination,
-#   ETA, lanes, waypoints), wired and wireless. AA_TBT_VER16=1 (old: via the wireless helper only) is no longer needed.
-#   Stick setting AA_NAV_RICH (default 0): 1 = ask for 1.7 instead of 1.6 (experiment: does the phone then send more than one
-#   step / new fields? The receiver logs MULTI-STEP / NEW FIELD lines; features/aa-cluster-tbt/AA-NAV-PROTOCOL.md).
+#   Stick setting AA_NAV_MODE (default 2): the AA protocol version the receiver asks the phone for (one byte in the AA
+#   library, RAM-only, wired and wireless). 0 = stock (factory 1.5). 1 = 1.6 (rich 0x8006/0x8007: destination distance /
+#   ETA, lanes, waypoints -> Google Maps charger preconditioning). 2 = latest (6.2: everything 1.6 has plus parked video
+#   apps; message types the car's 1.5 receiver has no handler for are logged (UNHANDLED) and discarded instead of the
+#   factory "unexpected message" reply that makes the phone end the session). This is written to the receiver's config as
+#   AA_NAV_AAP16 / AA_NAV_RICH / AA_NAV_LATEST, the keys the binary reads. AA_TBT_VER16=1 (old: via the wireless helper)
+#   is no longer needed. AA_NAV_VER=M.m (environment, developer): with mode 2, ask for a specific version above 1.7 to
+#   find which step a phone breaks on.
 . "$(dirname "$0")/../_common.sh"
+# launched at plug: as urgent as the wireless start that waits for it (same switch: AA_START_PRIO, only with TRY_UNTESTED=1)
+if [ "${NDG_AT_PLUG:-0}" = 1 ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && ! grep -q '^AA_START_PRIO=0' /tmp/.ndg_settings.conf 2>/dev/null; then ndg_hipri; fi
 BIN="$NDG_CODE/bin"; SO=aa_nav.so
 # 260128, 260319, 240710 (community: an Ioniq 5 AU owner's binaries; every landmark validated, 7/7 hooks armed)
-EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd
-EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865,791a6321ad200be2019906a19170869a676e7067c9402cb7a14b7cca6f1b02aa
+EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd,70e12aed5a5b5c450ad8498dd5fcf75b2946f5f82f0d52df0a1a9f1e2d6c5561
+EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865,791a6321ad200be2019906a19170869a676e7067c9402cb7a14b7cca6f1b02aa,8ede4130ca78f39002bb9ef2819f2bda34e6e6778ddf77213b1c408785a93348
 SLOG=/tmp/aa_nav.log; FIFO=/tmp/aa_nav.cmd; REC=/tmp/.ndg_aa_nav.json; CONF=/tmp/aa_nav.conf
 pidof1(){ for p in $(pidof "$1" 2>/dev/null); do echo "$p"; return; done; }
 mark(){ echo "### $*" >>"$L"; printf '%s %s\n' "$(ts)" "$*" > /tmp/.ndg_aa_tbt_status 2>/dev/null; }
@@ -41,7 +47,7 @@ cpk(){ ndg_scrub nav < "$1" > "$2.new" 2>/dev/null && [ -s "$2.new" ] && mv -f "
 cpl(){ _n=$(wc -l < "$1" 2>/dev/null); _n=${_n:-0}; _of="/tmp/.ndg_aanav_off.${2##*/}"; _o=$(cat "$_of" 2>/dev/null); _o=${_o:-0}
   [ -f "$2" ] || _o=0; [ "$_n" -lt "$_o" ] && { _o=0; : > "$2"; }; [ "$_n" -gt "$_o" ] || return 0
   tail -n +$((_o+1)) "$1" 2>/dev/null | head -n $((_n-_o)) | ndg_scrub nav >> "$2" && echo "$_n" > "$_of"; }
-grab(){ cpl "$SLOG" "$OUT/aa_nav.log"; [ -s "$SLOG.1" ] && cpl "$SLOG.1" "$OUT/aa_nav.log.1"; cpk "$REC" "$OUT/aa_nav_record.json"; sync; }
+grab(){ cpl "$SLOG" "$OUT/aa_nav.log"; [ -s "$SLOG.1" ] && cpl "$SLOG.1" "$OUT/aa_nav.log.1"; cpk "$REC" "$OUT/aa_nav_record.json"; ndg_sync_bg; }   # never a blocking sync: every 10 s for the drive
 session_active(){
   for d in /sys/bus/usb/devices/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null)" = 18d1 ] && case "$(cat "$d/idProduct" 2>/dev/null)" in 2d0[0-5]) echo "wired(AOA $(basename "$d"))"; return 0;; esac
@@ -60,13 +66,20 @@ if [ "${NDG_REVERT:-0}" = 1 ]; then
 fi
 
 sec "S0 guards"
-# the receiver + follower serve BOTH AA features: cluster turn-by-turn (AA_CLUSTER_TBT=1) and Maps -> preconditioning
-# (AA_PRECOND=1/2, the maintainer night). CANService re-checks each setting per frame.
-grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || grep -q '^AA_PRECOND=[12]' /tmp/.ndg_settings.conf 2>/dev/null \
-  || { mark "REFUSED: neither AA_CLUSTER_TBT=1 nor AA_PRECOND=1/2 (hub > Android Auto)"; finish 2; }
+# the receiver + follower serve THREE AA features: cluster turn-by-turn (AA_CLUSTER_TBT=1), Maps -> preconditioning
+# (AA_PRECOND=1/2), and the AA connection version (AA_NAV_MODE=1/2, default 2 = latest -> parked video). A non-stock
+# version needs the receiver armed to patch the version byte; the follower stays idle unless cluster TBT / precond is on.
+# CANService re-checks each setting per frame. (AA_NAV_MODE unset = the default latest, so arm; only mode 0 = stock skips.)
+# Arm unless the user explicitly chose stock (AA_NAV_MODE=0) AND neither cluster TBT nor preconditioning is on. An absent
+# AA_NAV_MODE is the shipped default (latest), so it arms.
+if ! grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null \
+   && ! grep -q '^AA_PRECOND=[12]' /tmp/.ndg_settings.conf 2>/dev/null \
+   && grep -q '^AA_NAV_MODE=0' /tmp/.ndg_settings.conf 2>/dev/null; then
+  mark "REFUSED: AA connection = Stock (AA_NAV_MODE=0), and neither AA_CLUSTER_TBT=1 nor AA_PRECOND=1/2 (hub > Android Auto)"; finish 2
+fi
 for pair in "libreceiver-lib.so $EXP_RCV" "liblinux-head-unit.so $EXP_LHU"; do set -- $pair
   got=$(sha256sum "/app/lib/$1" 2>/dev/null | cut -c1-64)
-  case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: /app/lib/$1 differs from the validated 260128/260319/240710 builds (got $got)"; finish 2; }; done
+  case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: $1 is a NEW firmware build - not one of the validated 260128/260319/240710 ones (sha $got). aa_nav stays off until this sha is added; report it."; finish 2; }; done
 for f in ndg_inject "$SO" CANService; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${AA_NAV_WAIT:-60}; i=0
 # 0.5 s polls: a wired phone can connect seconds after AppProjection starts; arm before that
@@ -75,24 +88,40 @@ while [ -z "$P" ] && [ $i -lt $((W*2)) ]; do sleep 0.5 2>/dev/null || { sleep 1;
 # fresh boot: AppProjection is restarted once ~30-40 s after start-up -> wait for a pid that stays (android-auto/_aa_pid.sh;
 # 8 s watched, immediate on a warm head unit). On-car the injectors used the first pid and STOPped "alive=NO".
 . "$NDG_MODS/android-auto/_aa_pid.sh"
+# CarPlay restarting AppProjection for its audio shim (plug): wait, then use the new pid (_aa_pid.sh aa_cp_shim_wait)
+aa_cp_shim_wait; [ "$AA_CPW" -gt 0 ] && { echo "  waited ${AA_CPW}s for CarPlay's AppProjection restart" >>"$L"; P=$(pidof1 AppProjection); }
 _sp=$(aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 60 "$L"); [ -n "$_sp" ] && P=$_sp
 echo "  AppProjection pid=$P smack=$(cat /proc/$P/attr/current 2>/dev/null)" >>"$L"
 
 sec "S1 RAM files (tmpfs only)"
+# made by the receiver itself when CarPlay's audio shim loaded it (AppProjection's Smack label): relabel before writing
+command -v chsmack >/dev/null 2>&1 && for _f in "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO"; do [ -e "$_f" ] && chsmack -a '*' "$_f" 2>/dev/null; done
 setv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
-AAP16=$(setv AA_NAV_AAP16); AAP16=${AAP16:-${AA_NAV_AAP16:-1}}     # stick setting; default 1 = ask the phone for AAP 1.6 (rich nav)
-RICH=$(setv AA_NAV_RICH); RICH=${RICH:-${AA_NAV_RICH:-0}}           # stick setting; 1 = ask for 1.7 instead (experiment: more steps / new fields?)
-RAWN=${AA_NAV_RAWLOG:-600}; [ "$RICH" = 1 ] && RAWN=${AA_NAV_RAWLOG:-5000}  # the 1.7 experiment records the raw phone packets
+# AA_NAV_MODE: 0 stock (1.5), 1 = 1.6 (rich nav), 2 = latest (6.2 + discard unknown messages). Default 2.
+MODE=$(setv AA_NAV_MODE)
+if [ -z "$MODE" ]; then   # configs from before AA_NAV_MODE: derive from the old AA_NAV_AAP16/_LATEST keys, else the new default (latest)
+  _l=$(setv AA_NAV_LATEST); _a=$(setv AA_NAV_AAP16)
+  if [ "$_l" = 1 ]; then MODE=2; elif [ "$_a" = 0 ]; then MODE=0; else MODE=2; fi
+  echo "  AA_NAV_MODE not set; derived $MODE from the old AA_NAV_AAP16/_LATEST keys (default latest)" >>"$L"
+fi
+case "$MODE" in 0) AAP16=0; LATEST=0;; 1) AAP16=1; LATEST=0;; *) MODE=2; AAP16=1; LATEST=1;; esac
+RICH=0   # 1.7 is no longer a user choice; AA_NAV_VER (developer, mode 2 only) still asks for a specific version
+case "${AA_NAV_VER:-}" in [1-9].[0-9]|[1-9].[0-9][0-9]) VERX=$AA_NAV_VER;; *) VERX="";; esac
+RAWN=${AA_NAV_RAWLOG:-600}
 { echo "AA_NAV_START=${AA_NAV_START:-1}"; echo "AA_NAV_RAWLOG=$RAWN"; echo "AA_NAV_AUTOARM=1"; echo "AA_NAV_CREATE=1"
-  echo "AA_NAV_AAP16=$AAP16"; echo "AA_NAV_RICH=$RICH"; echo "AA_NAV_DUMP=${AA_NAV_DUMP:-4000}"; } > "$CONF"
+  echo "AA_NAV_AAP16=$AAP16"; echo "AA_NAV_RICH=$RICH"; echo "AA_NAV_DUMP=${AA_NAV_DUMP:-4000}"
+  echo "AA_NAV_LATEST=$LATEST"; [ -n "$VERX" ] && echo "AA_NAV_VER=$VERX"; } > "$CONF"
 : >>"$SLOG"; : >>"$SLOG.1"; [ -f "$REC" ] || : > "$REC"; [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo "$FIFO"; }
 chmod 666 "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO" 2>/dev/null     # the receiver alternates between the two log files
 command -v chsmack >/dev/null 2>&1 && chsmack -a '*' "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO" >>"$L" 2>&1
 cat "$CONF" >>"$L"
 
 : >>"$SLOG"; S0=$(wc -l <"$SLOG")
+# shared shim (carplay/_cpaac.sh cp_stage_preload): CarPlay's audio shim may load it at AppProjection start - wait for that
+aa_shim_preload_wait aa_nav.so && { P=$(pidof1 AppProjection); echo "  loaded by CarPlay's audio shim at AppProjection start (no inject)" >>"$L"; }
 if loaded "$P"; then
   sec "S2 receiver already loaded in pid $P -> re-arm"
+  fifo_send reload   # it may have loaded before S1 wrote $CONF (preloaded by the CarPlay shim)
   fifo_send arm || { mark "STOP: receiver mapped but $FIFO missing"; finish 5; }
   wait_log "already|ARMED:|arm: REFUSED" 5
 else
@@ -120,6 +149,7 @@ if echo "$NEW" | grep -q "ARMED:\|already"; then mark "RECEIVER ARMED (7 slots, 
 elif [ -z "$NEW" ]; then mark "WARN: the receiver wrote nothing to $SLOG (SMACK? see /run/ndg_aanav/aa_nav.log)"; tail -20 /run/ndg_aanav/aa_nav.log 2>/dev/null | ndg_scrub nav >>"$L"
 else mark "STOP: receiver loaded but NOT armed (landmark/slot validation refused - nothing hooked; no follower started)"; grab; finish 6; fi
 
+[ "${NDG_AT_PLUG:-0}" = 1 ] && ndg_nopri   # the follower and the log copier run at normal priority
 sec "S3 cluster follower (CANService nav-follow)"
 sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start >>"$L" 2>&1 && mark "FOLLOWER RUNNING (idle until the phone guides)" || mark "WARN: follower did not start (see above)"
 if [ "${AA_TBT_VER16:-0}" = 1 ]; then
@@ -134,6 +164,9 @@ echo "CAN side: logs/<ts>/CANTX_*.log 'nav-follow: GO' -> 'SENT id=0x115 ... | f
 grab
 
 WATCH=${AA_NAV_WATCH:-7200}
+# one watcher only: a re-arm (settings save, CarPlay restart, replug) replaces the previous one instead of adding a second
+# copier + sync every 10 s for the rest of the drive (on-car 2026-12-20: two nav watchers ran side by side)
+_wp=$(cat /tmp/.ndg_aanav_watch.pid 2>/dev/null); [ -n "$_wp" ] && tr '\000' ' ' < "/proc/$_wp/cmdline" 2>/dev/null | grep -q 'aa-cluster-tbt/arm.sh' && kill "$_wp" 2>/dev/null
 if [ "$WATCH" -gt 0 ] 2>/dev/null; then
   ( s=0; seen=""
     while [ $s -lt "$WATCH" ] && grep -q " $USB_MNT " /proc/mounts 2>/dev/null; do
@@ -143,6 +176,7 @@ if [ "$WATCH" -gt 0 ] 2>/dev/null; then
       done
       grab; sleep 10; s=$((s+10))
     done; grab; echo "### WATCH ended after ${s}s (milestones: ${seen:-none})" >>"$L"; sync ) >/dev/null 2>&1 </dev/null &
+  echo $! > /tmp/.ndg_aanav_watch.pid 2>/dev/null
   echo "watcher: copying the receiver log + record to the stick for up to ${WATCH}s (unplug stops it)" >>"$L"
 fi
 finish 0

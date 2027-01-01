@@ -6,7 +6,9 @@
 # Pipeline: /tmp/.ndg_nsound_bin/ndg_nsound <mode> | aplay -D <dev> (raw S16_LE 48 kHz stereo). Device: NSOUND_DEV 0 =
 # main_mixer (the media dmix on hw:0,2, below the head unit's media volume step), 1 = media_mixer (through the vendor
 # lge_sv media software volume; untested whether it is open when no source plays). The synth re-reads the settings every
-# 1 s (profile, volume, pops, gearbox, paddles), so hub changes apply live.
+# 1 s (profile, volume, pops, gearbox, paddles), so hub changes apply live. The Firing Order engines (profiles 101+)
+# are played from their recorded loops (the live simulation is locked off); the synth
+# reads the engine from bin/ndg_nsound_fo.bin on the stick (NS_FO), one engine at a time, when one is picked.
 # Files: /tmp/.ndg_nsound.pid (supervisor), /tmp/.ndg_nsound_status (one line for the hub), /tmp/.ndg_nsound.json (the
 # synth's live state, 5 Hz), log logs/<time>/nsound/nsound_<time>.log on the stick. Nothing persistent.
 NS_PIDF=/tmp/.ndg_nsound.pid; NS_STF=/tmp/.ndg_nsound_status; NS_STOPF=/tmp/.ndg_nsound_stop; NS_STG=/tmp/.ndg_nsound_bin
@@ -128,7 +130,7 @@ ns_start(){
             _s=$( { tr '\n' ' ' < "$st"; } 2>/dev/null | sed 's/  */ /g'); case "$_s" in *closed*|'') continue;; esac
             ns_lg "timing: $(cut -d' ' -f1 /proc/uptime) ${st#/proc/asound/}: $_s"; done
         done ) </dev/null >/dev/null 2>&1 &
-      NS_PIPE_MS=$NS_PIPE $NS_NICE "$NS_STG/ndg_nsound" "$NS_MODE" $NS_SECS 2>>"$NS_RL" | $NS_NICE aplay -q -D "$NS_DEV" -t raw -f S16_LE -r 48000 -c 2 -B $((NS_BUF*1000)) -F $((NS_BUF*250)) >>"$NS_RL" 2>&1
+      NS_FO="$NS_USB/bin/ndg_nsound_fo.bin" NS_PIPE_MS=$NS_PIPE $NS_NICE "$NS_STG/ndg_nsound" "$NS_MODE" $NS_SECS 2>>"$NS_RL" | $NS_NICE aplay -q -D "$NS_DEV" -t raw -f S16_LE -r 48000 -c 2 -B $((NS_BUF*1000)) -F $((NS_BUF*250)) >>"$NS_RL" 2>&1
       rc=$?; ns_lg "pipeline ended (aplay rc=$rc, try $((n+1))/$max)"
       [ "$NS_MODE" = run ] || { [ $rc != 0 ] && [ ! -f "$NS_STOPF" ] && NS_AERR=$rc; break; }
       [ -f "$NS_STOPF" ] && break

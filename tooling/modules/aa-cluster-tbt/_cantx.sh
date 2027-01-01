@@ -8,7 +8,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 [ -n "${NDG_LOG_RAW:-}" ] || NDG_LOG_RAW=$(sed -n 's/^LOG_RAW=\([0-9]*\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1); export NDG_LOG_RAW
 NDG_DIR="${NDG_DIR:-$(cd "$(dirname "$0")" && pwd)}"; NDG_CODE="$(cd "$NDG_DIR/../.." && pwd)" # code (RAM copy since)
 USB_ROOT="${USB_ROOT:-$(cat /tmp/.ndg_stick_dir 2>/dev/null)}"; [ -n "$USB_ROOT" ] || USB_ROOT="$NDG_CODE"   # the stick (the frame log)
-EXP_CANSERVICE=f79f17c2181d510ea68ee1928d2cd96ab0a278753bddc970a47fa35485a00690   # rewritten by build_cantx.sh
+EXP_CANSERVICE=fa4776f8ea5293d2644aa2378efb56ba2d13084c89590d8e2e871097dfaa457f   # rewritten by build_cantx.sh
 PARAMDIR=/tmp/.ndg_tap/cantx          # page -> tap parameters (atime channel; inside the strictatime tap tmpfs)
 HOLDPID=/tmp/.ndg_cantx.hold.pid; WATCHPID=/tmp/.ndg_cantx.watch.pid
 ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
@@ -68,13 +68,62 @@ kill_hold(){
 # stop the AA turn-by-turn follower (CANService nav-follow): SIGTERM -> it sends the 0x115 CLEAR itself and exits; wait <= 4 s
 FOLLOWPID=/tmp/.ndg_cantx.follow.pid
 follow_pid(){ p=$(cat "$FOLLOWPID" 2>/dev/null); [ -n "$p" ] || return 1
-  case "$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in *CANService*nav-follow*) echo "$p"; return 0;; esac; rm -f "$FOLLOWPID"; return 1; }
+  case "$({ tr '\0' ' ' < /proc/$p/cmdline; } 2>/dev/null)" in *CANService*nav-follow*) echo "$p"; return 0;; esac; rm -f "$FOLLOWPID"; return 1; }
 kill_follow(){
-  p=$(follow_pid) || return 0
+  : > "$FOLLOWSTOP"                      # a deliberate stop: the supervisor (follow.sh) must not start it again
+  p=$(follow_pid) || { sup_end; return 0; }
   note "stopping the AA turn-by-turn follower pid $p (it clears the cluster on exit)"; kill -TERM "$p" 2>/dev/null
   i=0; while [ $i -lt 40 ] && [ -d /proc/$p ]; do if sleep 0.1 2>/dev/null; then i=$((i+1)); else sleep 1; i=$((i+10)); fi; done
   [ -d /proc/$p ] && { note "follower pid $p did not exit, SIGKILL"; kill -9 "$p" 2>/dev/null; }
-  rm -f "$FOLLOWPID"; }
+  rm -f "$FOLLOWPID"; sup_end; }
+# The follower's supervisor (follow.sh start): one shell that starts CANService nav-follow, waits for it and starts it again
+# when it ended without being asked to (killed, crashed) or stopped working (no heartbeat). On-car 2026-12-27: the follower
+# went silent 1 s after its first frames and nothing noticed - no arrows for the rest of the drive.
+FOLLOWSTOP=/tmp/.ndg_cantx.follow.stop; FOLLOWSUP=/tmp/.ndg_cantx.follow.sup
+sup_pid(){ q=$(cat "$FOLLOWSUP" 2>/dev/null); [ -n "$q" ] || return 1
+  case "$({ tr '\0' ' ' < /proc/$q/cmdline; } 2>/dev/null)" in *follow.sh*) echo "$q"; return 0;; esac; rm -f "$FOLLOWSUP"; return 1; }
+sup_end(){ q=$(sup_pid) || return 0; i=0; while [ $i -lt 30 ] && [ -d /proc/$q ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done
+  [ -d /proc/$q ] && kill "$q" 2>/dev/null; rm -f "$FOLLOWSUP"; }
+# what a process that stopped working is doing (state, what it waits in, its kernel stack): the log line that says why
+follow_diag(){ _s=$(cut -d' ' -f3 "/proc/$1/stat" 2>/dev/null); _w=$(cat "/proc/$1/wchan" 2>/dev/null)
+  _k=$(head -n 6 "/proc/$1/stack" 2>/dev/null | sed 's/^\[<[0-9a-f]*>\] //' | tr '\n' ' ')
+  _f=$(ls -l "/proc/$1/fd" 2>/dev/null | sed -n 's/.* -> //p' | grep -v '^/dev/null$' | tr '\n' ' ')
+  echo "state ${_s:-?} wchan ${_w:-?} stack: ${_k:-(none)} fds: ${_f:-?}"; }
+# the heartbeat: CANService rewrites its status file every 2 s; age in seconds, or nothing when the file is another process's
+follow_beat_age(){ grep -q "\"pid\":$1," /tmp/.ndg_cantx.json 2>/dev/null || return 1
+  _m=$(stat -c %Y /tmp/.ndg_cantx.json 2>/dev/null); _n=$(date +%s 2>/dev/null); [ -n "$_m" ] && [ -n "$_n" ] && echo $((_n-_m)); }
+follow_supervise(){
+  _stale=${NDG_FOLLOW_STALE_S:-45}; _max=${NDG_FOLLOW_RESTARTS:-6}; _re=0
+  read -r _me _x < /proc/self/stat; echo "$_me" > "$FOLLOWSUP"
+  while :; do
+    "$CS_BIN" --log "$LOG" nav-follow </dev/null >>"$LOG.out" 2>&1 & _c=$!
+    _hung=0
+    while [ -d "/proc/$_c" ]; do
+      sleep 2 2>/dev/null
+      [ -f "$FOLLOWSTOP" ] && break
+      _a=$(follow_beat_age "$_c") || continue
+      [ "$_a" -ge "$_stale" ] 2>/dev/null || continue
+      [ -d "/proc/$_c" ] || break
+      note "58: follower pid $_c gave no sign of life for ${_a} s ($(follow_diag "$_c")) - stopping it"
+      _hung=1; kill -TERM "$_c" 2>/dev/null; sleep 2; [ -d "/proc/$_c" ] && kill -9 "$_c" 2>/dev/null; break
+    done
+    wait "$_c" 2>/dev/null; _rc=$?
+    [ -f "$FOLLOWSTOP" ] && break
+    # asked to stop (SIGTERM: unplug, a new plug, revert): it cleared the cluster and removed its pid file itself
+    [ "$_hung" = 0 ] && [ "$(cat "$FOLLOWPID" 2>/dev/null)" != "$_c" ] && break
+    [ -f /tmp/.ndg_nousb ] && { note "58: follower pid $_c ended (rc $_rc) after the stick was removed - not started again"; break; }
+    _why="rc $_rc"; [ "$_rc" -gt 128 ] 2>/dev/null && _why="killed by signal $((_rc-128))"
+    _d=$(dmesg 2>/dev/null | tail -n 40 | grep -i 'CANService\|out of memory\|oom-kill' | tail -n 2 | tr '\n' ' ')
+    # the head unit's app manager notes each app it stopped or that crashed (name, signal, time; found by addioCable
+    # 5b72588): the last two, to see whether the follower went with one of them (AppNavi restarts in the same seconds)
+    _am=$(tail -n 2 /log_data/backtrace/AppManager_deregister.txt 2>/dev/null | sed -n 's/.*\(a_nSigNum\[[0-9]*\] a_strName\[[A-Za-z0-9_]*\]\).*\(([0-9-]*)[0-9:.]*\).*/\1 \2/p' | tr '\n' ' ')
+    [ -n "$_am" ] && _d="${_d}app manager: $_am"
+    _re=$((_re+1)); rm -f "$FOLLOWPID"
+    [ "$_re" -gt "$_max" ] && { note "58: follower pid $_c ended unasked ($_why${_d:+; kernel: $_d}) - $_max restarts used, giving up for this plug"; break; }
+    note "58: follower pid $_c ended unasked ($_why${_d:+; kernel: $_d}) - starting it again ($_re/$_max)"
+    sleep 1
+  done
+  [ "$(cat "$FOLLOWSUP" 2>/dev/null)" = "$_me" ] && rm -f "$FOLLOWSUP"; }
 # >>> mod:can-tx
 # the running preconditioning START (CANService precond-params), if any; 53 hands it an UPDATE token instead of killing it
 PCUPD=/tmp/.ndg_cantx.pc_update

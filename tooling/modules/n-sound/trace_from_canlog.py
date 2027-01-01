@@ -4,7 +4,7 @@
 Columns = the fields ndg_nsound reads from /tmp/.ndg_fast.json, decoded exactly as ndg_canrx does:
   t_ms  spd(km/h, can1 0x4F1)  tq(Nm, can1 0x201 B3B4 s16 x0.1)  mkw(kW, can1 0x524 B6B7 s16 /64)
   rgl(can1 0x202 B2>>4)  ap(raw, can1 0x200 B4)  brk(0/1, can1 0x394 B6 bit 7)  lon(m/s2, can1 0x220 ESP12)
-  prnd(can1 0x490 B2>>4: 1 P, 2 R, 0 D, 3 N; theory)
+  prnd(can1 0x200 B1 bits 3-5, mapped: 1 P, 2 R, 0 D, 3 N)
 Usage: trace_from_canlog.py <can_all.log[.gz]> [t0_s] [t1_s] > trace.tsv     (t = seconds since the recording start)
 Feed it to: ndg_nsound render trace.tsv out.wav [profile]
 """
@@ -37,9 +37,10 @@ def main():
             elif cid == 0x201 and len(b) >= 5: st["tq"] = s16(b[3] | (b[4] << 8)) * 0.1
             elif cid == 0x524 and len(b) >= 8: st["mkw"] = s16(b[6] | (b[7] << 8)) / 64.0
             elif cid == 0x202 and len(b) >= 3: st["rgl"] = b[2] >> 4
-            elif cid == 0x200 and len(b) >= 5: st["ap"] = b[4]
+            elif cid == 0x200 and len(b) >= 5:
+                st["ap"] = b[4]
+                st["prnd"] = {0: 1, 5: 0, 6: 3, 7: 2}.get((b[1] >> 3) & 7, st["prnd"])
             elif cid == 0x394 and len(b) >= 7: st["brk"] = (b[6] >> 7) & 1
-            elif cid == 0x490 and len(b) >= 3: st["prnd"] = b[2] >> 4
             elif cid == 0x220: st["lon"] = ((u >> 13) & 0x7ff) * 0.01 - 10.23
             if t < t0: continue
             if nxt is None: nxt = t

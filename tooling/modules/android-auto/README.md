@@ -18,6 +18,13 @@
 5. Holds the session (`PJ_HOLD`), re-arms on SPP close. Stop: hub Stop (`81`) or unplug, which tears down and
    restores normal Wi-Fi.
 
+`PJ_WAIT` controls how long S9 waits for the phone before the shared hotspot is torn down. With `PJ_WAIT` unset (or
+`0`), the wait is indefinite until the phone connects or Stop/WiFi teardown sets `STOPF`. It polls once per second for
+the first minute, then every five seconds, and explicitly stopped waits finish with teardown status `0`. A positive
+`PJ_WAIT` remains a finite override in seconds. The plug auto-start and re-arm paths and the developer Wi-Fi switch all
+default `PJ_WAIT` to `0` while preserving an explicit caller override; wired AA does not set it. Run
+`sh test_wireless_wait.sh` for the host test of S9 wait, Stop, finite timeout, launch defaults, and unchanged wired path.
+
 **Race:** AA must win wlan0. At plug, home Wi-Fi/SSH is skipped when AA auto-start is on. A second instance is
 refused (two at once crashed AA after a minute). **Persistence:** process memory + tmpfs + iptables only.
 `75-…` (ConnMan/test) and the old `aa_wireless.sh` are superseded (see `../attic`). Docs: `features/aa-wireless/`.
@@ -44,8 +51,8 @@ reconnect AA did not come to the front.
 
 **Logging (always on):**
 - `android-auto/_aa_notice_probe.sh STAGE` reads the stored flag straight from the `/Data/mnt-wt|mnt-c|mnt-backup` file READ-ONLY
-  (no injection, no PCL, no D-Bus) → `NOTICE_PROBE` lines in `log.txt` and `aa_notice_probe.log`. Stages: `85-before-ev-inject`,
-  `85-after-ev-inject`, `76-start(before-native-helper)`, `76-after-native-helper`, `76-phone-connected+20s`,
+  (no injection, no PCL, no D-Bus) → `NOTICE_PROBE` lines in `log.txt` and `aa_notice_probe.log`. Stages: 
+  `76-start(before-native-helper)`, `76-after-native-helper`, `76-phone-connected+20s`,
   `76-notice-answered#N`, `76-before-teardown(…)` (+ `plug` if payload.sh calls it first). md5/mtime change = the store was written.
 - native.log: `aastate:` (flag via AppProjection's own `pclKeyReadData`), `aawatch:` state changes incl. `NOTICE_SHOWN` /
   `NOTICE_ANSWERED … stored flag now …`, `AA_IDENTITY wpp WifiVersionResponse field N = "…"`; log.txt: `AA_IDENTITY bt=…`.
@@ -64,6 +71,15 @@ All refused unless the exact bytes match (`AA start-up landmarks … VALIDATED (
 **Untested:** the VM has no phone and AppProjection is not running there; only offline byte checks + build. The car is the test.
 
 ## Hotspot options + session state for the hub
+- **AP country:** The shared Android Auto / CarPlay hotspot defaults to `PT`. If the car is in another country, put
+  `COUNTRY=AU` (replace `AU` with your two-letter country code) in `<stick>/ndg-projection.conf`, one setting per line.
+  This file is read as data, not executed. `AA_AP_COUNTRY` in the worker environment takes precedence; an invalid or
+  absent value falls back to `PT`. Stop and start wireless projection to apply the change; it does not alter wired
+  Android Auto or CarPlay. With the hotspot up, `cat /tmp/.ndg_ap_country` shows the selected code and
+  `wl -i wlan0 country` shows the radio setting. If the phone reconnects repeatedly, compare these values with the
+  country where the vehicle is operating before changing channels or Bluetooth settings. Remove the `COUNTRY` line
+  and restart projection to restore the default. One Australian IONIQ 5 trial stopped recurring disconnects after
+  selecting `AU`; this does not establish that every disconnect has the same cause.
 - **`AA_AP_SSH`** (full build only, default 0): while the AA hotspot is up, dropbear listens on **10.10.0.1:22 only**,
   key-only (the `SSH_PUBKEY` line of `<stick>/ndg-private.conf`, read like payload.sh; no key → skipped, we never ship
   one; no dropbear on the stick → skipped), firewall `-i wlan0 -s 10.10.0.0/24 -d 10.10.0.1 --dport 22 ACCEPT`, root's

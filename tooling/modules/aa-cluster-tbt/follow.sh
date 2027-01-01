@@ -12,8 +12,10 @@ case "${1:-start}" in
   start)
     stage
     if p=$(follow_pid); then note "58: follower already running (pid $p)"; exit 0; fi
+    if q=$(sup_pid); then note "58: follower is being started again by its supervisor (pid $q)"; exit 0; fi
     grep -q '^AA_CLUSTER_TBT=1\|^AA_PRECOND=[12]\|^CP_CLUSTER_TBT=1\|^CLUSTER_OIL=[12]' /tmp/.ndg_settings.conf 2>/dev/null || note "58: NOTE no cluster feature enabled - the follower starts but stays idle (no TX) until one is"
-    ( "$CS_BIN" --log "$LOG" nav-follow </dev/null >>"$LOG.out" 2>&1 & )
+    # under a supervisor: started again if it is killed, crashes or stops working (see _cantx.sh)
+    rm -f "$FOLLOWSTOP"; ( follow_supervise </dev/null >/dev/null 2>&1 & )
     i=0; while [ $i -lt 20 ] && ! follow_pid >/dev/null; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done
     p=$(follow_pid) && note "58: follower started pid $p (log $LOG)" || { note "58: follower did NOT start"; exit 5; };;
   *) echo "usage: $0 start|stop|status"; exit 2;;

@@ -57,6 +57,9 @@ pub struct Conf {
     pub nav_record: String,
     /// NDG: 127.0.0.1 port for the phone switcher trigger (GET /switch?addr=<MAC>); 0 = off (default)
     pub switch_port: u16,
+    /// NDG: paired-phone list for the hub's phone switcher (phones.rs): `<file>` = "MAC\tname\tconnected" lines (root,
+    /// 0600), `<file>.ui` = "row\tname\tconnected" without addresses (0644, read by the hub page). Empty = off (default)
+    pub phones_file: String,
     /// Apple Maps EV routing (ev.rs): plugs in the identification + battery status; `ev=0` = off
     pub ev: bool,
     /// a fixed battery charge in % and range in km for the phone, instead of the car's own
@@ -64,6 +67,10 @@ pub struct Conf {
     pub ev_range: Option<u16>,
     /// the charge from the car (0x2FC), written by the bridge script's DLT keeper
     pub ev_soc_file: String,
+    /// the car for cars.json (ev.rs `select`): MICOM car type, PVV, and the hub's battery size in Wh (0 = auto)
+    pub ev_cartype: String,
+    pub ev_pvv: String,
+    pub ev_cap_wh: u32,
 }
 
 impl Conf {
@@ -144,6 +151,7 @@ impl Conf {
             hud_own: get("hud_own", ""),
             nav_record: get("nav_record", ""),
             switch_port: get("switch_port", "0").parse().map_err(|_| "bad switch_port")?,
+            phones_file: get("phones_file", ""),
             ev: get("ev", "1") != "0",
             ev_soc: match get("ev_soc", "").trim() {
                 "" => None,
@@ -154,6 +162,9 @@ impl Conf {
                 s => Some(s.parse().map_err(|_| "bad ev_range")?),
             },
             ev_soc_file: get("ev_soc_file", ""),
+            ev_cartype: get("ev_cartype", ""),
+            ev_pvv: get("ev_pvv", ""),
+            ev_cap_wh: get("ev_cap_wh", "0").trim().parse().unwrap_or(0),
             link_max_packet: get("link_max_packet", "1024").parse().map_err(|_| "bad link_max_packet")?,
             link_rto_ms: get("link_rto_ms", "3000").parse().map_err(|_| "bad link_rto_ms")?,
             link_retries: get("link_retries", "10").parse().map_err(|_| "bad link_retries")?,

@@ -7,7 +7,8 @@
 #     frame of every bus, rotates at NDG_RECMAX, pause/resume works, and --replay of the recording == --replay of the input
 # 5. battery keys (FIELDS.md): slices of the evening drive (load, battery heating, driver-only toggles), the
 # night AC-charging capture, a synthetic DC charge (charging-curve recorder), null-until-seen, source defaults
-#  7. 3D-High extras from contributors (synthetic frames): BT_MIN/CDOOR, 0x0C832001 SoC, EV6 thermal, 3DH PCST
+#  7. 3D-High extras from contributors (synthetic frames): BT_MIN/CDOOR, 0x0C832001 SoC, EV6 thermal, 3DH PCST,
+#     outside temperature 0x226 / 0x31C, SoH 0x057, climate + 12 V power
 #  6. thermal + power accounting: OTHER_KW parked/heating/driving/charging, DLOSS_KW, coolant pump 0x4DE through a
 #     precondition cycle, COOL_T1/T2, A/C compressor rpm/on, the 2 s cycling history "TH"
 # Usage: ./test_canrx.sh [bin]   (exit 0 = all pass)
@@ -21,7 +22,14 @@ rp(){ # rp <capture> <tag> [carconf]  -> $T/<tag>.s.json + $T/<tag>.a.json (+ $T
 F(){ python3 -I -c "import json,os; f=json.load(open('$T/$1.f.json')); s=json.load(open('$T/$1.s.json')); p=f['p']; print($2)"; }   # fast feed
 J(){ python3 -I -c "import json,sys; s=json.load(open('$T/$1.s.json')); a=json.load(open('$T/$1.a.json')); v=($2,); print('|'.join(str(x) for x in v))"; }
 
+# The real Inster captures (CAP, DRIVE, precond-drive) lived in ../extras, lost on 2026-12-15 and never in the repo (private
+# car data). Without them their checks SKIP; everything synthetic still runs, and the recording test uses a synthetic capture.
+skip(){ echo "  SKIP  $* (no capture at $CAP)"; }
+HAVECAP=0; [ -f "$CAP" ] && HAVECAP=1
 echo "== 1. all CAN buses =="
+if [ $HAVECAP = 0 ]; then skip "all-buses decode"
+  python3 -I "$HERE/gen_synth_capture.py" 3dh "$T/s3.txt" 60; python3 -I "$HERE/gen_synth_capture.py" can2 "$T/s3.txt" "$T/c012.txt"; rp "$T/c012.txt" c012
+else
 python3 -I "$HERE/gen_synth_capture.py" can2 "$CAP" "$T/c012.txt"
 echo "  input: $(awk '{print $2}' "$T/c012.txt" | sort | uniq -c | tr '\n' ' ')"
 rp "$CAP" base; rp "$T/c012.txt" c012
@@ -31,8 +39,10 @@ J c012 "[r for r in a['R'] if r[0]==2][0][:7]" | grep -q "'123', 8" && ok "can2 
 for k in SOC KW DTE ODO AMB SPD HEATW FAM; do
   [ "$(J base "s['$k']")" = "$(J c012 "s['$k']")" ] || { ko "decode $k changed with can2 present: $(J base "s['$k']") -> $(J c012 "s['$k']")"; continue; }; done
 ok "decode unchanged by can2 (SOC $(J c012 "s['SOC']") %, ODO $(J c012 "s['ODO']"), AMB $(J c012 "s['AMB']") C, FAM $(J c012 "s['FAM']"))"
+fi
 
 echo "== 2. car detection =="
+if [ $HAVECAP = 1 ]; then
 [ "$(J base "s['FAM'],s['CAR'],s['CARQ']")" = "2D|2D car|frames" ] && ok "Inster capture, no MICOM info -> $(J base "s['CAR']") ($(J base "s['CARQ']"), markers $(J base "s['FAMN']"))" || ko "$(J base "s['FAM'],s['CAR'],s['CARQ']")"
 printf 'CARTYPE=AX\nOPTCANDB=Generation2\nECO=EV\nCARSRC=dmesg\n' > "$T/ax.conf"; rp "$CAP" ax "$T/ax.conf"
 [ "$(J ax "s['CAR'],s['CARFAM'],s['CANDB'],s['CARQ']")" = "Inster/2D|2D|2D|frames+optCanDB" ] && ok "Inster capture + 'Car Type : AX, optCanDB : Generation2' -> Inster/2D (frames+optCanDB)" || ko "$(J ax "s['CAR'],s['CARQ']")"
@@ -40,6 +50,7 @@ printf 'CARTYPE=AX\nOPTCANDB=0\n' > "$T/ax0.conf"; rp "$CAP" ax0 "$T/ax0.conf"
 [ "$(J ax0 "s['CAR']")" = "Inster/2D" ] && ok "numeric optCanDBGen=0 (sysfs) -> 2D" || ko "$(J ax0 "s['CAR'],s['CARQ']")"
 printf 'CARTYPE=AX\nOPTCANDB=Generation3High\n' > "$T/bad.conf"; rp "$CAP" bad "$T/bad.conf"
 [ "$(J bad "s['CAR'],s['CARFAM']")" = "unknown|?" ] && ok "frames 2D vs optCanDB 3High -> unknown ($(J bad "s['CARQ']"))" || ko "$(J bad "s['CAR'],s['CARQ']")"
+else skip "Inster detection (frames, optCanDB, conflict)"; fi
 python3 -I "$HERE/gen_synth_capture.py" 3dh "$T/3dh.txt" 20
 printf 'CARTYPE=NE\nOPTCANDB=Generation3High\n' > "$T/ne.conf"; rp "$T/3dh.txt" ne "$T/ne.conf"; rp "$T/3dh.txt" ne0
 [ "$(J ne "s['CAR'],s['FAM'],s['SOC'],s['HEATW'],s['KW'],s['ODO']")" = "Ioniq 5/3DHigh|3DH|80|1500|8|123456.7" ] \
@@ -47,11 +58,13 @@ printf 'CARTYPE=NE\nOPTCANDB=Generation3High\n' > "$T/ne.conf"; rp "$T/3dh.txt" 
 [ "$(J ne0 "s['CAR']")" = "3DHigh car" ] && ok "synthetic 3DHigh, no MICOM info -> '3DHigh car' (markers $(J ne0 "s['FAMN']"))" || ko "$(J ne0 "s['CAR']")"
 printf '0 can0 7FF 1 00\n' > "$T/none.txt"; rp "$T/none.txt" none
 [ "$(J none "s['CAR']")" = "unknown" ] && ok "no family markers, no MICOM info -> unknown ($(J none "s['CARQ']"))" || ko "$(J none "s['CAR']")"
+if [ $HAVECAP = 1 ]; then
 printf 'CARTYPE=ZZ\n' > "$T/zz.conf"; rp "$CAP" zz "$T/zz.conf"
 [ "$(J zz "s['CAR']")" = "car ZZ/2D" ] && ok "unmapped car-type code -> '$(J zz "s['CAR']")'" || ko "$(J zz "s['CAR']")"
 python3 -I "$HERE/gen_synth_capture.py" add227 "$CAP" "$T/i227.txt"; rp "$T/i227.txt" i227
 [ "$(J i227 "s['FAM'],s['ODO'],s['ODO_SRC']")" = "2D|39522.5|2D:56E" ] && [ "$(J i227 "a['NB'][0]")" = 65 ] \
   && ok "Inster + its own HU 0x227/0x558 precond frames on can0 -> still 2D, odometer not overwritten by the 3DH 0x227 decode" || ko "$(J i227 "s['FAM'],s['ODO'],s['ODO_SRC'],a['NB']")"
+else skip "unmapped car code, Inster 0x227 regression"; fi
 
 echo "== 3. always-on recording (paced replay, private mount ns, tmpfs /mnt = fake stick) =="
 head -n 4000 "$T/c012.txt" > "$T/short.txt"; SECS=$(( $(tail -1 "$T/short.txt" | cut -d' ' -f1) / 1000 + 1 ))
@@ -101,7 +114,7 @@ for x in b:
     i+=1
 EOS
 rp "$T/rec_all.txt" rerec
-[ "$(J rerec "s['FAM'],a['NB'][:3]")" = "2D|[$(J rerec "a['NB'][0]"), $(J rerec "a['NB'][1]"), 2]" ] && ok "ndg_canrx --replay reads can_all.log (+parts): FAM $(J rerec "s['FAM']"), NB $(J rerec "a['NB'][:3]")" || ko "rereplay $(J rerec "s['FAM'],a['NB']")"
+[ "$(J rerec "s['FAM'],a['NB'][2]")" = "$(J c012 "s['FAM']")|2" ] && ok "ndg_canrx --replay reads can_all.log (+parts): FAM $(J rerec "s['FAM']"), NB $(J rerec "a['NB'][:3]")" || ko "rereplay $(J rerec "s['FAM'],a['NB']")"
 echo "== 5. battery keys =="
 DRIVE="${DRIVE:-$HERE/../../../../extras/test-captures/drive1.can_all.log}"
 sl(){ awk -v a="$1" -v b="$2" '$1!~/^#/ && $1>=a && $1<=b' "$DRIVE" > "$T/$3.txt"; rp "$T/$3.txt" "$3"; }   # sl <from_ms> <to_ms> <tag>
@@ -123,11 +136,13 @@ if [ -f "$DRIVE" ]; then
   rp "$DRIVE" drive
   [ ! -f "$T/drive.chg.json" ] && ok "whole 63-min drive (regen + stops): no charge session detected" || ko "false charge session $(cut -c1-200 "$T/drive.chg.json")"
 else echo "  SKIP  drive slices ($DRIVE not present)"; fi
+if [ $HAVECAP = 1 ]; then
 [ "$(J base "s['BATT_KW']<-4 and s['BATT_A']<-10 and s['CHG']==1 and 295<s['BATT_V']<310")" = True ] \
   && ok "AC charging (night capture, parked): BATT_KW $(J base "s['BATT_KW']") kW, BATT_A $(J base "s['BATT_A']") A, CHG=1, DRV_ONLY $(J base "s['DRV_ONLY']"), battery $(J base "s['BT_MIN']")..$(J base "s['BT_MAX']") C" || ko "charging $(J base "s['BATT_KW'],s['CHG']")"
 python3 -I - "$T/base.chg.json" <<'EOS' && ok "charge recorder on the real AC charge: $(cut -c1-120 "$T/base.chg.json")" || ko "base chg"
 import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if c['ON']==1 and c['N']>=1 and c['P'][0][0]==23.5 and 3.5<c['P'][0][1]<5.5 else 1)
 EOS
+else skip "real AC charge"; fi
 python3 -I "$HERE/gen_synth_capture.py" charge "$T/dc.txt" 1200; rp "$T/dc.txt" dc
 python3 -I - "$T/dc.chg.json" <<'EOS' && ok "synthetic DC charge 20->80 %: curve recorded per 0.5 % SoC, peak 76 kW at 56-60 %, ON=0 after the 90 s idle" || ko "synthetic curve $(cut -c1-200 "$T/dc.chg.json")"
 import json,sys; c=json.load(open(sys.argv[1])); P=dict((a,b) for a,b in c['P'])
@@ -141,12 +156,12 @@ if [ -f "$DRIVE" ]; then
   [ "$(F regen "p['rkw']>0 and p['mkw']<0 and p['ckw']==0")" = True ] && ok "fast feed regen: rkw $(F regen "p['rkw']") kW, ckw 0 (regen is not charging)" || ko "fast regen $(F regen "p")"
   [ "$(F heat "p['hw']>=2700")" = True ] && ok "fast feed heater: hw $(F heat "p['hw']") W" || ko "fast heat $(F heat "p")"
 fi
-[ "$(F base "p['ct']==1 and 4<p['ckw']<5.5 and p['ok']==1")" = True ] && ok "fast feed AC charge: ct 1 (AC), ckw $(F base "p['ckw']") kW, clw $(F base "p['clw']") W, ldw $(F base "p['ldw']") W" || ko "fast AC $(F base "p")"
+[ $HAVECAP = 1 ] && { [ "$(F base "p['ct']==1 and 4<p['ckw']<5.5 and p['ok']==1")" = True ] && ok "fast feed AC charge: ct 1 (AC), ckw $(F base "p['ckw']") kW, clw $(F base "p['clw']") W, ldw $(F base "p['ldw']") W" || ko "fast AC $(F base "p")"; }
 head -n 4000 "$T/dc.txt" > "$T/dcmid.txt"; rp "$T/dcmid.txt" dcmid
 [ "$(F dcmid "p['ct']==2 and p['ckw']>60")" = True ] && ok "fast feed DC charge (synthetic, mid-session): ct 2 (DC), ckw $(F dcmid "p['ckw']") kW" || ko "fast DC $(F dcmid "p")"
 [ "$(J none "s['BATT_KW'],s['BATT_KW_OK'],s['BT_MIN'],s['DRV_ONLY']")" = "None|0|None|None" ] && ok "battery keys are null (not 0) until decoded" || ko "nulls $(J none "s['BATT_KW'],s['BATT_KW_OK']")"
-[ "$(J base "s['SRCSEL']['CLIM'],s['SRCSEL']['SPD'],s['SRCSEL']['DTE'],s['SRCSEL']['ODO'],s['ACW_SRC'],s['SPD_SRC']")" = "can1|can1|can0|can0|can1:5F5|can1:4F1" ] \
-  && ok "no /tmp/.ndg_src.conf -> the can1 sources are the default (climate can1 0x5F5/0x5F6, speed can1 0x4F1)" || ko "src default $(J base "s['SRCSEL'],s['ACW_SRC'],s['SPD_SRC']")"
+[ $HAVECAP = 1 ] && { [ "$(J base "s['SRCSEL']['CLIM'],s['SRCSEL']['SPD'],s['SRCSEL']['DTE'],s['SRCSEL']['ODO'],s['ACW_SRC'],s['SPD_SRC']")" = "can1|can1|can0|can0|can1:5F5|can1:4F1" ] \
+  && ok "no /tmp/.ndg_src.conf -> the can1 sources are the default (climate can1 0x5F5/0x5F6, speed can1 0x4F1)" || ko "src default $(J base "s['SRCSEL'],s['ACW_SRC'],s['SPD_SRC']")"; }
 
 echo "== 6. thermal + power accounting (e) =="
 if [ -f "$DRIVE" ]; then
@@ -183,7 +198,7 @@ EOS
     [ "$(J r0 "s['REGEN_LVL'],s['REGEN_LVL_SRC']")" = "0|can1:202" ] && ok "regen level 0 (parked paddle test, 0x202 B2 0x00; Auto reads the same)" || ko "regen0 $(J r0 "s['REGEN_LVL']")"; fi
   [ "$(J arm1 "s['AC_ON']==(1 if s['AC_RPM']>0 else 0) and s['AC_ON_SRC']=='can1:5F6' and s['PTC_ON']==0")" = True ] && ok "A/C compressor $(J arm1 "s['AC_RPM']") rpm -> AC_ON $(J arm1 "s['AC_ON']"); PTC_ON $(J arm1 "s['PTC_ON']") (the precond-test 'heater clicking' is the compressor)" || ko "acon $(J arm1 "s['AC_RPM'],s['AC_ON'],s['PTC_ON']")"
 fi
-[ "$(J base "s['OTHER_KW']<-4")" = True ] && ok "AC charging: OTHER_KW $(J base "s['OTHER_KW']") kW = the charger's power into the HV bus (pack $(J base "s['BATT_KW']") kW minus the loads)" || ko "chg OTHER $(J base "s['OTHER_KW']")"
+[ $HAVECAP = 1 ] && { [ "$(J base "s['OTHER_KW']<-4")" = True ] && ok "AC charging: OTHER_KW $(J base "s['OTHER_KW']") kW = the charger's power into the HV bus (pack $(J base "s['BATT_KW']") kW minus the loads)" || ko "chg OTHER $(J base "s['OTHER_KW']")"; }
 [ "$(J none "s['OTHER_KW'],s['COOL_ACT'],s['AC_RPM'],s['DLOSS_KW']")" = "None|None|None|None" ] && ok "thermal/power keys null until decoded" || ko "nulls2 $(J none "s['OTHER_KW'],s['COOL_ACT']")"
 
 echo "== 7. 3D-High extras (synthetic frames; contributors' decodes) =="
@@ -206,12 +221,48 @@ x3 x3b 'CARTYPE=CV1\nOPTCANDB=Generation3High\n' "6000 can0 2FC 8 00 00 EC 1E 00
 [ "$(J x3b "s['CAR'],s['BT_MIN'],s['BT_MAX'],s['COOL_ACT'],s['BT_INLET'],s['BT_OUTLET'],s['PCST'],s['EHEAT']")" = "EV6/3DHigh|-20|30|96|20|18|1|700" ] \
   && ok "EV6 (CV1): BT_MAX 30 C (0x2FC B3), pump 96 / inlet 20 C / return 18 C (0x364), armed without heat -> PCST 1, EHEAT 700 Wh" \
   || ko "x3b $(J x3b "s['CAR'],s['BT_MIN'],s['BT_MAX'],s['COOL_ACT'],s['BT_INLET'],s['BT_OUTLET'],s['PCST'],s['EHEAT']")"
-[ "$(J base "s['CDOOR']")" = None ] && ok "CDOOR null on the 2D capture" || ko "cdoor2d $(J base "s['CDOOR']")"
+[ $HAVECAP = 1 ] && { [ "$(J base "s['CDOOR']")" = None ] && ok "CDOOR null on the 2D capture" || ko "cdoor2d $(J base "s['CDOOR']")"; }
+# After addioCable (77ee7c6, dedca57, 7e0c7db; frame values from its own tests): outside temperature 0x226 B3 - 40 and, on the
+# IONIQ 5 only, 0x31C B0 / 2 - 41 (wins once seen); SoH 0x057 B7 with plausible cell voltages (IONIQ 5 only); the climate
+# system (0x092) and 12 V (0x257) power the EV model's auxiliary draw is taken from.
+x3 x3t 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41" "6001 can0 226 8 13 DB C5 2D 81 50 38 41" \
+   "6002 can0 31C 8 5B 7F 00 01 01 54 6C FF" "6003 can0 226 8 13 DB C5 2D 81 50 38 41" "6004 can0 31C 8 FF 00 00 00 00 00 00 00" \
+   "6005 can0 057 8 9B 0E 96 0E 00 00 00 5E" "6006 can0 057 8 9B 0E 96 0E 00 00 00 31" "6007 can0 057 8 00 00 00 00 00 00 00 64" \
+   "6008 can0 057 8 96 0E 9B 0E 00 00 00 64" "6009 can0 092 8 1F 00 00 00 F0 01 00 00" "6010 can0 257 8 00 95 2B 2B 6E 07 00 95"
+[ "$(J x3t "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_SRC'],s['DATCW'],s['LDCW']")" = "4.5|3DH:31C|94|3DH:057|620|430" ] \
+  && ok "Ioniq 5: outside 4.5 C from 0x31C (0x226 no longer sets it, 0xFF rejected), SoH 94 % (49 %, empty and swapped cell voltages rejected), climate 620 W, 12 V 430 W" \
+  || ko "x3t $(J x3t "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_SRC'],s['DATCW'],s['LDCW']")"
+x3 x3u 'CARTYPE=CV1\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41" "6001 can0 31C 8 5B 7F 00 01 01 54 6C FF" \
+   "6002 can0 057 8 9B 0E 96 0E 00 00 00 5E" "6003 can1 08822501 8 13 DB C5 2D 81 50 38 41"
+[ "$(J x3u "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_OK']")" = "5|3DH:226|None|0" ] \
+  && ok "EV6: outside 5 C from 0x226 (29-bit alias; a first 0 ignored), 0x31C and 0x057 not read (IONIQ 5 only), SOH null" \
+  || ko "x3u $(J x3u "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_OK']")"
+x3 x3v 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41"
+[ "$(J x3v "s['AMB_OK'],s['SOH']")" = "0|None" ] && ok "3DH: outside temperature and SoH unknown until a real value came" || ko "x3v $(J x3v "s['AMB_OK'],s['SOH']")"
+# cheesedasher (Ioniq 5 AU, 240710): 0x0A2 = four wheel speeds x0.03125 km/h on change; the fast feed takes them, and its speed
+# while a frame is < 1 s old or said standstill (the cluster's 0x1AB otherwise)
+x3 x3w 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "4950 can0 1AB 8 00 00 00 00 00 00 72 00" "4990 can0 0A2 8 70 07 74 07 6C 07 70 07"
+[ "$(F x3w "f['wok']==1 and abs(f['w'][0]-59.5)<0.01 and abs(f['spd']-59.5)<0.01 and s['SPD']==57")" = True ] \
+  && ok "3DH 0x0A2: wheels $(F x3w "f['w']") km/h, fast spd $(F x3w "f['spd']") (the cluster's 0x1AB says $(J x3w "s['SPD']"))" || ko "x3w $(F x3w "f['w'],f['wok'],f['spd']") $(J x3w "s['SPD']")"
+x3 x3s 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "1000 can0 0A2 8 00 00 00 00 00 00 00 00" "1100 can0 1AB 8 00 00 00 00 00 00 08 00"
+[ "$(F x3s "f['spd']==0 and s['SPD']==4")" = True ] && ok "3DH 0x0A2: an old all-zero frame = standstill (spd 0) even when 0x1AB lags ($(J x3s "s['SPD']") km/h)" || ko "x3s $(F x3s "f['spd']") $(J x3s "s['SPD']")"
+
+# Inster gear selector for N Sound (prnd 0 D, 1 P, 2 R, 3 N): 0x200 B1 bits 3-5; 0x490 is the parking brake and must not count
+x2(){ # x2 <tag> <frame lines...>: an Inster (2D) capture: its family's marker frames, then the lines
+  local tag=$1; shift; : > "$T/$tag.txt"; for k in 1 2 3 4 5 6; do echo "${k}000 can0 1DF 8 33 00 00 00 00 00 00 00" >> "$T/$tag.txt"; echo "${k}001 can0 1AD 8 00 00 00 00 00 00 00 00" >> "$T/$tag.txt"; done
+  for l in "$@"; do echo "$l" >> "$T/$tag.txt"; done; printf 'CARTYPE=AX\nOPTCANDB=Generation2\n' > "$T/$tag.conf"; rp "$T/$tag.txt" "$tag" "$T/$tag.conf"; }
+GR=""; for g in 00:1 A8:0 28:0 B0:3 B8:2; do
+  x2 x2g "6010 can1 200 8 00 ${g%:*} 00 00 07 00 00 00" "6011 can1 490 8 00 00 20 00 00 00 00 00"
+  [ "$(F x2g "p['prnd'],p['ap']")" = "${g#*:} 7" ] || GR="$GR ${g%:*}=$(F x2g "p['prnd'],p['ap']")"; done
+[ -z "$GR" ] && ok "2D gear selector from 0x200: P, D, N, R (READY bit ignored); the parking brake (0x490) does not count" || ko "2D gear:$GR"
+x2 x2h "6010 can1 490 8 00 00 20 00 00 00 00 00"
+[ "$(F x2h "p['prnd'],s['AMB']")" = "-1 11" ] && ok "2D gear unknown until 0x200 came" || ko "x2h $(F x2h "p['prnd']")"
 
 echo "== 4. rate estimate from the real capture =="
-python3 -I - "$CAP" <<'EOS'
+[ $HAVECAP = 1 ] && python3 -I - "$CAP" <<'EOS'
 import sys,os; f=sys.argv[1]; n=os.path.getsize(f); L=open(f).read().splitlines(); t=int(L[-1].split()[0])/1000
 bps=n/t; print("    %d frames, %d B in %.1f s = %.1f KB/s = %.1f MB/h (%.2f GB/day of driving); 50 GB free -> ~%.0f h" % (len(L),n,t,bps/1024,bps*3600/1e6,bps*86400/1e9,50e9/(bps*3600)))
 EOS
+[ $HAVECAP = 1 ] || skip "rate estimate"
 echo "== $pass passed, $fail failed =="
 [ $fail = 0 ]
