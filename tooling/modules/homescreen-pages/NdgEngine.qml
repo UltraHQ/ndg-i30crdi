@@ -91,15 +91,16 @@ Item {
     function mhsgText() {
         if (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) return "--"
         var kw = pg.mhevKwSmooth
+        var aStr = !isNaN(pg.mhevA) ? ((pg.mhevA >= 0 ? "+" : "") + pg.mhevA.toFixed(0) + " A") : ""
         if (pg.isMhsgBoost()) {
             var bkw = Math.abs(kw)
             var bps = bkw * 1.35962
             return "BOOST " + bkw.toFixed(1) + " kW (+" + bps.toFixed(1) + " PS)"
         }
         if (pg.isMhsgRegen()) {
-            return "REKU +" + kw.toFixed(1) + " kW"
+            return "REKU +" + kw.toFixed(1) + " kW" + (aStr !== "" ? (" (" + aStr + ")") : "")
         }
-        return (kw >= 0 ? "+" : "") + kw.toFixed(2) + " kW · Bordnetz"
+        return (kw >= 0 ? "+" : "") + kw.toFixed(2) + " kW · " + (aStr !== "" ? aStr : "Bordnetz")
     }
     function mhsgColor() {
         if (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) return "#8A8F96"
@@ -401,20 +402,26 @@ Item {
     property real col2X: col1W + gap
     property real col3X: col1W + col2W + 2 * gap
 
+    property bool isDbgLayout: !!(hub && hub.debug)
+    property int row1Y: 38
+    property int row1H: isDbgLayout ? 286 : 264
+    property int row2Y: row1Y + row1H + 8
+    property int row2H: isDbgLayout ? 314 : 272
+
     Flickable {
         id: fl; x: 0; y: 0; width: pg.width; height: pg.height - 26
-        contentWidth: pg.width; contentHeight: 580; clip: true
+        contentWidth: pg.width; contentHeight: pg.row2Y + pg.row2H + 4; clip: true
         interactive: contentHeight > height
         flickableDirection: Flickable.VerticalFlick; boundsBehavior: Flickable.StopAtBounds
 
-        Text { id: ttl; x: 0; y: 0; text: "Engine · Oil Temp"; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 32 }
-        Text { x: ttl.width + 18; y: 10; width: pg.availW - ttl.width - 24; elide: Text.ElideRight
+        Text { id: ttl; x: 0; y: 0; text: "Engine · Oil Temp"; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 30 }
+        Text { x: ttl.width + 18; y: 9; width: pg.availW - ttl.width - 24; elide: Text.ElideRight
                text: pg.lbl("1.6 CRDi · live M-CAN + C-CAN")
                color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 18 }
 
         // ==================== ROW 1: OIL TEMP (HERO) | RPM / BOOST & GEAR | TEMPERATURES ====================
         NdgCard {
-            id: oilCard; x: 0; y: 42; width: pg.col1W; height: 262; title: "Engine oil temperature"
+            id: oilCard; x: 0; y: pg.row1Y; width: pg.col1W; height: pg.row1H; title: "Engine oil temperature"
             note: pg.oilSrc !== "" ? pg.oilSrc : "0x492 / 0x15E"
             accent: pg.clusterState === "oil"
 
@@ -481,7 +488,7 @@ Item {
         }
 
         NdgCard {
-            id: boostCard; x: pg.col2X; y: 42; width: pg.col2W; height: 262
+            id: boostCard; x: pg.col2X; y: pg.row1Y; width: pg.col2W; height: pg.row1H
             title: pg.hasBoost ? "Turbo boost · RPM" : "Engine RPM · Gear"
             note: pg.hasBoost ? pg.boostSrc : "EMS11 / TCU"
 
@@ -517,10 +524,10 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 42; width: pg.col3W; height: 262; title: "Temperatures"
+            x: pg.col3X; y: pg.row1Y; width: pg.col3W; height: pg.row1H; title: "Temperatures"
             accent: pg.coolDownSec > 0
             Column {
-                x: 0; y: 0; width: parent.width; spacing: 5
+                x: 0; y: 0; width: parent.width; spacing: 3
                 NdgRow { label: "Coolant"; value: pg.f1(pg.coolC, 1) + " °C"; src: pg.coolSrc }
                 NdgBarMeter { width: parent.width; value: pg.coolC; max: 130; target: 90; fill: pg.warmColor(pg.coolC) }
                 NdgRow { label: "Diesel fuel"; value: pg.f1(pg.fuelC, 1) + " °C"; src: "CAN1 0x545" }
@@ -535,7 +542,7 @@ Item {
                               : (pg.coolDoneTicks > 0
                                  ? "KÜHL · STOP OK"
                                  : (Math.round(pg.turboHeat) + "% · " + (pg.turboHeat >= 35 ? "heiß" : "OK"))))
-                    src: pg.coolDownSec > 0 ? "wartet" : (pg.turboHeat >= 35 ? "bei Stopp Timer" : "")
+                    src: ""
                 }
                 NdgBarMeter {
                     width: parent.width; value: pg.turboHeat; max: 100; target: 35
@@ -546,7 +553,7 @@ Item {
 
         // ==================== ROW 2: POWER/TORQUE/PEDALS | SPEED & G-FORCE | CRDi / 12V ====================
         NdgCard {
-            x: 0; y: 314; width: pg.col1W; height: 266; title: "Power · torque · pedals"
+            x: 0; y: pg.row2Y; width: pg.col1W; height: pg.row2H; title: "Power · torque · pedals"
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 4
                 Row {
@@ -577,7 +584,7 @@ Item {
         }
 
         NdgCard {
-            x: pg.col2X; y: 314; width: pg.col2W; height: 266; title: "Speed · G-Force"
+            x: pg.col2X; y: pg.row2Y; width: pg.col2W; height: pg.row2H; title: "Speed · G-Force"
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 4
                 NdgRow { label: "Speed"; value: pg.f1(pg.spd, 0) + " km/h"; src: "0x4F1 / 0x56E" }
@@ -589,26 +596,32 @@ Item {
         }
 
         NdgCard {
-            x: pg.col3X; y: 314; width: pg.col3W; height: 266
+            x: pg.col3X; y: pg.row2Y; width: pg.col3W; height: pg.row2H
             title: "48 V MHSG · CRDi · 12 V"
-            note: (pg.mhevOk && !isNaN(pg.mhevSoc)) ? ("48V " + Math.round(pg.mhevSoc) + "%") : "0x7E4 / C-CAN"
+            note: (pg.mhevOk && !isNaN(pg.mhevSoc))
+                  ? ("48V " + Math.round(pg.mhevSoc) + "%"
+                     + ((pg.mhevBoostPeakKw > 0 || pg.mhevRegenPeakKw > 0)
+                        ? (" · -" + pg.mhevBoostPeakKw.toFixed(1) + "/+" + pg.mhevRegenPeakKw.toFixed(1) + " kW")
+                        : ""))
+                  : "0x7E4 / C-CAN"
             accent: pg.isMhsgBoost() || pg.isMhsgRegen()
             Column {
                 x: 0; y: 0; width: parent.width; spacing: 3
                 NdgRow {
                     label: "48 V Startergen."
+                    vsize: 22
                     value: pg.mhsgText()
                     valueColor: pg.mhsgColor()
-                    src: (pg.mhevOk && !isNaN(pg.mhevA)) ? ((pg.mhevA >= 0 ? "+" : "") + pg.mhevA.toFixed(0) + " A") : "0x7E4"
+                    src: "0x7E4"
                 }
                 // Bidirectional center-zero 48V MHSG bar: Left = E-Boost (-12..0 kW), Right = Recuperation (0..+12 kW)
                 Item {
-                    width: parent.width; height: 14
+                    width: parent.width; height: 12
                     property real kwClamped: (!pg.mhevOk || isNaN(pg.mhevKwSmooth)) ? 0 : Math.max(-12.0, Math.min(12.0, pg.mhevKwSmooth))
                     property real boostFrac: kwClamped < 0 ? (Math.abs(kwClamped) / 12.0) : 0
                     property real regenFrac: kwClamped > 0 ? (kwClamped / 12.0) : 0
                     Rectangle {
-                        anchors.fill: parent; radius: 7
+                        anchors.fill: parent; radius: 6
                         color: "#181B22"; border.color: "#2C303A"; border.width: 1
                         // Left fill: E-Boost (grows leftward from center)
                         Rectangle {
@@ -637,21 +650,22 @@ Item {
                 }
                 NdgRow {
                     label: "DPF · Glühen"
+                    vsize: 22
                     value: (pg.dpfStat < 0 ? "--" : (pg.dpfStat === 0 ? "OK" : (pg.dpfStat === 1 ? "REGEN" : "CHECK")))
                            + " · " + (pg.glowStat < 0 ? "--" : (pg.glowStat === 1 ? "Vorglühen" : "Aus"))
                     valueColor: (pg.dpfStat > 0 || pg.glowStat === 1) ? "#D9A441" : "#F0F1F2"
-                    src: (pg.mhevBoostPeakKw > 0 || pg.mhevRegenPeakKw > 0)
-                         ? ("-" + pg.mhevBoostPeakKw.toFixed(1) + "/+" + pg.mhevRegenPeakKw.toFixed(1) + " kW")
-                         : "0x492 / 0x260"
+                    src: "0x492 / 0x260"
                 }
                 NdgRow {
                     label: "Common-Rail"
+                    vsize: 22
                     value: isNaN(pg.railBar) ? "--"
                            : (Math.round(pg.railBar) + " bar" + (!isNaN(pg.railTgt) ? (" (Soll " + Math.round(pg.railTgt) + ")") : ""))
                     src: "0x5CF"
                 }
                 NdgRow {
                     label: "Einspritzung"
+                    vsize: 22
                     value: isNaN(pg.injMg) ? "--"
                            : (pg.injMg <= 0.1
                               ? "0.0 mg · Schub"
@@ -660,11 +674,12 @@ Item {
                 }
                 NdgRow {
                     label: "12 V Bordnetz"
+                    vsize: 21
                     value: pg.f1(pg.vb12, 2) + " V"
                            + (isNaN(pg.ibsA) ? "" : (" · " + (pg.ibsA >= 0 ? "+" : "") + pg.ibsA.toFixed(1) + " A"))
                            + (isNaN(pg.ibsW) ? "" : (" (" + (pg.ibsW >= 0 ? "+" : "") + Math.round(pg.ibsW) + " W)"))
                     valueColor: isNaN(pg.ibsA) ? "#F0F1F2" : (pg.ibsA >= 0 ? "#5BD17A" : "#D9A441")
-                    src: isNaN(pg.v12Soc) ? "0x549" : (Math.round(pg.v12Soc) + "%")
+                    src: "0x549"
                 }
             }
         }
