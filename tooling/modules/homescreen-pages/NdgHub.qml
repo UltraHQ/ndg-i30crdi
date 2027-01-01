@@ -327,6 +327,15 @@ Item {
     function startLcdCare(mode, sec) {
         hub.lcdCareMode = mode
         hub.lcdCareSec = sec
+        try {
+            if (typeof ndgLcdCareGlobal !== "undefined" && ndgLcdCareGlobal) {
+                ndgLcdCareGlobal.careHub = hub
+                ndgLcdCareGlobal.careMode = mode
+                ndgLcdCareGlobal.careSec = sec
+                ndgLcdCareGlobal.active = true
+                return
+            }
+        } catch (e) {}
         hub.lcdCareActive = true
     }
     Loader {

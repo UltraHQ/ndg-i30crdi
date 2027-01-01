@@ -1547,52 +1547,81 @@ Item {
 
     height: fullSize ? 720 : 630
     width: 640
+    clip: true
 
-    // Deep Material 3 dark base + subtle blurred album art backdrop
-    Item {
-        id: item_BG
-        height: fullSize ? 720 : 630
-        width: 640
-
-        Rectangle {
-            id: bg
-            anchors.fill: parent
-            color: "#0C0F16"
-        }
-
-        Image {
-            id: album_art
-            source: isCoverArt ? imageSource : ""
-            width: 640
-            height: fullSize ? 720 : 630
-            cache: false
-            opacity: isCoverArt ? 0.32 : 0.0
-            fillMode: Image.PreserveAspectCrop
-            visible: !isLastMediaSource && !isSoundOfNature && isCoverArt
-        }
-    }
-
-    GaussianBlur {
-        id: cover_art_blur
-        anchors.fill: item_BG
-        source: !isSoundOfNature ? item_BG : ""
-        radius: 32
-        samples: 20
-        deviation: 12
-        visible: !isLastMediaSource && !isSoundOfNature && root.isCoverArt
-    }
-
-    // Elevated Material 3 frosted dark card container
+    // Deep Material 3 dark base behind the rounded card
     Rectangle {
+        anchors.fill: parent
+        color: "#090C12"
+    }
+
+    // Elevated Material 3 frosted dark card container (with clipped blurred album art strictly inside)
+    Item {
+        id: cardFrame
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 16
         anchors.topMargin: 14
         anchors.bottomMargin: 8
-        radius: 28
-        color: "#C412161F"
-        border.color: "#22FFFFFF"
-        border.width: 1
+        clip: true
+
+        Item {
+            id: item_BG
+            anchors.fill: parent
+            clip: true
+            visible: false
+
+            Rectangle {
+                id: bg
+                anchors.fill: parent
+                color: "#111620"
+            }
+
+            Image {
+                id: album_art
+                anchors.fill: parent
+                clip: true
+                source: isCoverArt ? imageSource : ""
+                sourceSize.width: 320
+                sourceSize.height: 320
+                cache: false
+                opacity: isCoverArt ? 0.34 : 0.0
+                fillMode: Image.PreserveAspectCrop
+                visible: !isLastMediaSource && !isSoundOfNature && isCoverArt
+            }
+        }
+
+        GaussianBlur {
+            id: cover_art_blur
+            anchors.fill: parent
+            source: item_BG
+            radius: 32
+            samples: 20
+            deviation: 12
+            visible: false
+        }
+
+        Rectangle {
+            id: cardMask
+            anchors.fill: parent
+            radius: 28
+            color: "black"
+            visible: false
+        }
+
+        OpacityMask {
+            anchors.fill: parent
+            source: (!isLastMediaSource && !isSoundOfNature && root.isCoverArt) ? cover_art_blur : item_BG
+            maskSource: cardMask
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 28
+            color: "#A812161F"
+            border.color: "#28FFFFFF"
+            border.width: 1
+        }
     }
 
     // Soft elevation shadow behind rounded album cover
@@ -1600,37 +1629,47 @@ Item {
         visible: !isLastMediaSource && !isSoundOfNature && isShowCoverArt && isCoverArt
         anchors.centerIn: coverArtBox
         anchors.verticalCenterOffset: 8
-        width: 242; height: 242; radius: 28
+        width: 226; height: 226; radius: 28
         color: "#77000000"
     }
 
-    // Rounded Material 3 album artwork
+    // Rounded Material 3 album artwork (strictly clipped to 228x228 even for 16:9 thumbnails)
     Item {
         id: coverArtBox
-        width: 244; height: 244
+        width: 228; height: 228
+        clip: true
         anchors {
             top: parent.top
             topMargin: {
                 if ((MediaWidgetModelAW.disableFeature || MediaWidgetModelAW.isPhoneProjectionIsRunning || isLastMediaSource)) {
                     if (isIncommingCall) return fullSize ? 168 : 124
-                    return fullSize ? 220 : 176
+                    return fullSize ? 216 : 172
                 }
-                if (MediaWidgetModelAW.isAVOFF) return fullSize ? 216 : 152
+                if (MediaWidgetModelAW.isAVOFF) return fullSize ? 212 : 148
                 if (!MediaWidgetModelAW.isSSOSD && !MediaWidgetModelAW.disableFeature) return fullSize ? 168 : 124
-                return fullSize ? 210 : 148
+                return fullSize ? 206 : 144
             }
             horizontalCenter: parent.horizontalCenter
         }
         visible: !isLastMediaSource && !isSoundOfNature && isShowCoverArt
 
-        Image {
-            id: cover_art
+        Item {
+            id: coverArtClip
             anchors.fill: parent
-            source: isLastMediaSource ? ("image://" + ImageProviderID + RESOURCE.split_bg_me_acc + dayNightSuffixAW) : imageSource
-            fillMode: isCoverArt ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-            cache: false
-            smooth: true
+            clip: true
             visible: !isCoverArt
+
+            Image {
+                id: cover_art
+                anchors.fill: parent
+                clip: true
+                source: isLastMediaSource ? ("image://" + ImageProviderID + RESOURCE.split_bg_me_acc + dayNightSuffixAW) : imageSource
+                sourceSize.width: 256
+                sourceSize.height: 256
+                fillMode: isCoverArt ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                cache: false
+                smooth: true
+            }
         }
 
         Rectangle {
@@ -1643,7 +1682,7 @@ Item {
 
         OpacityMask {
             anchors.fill: parent
-            source: cover_art
+            source: coverArtClip
             maskSource: artMask
             visible: isCoverArt
         }

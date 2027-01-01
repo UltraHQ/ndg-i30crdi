@@ -28,6 +28,29 @@
         onCloseRequested: ndgAdminOverlayLoader.active = false
     }
     Loader {
+        id: ndgLcdCareGlobal
+        z: 9998
+        anchors.fill: parent
+        active: false
+        property int careMode: 0
+        property int careSec: 300
+        property var careHub: null
+        source: active ? "file:///tmp/.ndg_hs/NdgLcdCareOverlay.qml" : ""
+        onLoaded: {
+            if (item) {
+                item.hub = careHub
+                item.mode = careMode
+                item.totalSec = careSec
+            }
+        }
+        onStatusChanged: { if (status === Loader.Error) { console.log("NDG lcd care: load error"); active = false } }
+    }
+    Connections {
+        target: ndgLcdCareGlobal.item
+        ignoreUnknownSignals: true
+        onFinished: ndgLcdCareGlobal.active = false
+    }
+    Loader {
         id: ndgNModeBridgeLoader
         active: true
         source: "file:///tmp/.ndg_hs/NdgNModeBridge.qml"

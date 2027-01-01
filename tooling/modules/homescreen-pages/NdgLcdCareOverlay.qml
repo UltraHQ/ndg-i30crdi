@@ -21,8 +21,33 @@ Item {
 
     readonly property var rgbwColors: ["#FF0000", "#00FF00", "#0000FF", "#FFFFFF", "#000000", "#00FFFF", "#FF00FF", "#FFFF00"]
     property color bgColor: "#000000"
+    property bool prevShowStatusbar: true
 
     signal finished()
+
+    Component.onCompleted: {
+        try {
+            if (typeof AppHomeModel !== "undefined" && AppHomeModel && AppHomeModel.showStatusbar !== undefined) {
+                ov.prevShowStatusbar = !!AppHomeModel.showStatusbar
+                AppHomeModel.showStatusbar = false
+            }
+        } catch (e) {}
+        try {
+            if (typeof AppHomeEngine !== "undefined" && AppHomeEngine && AppHomeEngine.requestShowStatusBarBG)
+                AppHomeEngine.requestShowStatusBarBG(false)
+        } catch (e) {}
+    }
+
+    Component.onDestruction: {
+        try {
+            if (typeof AppHomeModel !== "undefined" && AppHomeModel && AppHomeModel.showStatusbar !== undefined)
+                AppHomeModel.showStatusbar = ov.prevShowStatusbar
+        } catch (e) {}
+        try {
+            if (typeof AppHomeEngine !== "undefined" && AppHomeEngine && AppHomeEngine.requestShowStatusBarBG)
+                AppHomeEngine.requestShowStatusBarBG(true)
+        } catch (e) {}
+    }
 
     function activePhase() {
         if (ov.mode !== 0) return ov.mode

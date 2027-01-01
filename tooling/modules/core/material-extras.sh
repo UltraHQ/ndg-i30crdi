@@ -855,6 +855,8 @@ Item {
     property bool isNotSupportWeather: (AppHomeModel.region === AppHome_Enum.E_CountryVariantAustralia && !AppHomeModel.teleVariantFlg) || (AppHomeModel.teleVariantFlg && !(AppHomeModel.WISService && (AppHomeModel.provStatus_valet === 2 || AppHomeModel.provStatus_valet === 3 || AppHomeModel.provStatus_valet === 4)))
     property bool oilOk: false
     property real oilTempC: 0.0
+    property bool ambOk: false
+    property real ambTempC: 99.0
     signal setButtonWidgetActive(bool value)
 
     function getAMPMText() {
@@ -900,6 +902,12 @@ Item {
                     itemPage0.oilOk = true
                 } else {
                     itemPage0.oilOk = false
+                }
+                if (j && j.AMB_OK === 1 && j.AMB !== undefined && !isNaN(j.AMB)) {
+                    itemPage0.ambTempC = Number(j.AMB)
+                    itemPage0.ambOk = true
+                } else {
+                    itemPage0.ambOk = false
                 }
             }
             x.open("GET", "file:///tmp/.ndg_can.json", true)
@@ -1068,6 +1076,57 @@ Item {
                 font.bold: true
                 color: parent.isHot ? "#FF9488" : (parent.isWarm ? "#7CE89A" : (parent.isCold ? "#90CAF9" : "#D6E0F0"))
                 text: "Öl " + Math.round(itemPage0.oilTempC) + " °C"
+            }
+        }
+
+        // Material 3 Ice-Warning ("Glättegefahr") Pill when outside temp <= 4 °C (CAN0 0x1DF AMB)
+        Rectangle {
+            id: icePill
+            visible: itemPage0.ambOk && itemPage0.ambTempC <= 4.0
+            height: 40
+            radius: 20
+            width: visible ? Math.max(170, iceLabel.implicitWidth + 50) : 0
+            property bool isSubZero: itemPage0.ambTempC <= 0.0
+            color: isSubZero ? "#3838BDF8" : "#2638BDF8"
+            border.color: isSubZero ? "#AA7DD3FC" : "#6638BDF8"
+            border.width: 1
+
+            Canvas {
+                id: iceIcon
+                width: 18; height: 18
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    var c = getContext("2d")
+                    if (!c) return
+                    c.reset()
+                    c.strokeStyle = "#7DD3FC"
+                    c.lineWidth = 1.8
+                    c.lineCap = "round"
+                    var cx = 9, cy = 9, r = 7.2
+                    for (var i = 0; i < 3; i++) {
+                        var a = i * Math.PI / 3.0
+                        var dx = Math.cos(a) * r, dy = Math.sin(a) * r
+                        c.beginPath(); c.moveTo(cx - dx, cy - dy); c.lineTo(cx + dx, cy + dy); c.stroke()
+                        // Tiny snowflake branch ticks at both ends
+                        for (var s = -1; s <= 1; s += 2) {
+                            var bx = cx + s * dx * 0.62, by = cy + s * dy * 0.62
+                            var a1 = a + 0.65, a2 = a - 0.65
+                            c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + s * Math.cos(a1) * 2.6, by + s * Math.sin(a1) * 2.6); c.stroke()
+                            c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + s * Math.cos(a2) * 2.6, by + s * Math.sin(a2) * 2.6); c.stroke()
+                        }
+                    }
+                }
+            }
+
+            QText {
+                id: iceLabel
+                anchors.left: iceIcon.right; anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: parent.isSubZero ? "#E0F2FE" : "#BAE6FD"
+                text: "Glättegefahr · " + Math.round(itemPage0.ambTempC) + " °C"
             }
         }
     }
