@@ -10,6 +10,7 @@ Item {
     width: 0; height: 0; visible: false
 
     property var adminOverlay: null
+    property var liveStore: null
     property string lastKeyCmd: ""
     property int trackUi: 0
     property int crdiFeed: 1
@@ -18,6 +19,14 @@ Item {
     property real lastFastT: -1
     property real lastSlowT: -1
     property int gTick: 1
+    property double latZero: 0.0
+    property double lonZero: 0.0
+    property bool zeroInit: false
+    property double emaLatG: 0.0
+    property double emaLonG: 0.0
+    property double emaBoostBar: 0.0
+    property double emaPs: 0.0
+    property double emaNm: 0.0
 
     function hasModel() {
         try { return typeof AppNModeModel !== "undefined" && AppNModeModel !== null } catch (e) { return false }
@@ -104,6 +113,7 @@ Item {
                 if (!t) return
                 br.trackUi = br.parseConfInt(t, "NMODE_TRACK_UI", 0)
                 br.crdiFeed = br.parseConfInt(t, "NMODE_CRDI_FEED", 1)
+                if (br.liveStore && br.crdiFeed !== 1) br.liveStore.active = false
                 br.applyTrackUi()
             })
         }
@@ -159,17 +169,44 @@ Item {
                         AppNModeModel.calculationSpeed()
                     }
                     if (f.eok === 1 && !isNaN(f.lat) && !isNaN(f.lon)) {
-                        // ESP12 (can1:0x220) reports m/s^2; convert to g and feed writable AppNModeModel G-Force properties
-                        var latG = (spd >= 3) ? br.clamp(Number(f.lat) / 9.80665, -2.0, 2.0) : 0.0
-                        var lonG = (spd >= 3) ? br.clamp(Number(f.lon) / 9.80665, -2.0, 2.0) : 0.0
-                        AppNModeModel.latAccelCAN = Math.round(latG * 1000.0)
-                        AppNModeModel.longAccelCAN = Math.round(lonG * 1000.0)
+                        // ESP12 (can1:0x220) reports m/s^2; auto-zero static mounting/slope bias while standing still (< 2 km/h)
+                        var rawLatG = br.clamp(Number(f.lat) / 9.80665, -2.0, 2.0)
+                        var rawLonG = br.clamp(Number(f.lon) / 9.80665, -2.0, 2.0)
+                        if (spd < 2.0) {
+                            if (!br.zeroInit) {
+                                br.latZero = br.clamp(rawLatG, -0.25, 0.25)
+                                br.lonZero = br.clamp(rawLonG, -0.25, 0.25)
+                                br.zeroInit = true
+                            } else {
+                                br.latZero = br.clamp(br.latZero * 0.92 + rawLatG * 0.08, -0.25, 0.25)
+                                br.lonZero = br.clamp(br.lonZero * 0.92 + rawLonG * 0.08, -0.25, 0.25)
+                            }
+                            br.emaLatG = 0.0
+                            br.emaLonG = 0.0
+                        } else {
+                            var adjLat = br.clamp(rawLatG - br.latZero, -2.0, 2.0)
+                            var adjLon = br.clamp(rawLonG - br.lonZero, -2.0, 2.0)
+                            br.emaLatG = br.emaLatG * 0.68 + adjLat * 0.32
+                            br.emaLonG = br.emaLonG * 0.68 + adjLon * 0.32
+                        }
+                        var latG = (Math.abs(br.emaLatG) < 0.025) ? 0.0 : br.emaLatG
+                        var lonG = (Math.abs(br.emaLonG) < 0.025) ? 0.0 : br.emaLonG
                         var gx = Math.round(latG * 111.0)
                         var gy = Math.round(lonG * 111.0)
-                        var gr = Math.sqrt(gx * gx + gy * gy)
-                        if (gr > 222) { gx = Math.round(gx * 222.0 / gr); gy = Math.round(gy * 222.0 / gr) }
-                        AppNModeModel.curGForceValue = Qt.point(gx, gy)
+                        var gr2 = Math.sqrt(gx * gx + gy * gy)
+                        if (gr2 > 222) { gx = Math.round(gx * 222.0 / gr2); gy = Math.round(gy * 222.0 / gr2) }
+                        var pt = Qt.point(gx, gy)
                         br.gTick = (br.gTick >= 1000000) ? 1 : (br.gTick + 1)
+                        if (br.liveStore) {
+                            br.liveStore.latG = latG
+                            br.liveStore.lonG = lonG
+                            br.liveStore.gPt = pt
+                            br.liveStore.gTick = br.gTick
+                            br.liveStore.active = true
+                        }
+                        AppNModeModel.latAccelCAN = Math.round(latG * 1000.0)
+                        AppNModeModel.longAccelCAN = Math.round(lonG * 1000.0)
+                        AppNModeModel.curGForceValue = pt
                         AppNModeModel.currentIndexGForce = br.gTick
                     }
                     if (f.ice && !isNaN(f.ice.brk) && (f.eok === 1 || f.ice.ok === 1)) {
@@ -179,19 +216,37 @@ Item {
                     }
                     if (f.ice && f.ice.ok === 1) {
                         var rpm = Number(f.ice.rpm)
+                        var thr = !isNaN(f.ice.thr) ? br.clamp(Number(f.ice.thr), 0.0, 100.0) : 0.0
+                        var idling = (spd < 2.0 && thr < 1.5)
                         if (!isNaN(rpm) && rpm >= 0) {
                             // slotN: rpm = raw * 0.25
                             AppNModeModel.slotN(br.clamp(Math.round(rpm * 4.0), 0, 65535))
                         }
                         if (br.hasBoost && !isNaN(f.ice.bst)) {
-                            // calculationTurboBoost: kPa = (raw * 1.322 - 1012.3666) / 10
-                            var bstBar = Math.max(0.0, Number(f.ice.bst))
+                            // EMA-smoothed boost with 0.04 bar (~0.6 PSI) idle/overrun deadzone -> zero 0/1/2 PSI flicker
+                            var rawBst = Math.max(0.0, Number(f.ice.bst))
+                            br.emaBoostBar = br.emaBoostBar * 0.68 + rawBst * 0.32
+                            var bstBar = (idling || br.emaBoostBar < 0.04) ? 0.0 : br.emaBoostBar
+                            if (br.liveStore) {
+                                br.liveStore.turboKpa = bstBar * 100.0
+                                br.liveStore.active = true
+                            }
                             var bstRaw = br.clamp(Math.round((1012.3666 + bstBar * 1000.0) / 1.322), 0, 3097)
                             AppNModeModel.slotCR_Ems_BstPre(bstRaw)
                         }
                         if (!isNaN(f.ice.nm)) {
-                            // calculationTorque: Nm = tq_stnd(400) * (tqi_acor - tqfr(0)) / 100, tqi_acor = raw * 0.390625
-                            var nm = br.clamp(Number(f.ice.nm), 0.0, 400.0)
+                            // EMA-smoothed torque & power with idle deadzone -> zero 0/1/2 PS flicker
+                            var rawNm = br.clamp(Number(f.ice.nm), 0.0, 400.0)
+                            var rawPs = !isNaN(f.ice.ps) ? br.clamp(Number(f.ice.ps), 0.0, 300.0) : (rawNm * Math.max(0.0, rpm) / 7023.5)
+                            br.emaNm = br.emaNm * 0.72 + rawNm * 0.28
+                            br.emaPs = br.emaPs * 0.72 + rawPs * 0.28
+                            var nm = (idling || br.emaNm < 5.0) ? 0.0 : br.emaNm
+                            var ps = (idling || br.emaPs < 2.5) ? 0.0 : br.emaPs
+                            if (br.liveStore) {
+                                br.liveStore.torqueNm = nm
+                                br.liveStore.powerPs = ps
+                                br.liveStore.active = true
+                            }
                             var tqiRaw = br.clamp(Math.round(nm / 400.0 * 100.0 / 0.390625), 0, 255)
                             AppNModeModel.slotTQI_ACOR(tqiRaw)
                             AppNModeModel.slotTQI(tqiRaw)
@@ -199,7 +254,7 @@ Item {
                         }
                         if (!isNaN(f.ice.thr)) {
                             // calculationThrottle: pct = raw * 0.3906
-                            var thrRaw = br.clamp(Math.round(br.clamp(Number(f.ice.thr), 0.0, 100.0) / 0.3906), 0, 255)
+                            var thrRaw = br.clamp(Math.round(thr / 0.3906), 0, 255)
                             AppNModeModel.slotPV_AV_CAN(thrRaw)
                         }
                         var gr = f.ice.gr !== undefined ? Number(f.ice.gr) : 0

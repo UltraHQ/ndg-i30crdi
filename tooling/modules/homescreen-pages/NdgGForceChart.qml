@@ -24,7 +24,7 @@ Canvas {
     property int deltaX: sizePoint / 2
     property int deltaY: sizePoint / 2
 
-    property point hightLightPoint: AppNModeModel.curGForceValue
+    property point hightLightPoint: (typeof ndgLive !== "undefined" && ndgLive && ndgLive.active) ? ndgLive.gPt : AppNModeModel.curGForceValue
 
     onPaint: {
         painChart(ctx)
@@ -39,21 +39,33 @@ Canvas {
         canvas.requestPaint()
     }
 
+    function pushPoint(p) {
+        if (p && (Math.abs(p.x) >= 3 || Math.abs(p.y) >= 3)) {
+            var a = canvas.ndgHist
+            a.push({x: p.x, y: p.y})
+            if (a.length > 160) a.shift()
+            canvas.ndgHist = a
+        }
+        canvas.requestPaint()
+    }
+
+    Connections {
+        target: (typeof ndgLive !== "undefined" && ndgLive) ? ndgLive : null
+        ignoreUnknownSignals: true
+        onGTickChanged: {
+            if (ndgLive && ndgLive.active) canvas.pushPoint(ndgLive.gPt)
+        }
+    }
+
     Connections {
         target: AppNModeModel
         onCurrentIndexGForceChanged: {
             if (AppNModeModel.currentIndexGForce === 0) {
                 canvas.ndgHist = []
-            } else {
-                var p = AppNModeModel.curGForceValue
-                if (p && (Math.abs(p.x) >= 3 || Math.abs(p.y) >= 3)) {
-                    var a = canvas.ndgHist
-                    a.push({x: p.x, y: p.y})
-                    if (a.length > 160) a.shift()
-                    canvas.ndgHist = a
-                }
+                canvas.requestPaint()
+            } else if (!(typeof ndgLive !== "undefined" && ndgLive && ndgLive.active)) {
+                canvas.pushPoint(AppNModeModel.curGForceValue)
             }
-            canvas.requestPaint()
         }
     }
 

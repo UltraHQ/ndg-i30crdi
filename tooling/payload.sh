@@ -435,7 +435,7 @@ if [ "$HUB" = 1 ]; then
           else echo "  WARN: bind of qml_new2.0 main.qml failed - N-Mode bridge inactive" >>"$L"; fi
         else echo "  ABORT: injected main.qml looks wrong (bridge=$NMN lines $NMO->$NML) - left stock" >>"$L"; fi
       fi
-      # Bind CRDi ESP12 G-Force feed into N-Mode G-Force QML views (RAM-only; i30 CRDi lacks YRS11/12)
+      # Bind CRDi C-CAN G-Force & Power/Torque/Turbo feed via main.qml root ndgLive object (100% immune to C++ M-CAN 0x15F/YRS11 overwrites)
       for _gf in \
         NMode/Q_Nmode_GForce.qml \
         NMode/Gauges/GForce.qml \
@@ -444,11 +444,29 @@ if [ "$HUB" = 1 ]; then
         _gq="/app/share/AppHomeScreen/qml_new2.0/$_gf"
         _gc="$HSD/gf_$(basename "$_gf")"
         if [ -f "$_gq" ] && ! is_mnt "$_gq"; then
-          sed -e 's/AppNModeModel\.currentLatAccelGForce/(AppNModeModel.latAccelCAN\/1000.0)/g' \
-              -e 's/AppNModeModel\.currentLongAccelGForce/(AppNModeModel.longAccelCAN\/1000.0)/g' \
+          sed -e 's/AppNModeModel\.currentLatAccelGForce/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.latG : AppNModeModel.currentLatAccelGForce)/g' \
+              -e 's/AppNModeModel\.currentLongAccelGForce/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.lonG : AppNModeModel.currentLongAccelGForce)/g' \
+              -e 's/AppNModeModel\.curGForceValue/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.gPt : AppNModeModel.curGForceValue)/g' \
               "$_gq" > "$_gc"
           if [ -s "$_gc" ] && mount --bind "$_gc" "$_gq" 2>>"$L"; then
             echo "$_gq" >> "$MSTATE"
+          fi
+        fi
+      done
+      for _nw in \
+        NMode/Main_Screen_N_Mode.qml \
+        NMode/Component/trackWidgetCommon/Q_Turbo_Widget.qml \
+        NMode/Component/trackWidgetCommon/Q_Power_Widget.qml \
+        NMode/Component/trackWidgetCommon/Q_Torque_Widget.qml; do
+        _nq="/app/share/AppHomeScreen/qml_new2.0/$_nw"
+        _nc="$HSD/nw_$(basename "$_nw")"
+        if [ -f "$_nq" ] && ! is_mnt "$_nq"; then
+          sed -e 's/AppNModeModel\.recentValueTurbo/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.turboKpa : AppNModeModel.recentValueTurbo)/g' \
+              -e 's/AppNModeModel\.recentValuePower/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.powerPs : AppNModeModel.recentValuePower)/g' \
+              -e 's/AppNModeModel\.recentValueTorque/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.torqueNm : AppNModeModel.recentValueTorque)/g' \
+              "$_nq" > "$_nc"
+          if [ -s "$_nc" ] && mount --bind "$_nc" "$_nq" 2>>"$L"; then
+            echo "$_nq" >> "$MSTATE"
           fi
         fi
       done
