@@ -281,7 +281,7 @@ static const char NDG_WEB_INDEX_HTML[] =
 "<input id=\"osdTag\" value=\"MOTOR · 90 °C\" placeholder=\"Tag (optional)\" style=\"width:140px;background:#0F141D;border:1px solid #2A3446;border-radius:10px;padding:8px 10px;color:#E8EEF7;font-size:13px\">"
 "<select id=\"osdSty\" style=\"background:#0F141D;border:1px solid #2A3446;border-radius:10px;padding:8px;color:#E8EEF7;font-size:13px\"><option value=\"oil\">Öl / Grün</option><option value=\"ok\">Erfolg</option><option value=\"info\">Info</option><option value=\"warn\">Warnung</option><option value=\"alert\">Alarm</option></select>"
 "</div>"
-"<input id=\"osdMsg\" value=\"Optimale Öltemperatur erreicht (90 °C) — Motor warm\" placeholder=\"Popup-Nachricht…\" style=\"width:100%;box-sizing:border-box;background:#0F141D;border:1px solid #2A3446;border-radius:10px;padding:9px 11px;color:#E8EEF7;font-size:13.5px;margin-bottom:8px\">"
+"<input id=\"osdMsg\" value=\"Optimale Öltemperatur erreicht (90°C)\" placeholder=\"Popup-Nachricht…\" style=\"width:100%;box-sizing:border-box;background:#0F141D;border:1px solid #2A3446;border-radius:10px;padding:9px 11px;color:#E8EEF7;font-size:13.5px;margin-bottom:8px\">"
 "<div class=\"btnrow\"><button class=\"btn okb\" onclick=\"sendOsd()\">💬 Top-Popup aufs Auto-Display senden</button></div>"
 "</div>"
 "<div class=\"card\"><h3>Versteckte Werksmenüs (ohne PIN)</h3>"

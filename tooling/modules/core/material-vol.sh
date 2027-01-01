@@ -589,10 +589,11 @@ Item {
 
     property int priority: AppOSDEngine.getPriority()
     property int infoCode: AppOSDEngine.getInfo()
-    property bool isNdgOk: infoCode === 901 || infoCode === 902
+    property string rawB: AppOSDEngine.getStringB()
+    property bool hasGreenDot: infoCode === 902 || rawB.indexOf("\uD83D\uDFE2") === 0
+    property bool isNdgOk: infoCode === 901 || infoCode === 902 || hasGreenDot
     property bool isNdgWarn: infoCode === 903
     property bool isNdgAlert: infoCode === 904
-    property string rawB: AppOSDEngine.getStringB()
     property string msgStr: {
         var s = rawB + AppOSDEngine.language
         if (s === "Auto defog system On") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AUTO_DEFOG_ON_OSD")
@@ -601,7 +602,8 @@ Item {
         if (s === "Smart ventilation Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_SMART_VENTILATION_OFF_OSD")
         if (s === "Air clean system On") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AIR_CLEAN_ON_OSD")
         if (s === "Air clean system Off") return qsTranslate("QMLTranslationModel", "STR_CLIMATE_AIR_CLEAN_OFF_OSD")
-        return qsTr(rawB) + AppOSDEngine.language
+        var clean = rawB.replace(/^\uD83D\uDFE2\s*/, "")
+        return qsTr(clean) + AppOSDEngine.language
     }
     property bool isWarn: priority === 1 || priority === 2 || isNdgAlert
     property bool hasAnyIcon: icon.visible || ndgToastGlyph.visible
@@ -664,16 +666,15 @@ Item {
                         ctx.reset()
                         ctx.strokeStyle = "#5BD17A"
                         ctx.fillStyle = "#5BD17A"
-                        if (root.infoCode === 902) {
+                        if (root.hasGreenDot) {
+                            ctx.fillStyle = "#34D399"
                             ctx.beginPath()
-                            ctx.arc(12, 17.5, 3.8, 0, Math.PI * 2)
+                            ctx.arc(12, 12, 9.0, 0, Math.PI * 2)
                             ctx.fill()
-                            ctx.fillRect(10.3, 4.0, 3.4, 11.5)
+                            ctx.fillStyle = "#6EE7B7"
                             ctx.beginPath()
-                            ctx.arc(12, 4.0, 1.7, 0, Math.PI * 2)
+                            ctx.arc(9.4, 9.2, 3.0, 0, Math.PI * 2)
                             ctx.fill()
-                            ctx.fillRect(15.2, 6.0, 2.8, 1.6)
-                            ctx.fillRect(15.2, 9.5, 2.2, 1.6)
                         } else {
                             ctx.lineWidth = 2.6
                             ctx.lineCap = "round"
@@ -729,11 +730,13 @@ Item {
 
     property int priority: AppOSDEngine.getPriority()
     property int infoCode: AppOSDEngine.getInfo()
-    property bool isNdgOk: infoCode === 901 || infoCode === 902
+    property string rawB: AppOSDEngine.getStringB()
+    property bool hasGreenDot: infoCode === 902 || rawB.indexOf("\uD83D\uDFE2") === 0
+    property bool isNdgOk: infoCode === 901 || infoCode === 902 || hasGreenDot
     property bool isNdgWarn: infoCode === 903
     property bool isNdgAlert: infoCode === 904 || priority === 1
     property string srcStr: qsTr(AppOSDEngine.getStringA()) + AppOSDEngine.language
-    property string bodyStr: qsTr(AppOSDEngine.getStringB()) + AppOSDEngine.language
+    property string bodyStr: qsTr(rawB.replace(/^\uD83D\uDFE2\s*/, "")) + AppOSDEngine.language
     property bool isFocusEvt: AppOSDEngine.getEvent() === 41
     property int pillW: DEVICE_WIDTH === 1920 ? 1380 : 1020
 
@@ -800,16 +803,15 @@ Item {
                         ctx.scale(s, s)
                         ctx.strokeStyle = "#5BD17A"
                         ctx.fillStyle = "#5BD17A"
-                        if (root.infoCode === 902) {
+                        if (root.hasGreenDot) {
+                            ctx.fillStyle = "#34D399"
                             ctx.beginPath()
-                            ctx.arc(12, 17.5, 3.8, 0, Math.PI * 2)
+                            ctx.arc(12, 12, 9.0, 0, Math.PI * 2)
                             ctx.fill()
-                            ctx.fillRect(10.3, 4.0, 3.4, 11.5)
+                            ctx.fillStyle = "#6EE7B7"
                             ctx.beginPath()
-                            ctx.arc(12, 4.0, 1.7, 0, Math.PI * 2)
+                            ctx.arc(9.4, 9.2, 3.0, 0, Math.PI * 2)
                             ctx.fill()
-                            ctx.fillRect(15.2, 6.0, 2.8, 1.6)
-                            ctx.fillRect(15.2, 9.5, 2.2, 1.6)
                         } else {
                             ctx.lineWidth = 2.6
                             ctx.lineCap = "round"

@@ -25,11 +25,11 @@ if [ $# -eq 0 ]; then
   _oil=$(sed -n 's/.*"OIL_C":\([-0-9.]*\).*/\1/p' /tmp/.ndg_can.json 2>/dev/null | head -n 1)
   if [ -n "$_oil" ]; then
     _oil_int=$(printf '%.0f' "$_oil" 2>/dev/null || echo "90")
-    _msg="Optimale Öltemperatur erreicht (aktuell ${_oil_int} °C) — Motor warm"
+    _msg="Optimale Öltemperatur erreicht (${_oil_int}°C)"
   else
-    _msg="Optimale Öltemperatur erreicht (90 °C) — Motor warm"
+    _msg="Optimale Öltemperatur erreicht (90°C)"
   fi
-  "$BIN" "$_msg" --tag "MOTOR · 90 °C" --style oil --ms 5000 >>"$L" 2>&1 && echo "Top-Popup gesendet" || echo "Popup fehlgeschlagen"
+  "$BIN" "$_msg" --style oil --ms 5000 >>"$L" 2>&1 && echo "Top-Popup gesendet" || echo "Popup fehlgeschlagen"
   exit 0
 fi
 

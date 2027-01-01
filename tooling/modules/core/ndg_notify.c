@@ -520,12 +520,12 @@ static int run_oil_daemon(void) {
 
         if (oil_step(&st, have_oil, oil_c, have_rpm, rpm)) {
             char msg[160];
-            snprintf(msg, sizeof(msg), "Optimale Öltemperatur erreicht (%.0f °C) — Motor warm", oil_c);
-            int rc = send_osd_notification("MOTOR · 90 °C", msg, STYLE_OIL, 5500);
+            snprintf(msg, sizeof(msg), "Optimale Öltemperatur erreicht (%.0f°C)", oil_c);
+            int rc = send_osd_notification("", msg, STYLE_OIL, 5500);
             if (rc < 0) {
                 /* Retry once after 1.5 s if AppOSDManager was mid-reload */
                 usleep(1500000);
-                (void)send_osd_notification("MOTOR · 90 °C", msg, STYLE_OIL, 5500);
+                (void)send_osd_notification("", msg, STYLE_OIL, 5500);
             }
         }
 
