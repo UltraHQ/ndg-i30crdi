@@ -58,7 +58,7 @@ NEWVER=$(sed -n 's/^NDG_VER=//p; s/^ver=//p' "$SRC/ndg-build.conf" 2>/dev/null |
 
 set_stat "installing" "Kopiere $NEWVER auf USB-Stick (Einstellungen bleiben erhalten)..."
 # Copy everything EXCEPT ndg-settings.conf so user tweaks & preferences are preserved
-for _item in payload.sh ndg_runner.sh run_stuff.sh ndg-build.conf ndg-settings.default.conf ndg-support.conf README.txt; do
+for _item in payload.sh ndg_runner.sh run_stuff.sh ndg-build.conf ndg-files.lst ndg-settings.default.conf ndg-support.conf README.txt; do
   [ -f "$SRC/$_item" ] && cp -f "$SRC/$_item" "$USB_ROOT/$_item" 2>>"$L"
 done
 for _dir in bin modules homescreen-pages payloads; do
@@ -111,6 +111,8 @@ fi
   [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
   [ -f "$USB_ROOT/modules/core/material-extras.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-extras.sh" apply
   [ -f "$USB_ROOT/modules/core/speed-vol.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/speed-vol.sh" apply
+  [ -f "$USB_ROOT/modules/core/oil-notify.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/oil-notify.sh" apply
+  [ -f "$USB_ROOT/modules/n-mode/_refresh_qml.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/n-mode/_refresh_qml.sh"
 ) >/dev/null 2>&1 &
 
 cleanup

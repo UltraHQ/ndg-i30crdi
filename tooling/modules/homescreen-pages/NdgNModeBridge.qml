@@ -17,6 +17,8 @@ Item {
     property bool inited: false
     property bool hasBoost: false
     property real lastFastT: -1
+    property real prevSpdT: -1
+    property double prevSpdMs: 0.0
     property real lastSlowT: -1
     property int gTick: 1
     property double latZero: 0.0
@@ -163,34 +165,51 @@ Item {
                 if (!f || f.T === undefined || f.T === br.lastFastT) return
                 br.lastFastT = f.T
                 try {
-                    var spd = (f.fs !== "none" && !isNaN(f.spd)) ? Number(f.spd) : 0
+                    var spd = (f.fs !== "none" && !isNaN(f.spd)) ? Math.max(0.0, Number(f.spd)) : 0.0
+                    if (br.liveStore) {
+                        br.liveStore.spdKmh = spd
+                        br.liveStore.active = true
+                    }
                     if (f.fs !== "none" && !isNaN(f.spd)) {
                         AppNModeModel.slotCANSpeedValue(spd)
                         AppNModeModel.calculationSpeed()
                     }
-                    if (f.eok === 1 && !isNaN(f.lat) && !isNaN(f.lon)) {
-                        // ESP12 (can1:0x220) reports m/s^2; auto-zero static mounting/slope bias while standing still (< 2 km/h)
-                        var rawLatG = br.clamp(Number(f.lat) / 9.80665, -2.0, 2.0)
-                        var rawLonG = br.clamp(Number(f.lon) / 9.80665, -2.0, 2.0)
-                        if (spd < 2.0) {
-                            if (!br.zeroInit) {
-                                br.latZero = br.clamp(rawLatG, -0.25, 0.25)
-                                br.lonZero = br.clamp(rawLonG, -0.25, 0.25)
-                                br.zeroInit = true
-                            } else {
-                                br.latZero = br.clamp(br.latZero * 0.92 + rawLatG * 0.08, -0.25, 0.25)
-                                br.lonZero = br.clamp(br.lonZero * 0.92 + rawLonG * 0.08, -0.25, 0.25)
+                    var spdMs = spd / 3.6
+                    var dtS = (br.prevSpdT > 0 && f.T > br.prevSpdT) ? ((Number(f.T) - br.prevSpdT) / 1000.0) : 0.0
+                    var kinLonG = (dtS >= 0.04 && dtS <= 1.2) ? br.clamp(((spdMs - br.prevSpdMs) / dtS) / 9.80665, -1.5, 1.5) : 0.0
+                    br.prevSpdT = Number(f.T)
+                    br.prevSpdMs = spdMs
+                    var steerDeg = (f.sok === 1 && !isNaN(f.steer)) ? Number(f.steer) : 0.0
+                    var kinLatG = (spd >= 3.0 && f.sok === 1)
+                                  ? br.clamp(((spdMs * spdMs) / 2.65) * Math.tan((steerDeg * Math.PI / 180.0) / 13.4) / 9.80665, -1.5, 1.5)
+                                  : 0.0
+                    var hasEspG = (f.eok === 1 && !isNaN(f.lat) && !isNaN(f.lon))
+                    if (hasEspG || f.fs !== "none") {
+                        // ESP12 (can1:0x220) reports m/s^2 at 100 Hz; kinematic fallback if ESP12 is absent.
+                        // Auto-zero static mounting/slope bias while standing still (< 2.5 km/h).
+                        var rawLatG = hasEspG ? br.clamp(Number(f.lat) / 9.80665, -2.0, 2.0) : kinLatG
+                        var rawLonG = hasEspG ? br.clamp(Number(f.lon) / 9.80665, -2.0, 2.0) : kinLonG
+                        if (spd < 2.5) {
+                            if (hasEspG) {
+                                if (!br.zeroInit) {
+                                    br.latZero = br.clamp(rawLatG, -0.30, 0.30)
+                                    br.lonZero = br.clamp(rawLonG, -0.30, 0.30)
+                                    br.zeroInit = true
+                                } else {
+                                    br.latZero = br.clamp(br.latZero * 0.92 + rawLatG * 0.08, -0.30, 0.30)
+                                    br.lonZero = br.clamp(br.lonZero * 0.92 + rawLonG * 0.08, -0.30, 0.30)
+                                }
                             }
                             br.emaLatG = 0.0
                             br.emaLonG = 0.0
                         } else {
-                            var adjLat = br.clamp(rawLatG - br.latZero, -2.0, 2.0)
-                            var adjLon = br.clamp(rawLonG - br.lonZero, -2.0, 2.0)
-                            br.emaLatG = br.emaLatG * 0.68 + adjLat * 0.32
-                            br.emaLonG = br.emaLonG * 0.68 + adjLon * 0.32
+                            var adjLat = hasEspG ? br.clamp(rawLatG - br.latZero, -2.0, 2.0) : rawLatG
+                            var adjLon = hasEspG ? br.clamp(rawLonG - br.lonZero, -2.0, 2.0) : rawLonG
+                            br.emaLatG = br.emaLatG * 0.65 + adjLat * 0.35
+                            br.emaLonG = br.emaLonG * 0.65 + adjLon * 0.35
                         }
-                        var latG = (Math.abs(br.emaLatG) < 0.025) ? 0.0 : br.emaLatG
-                        var lonG = (Math.abs(br.emaLonG) < 0.025) ? 0.0 : br.emaLonG
+                        var latG = (Math.abs(br.emaLatG) < 0.02) ? 0.0 : br.emaLatG
+                        var lonG = (Math.abs(br.emaLonG) < 0.02) ? 0.0 : br.emaLonG
                         var gx = Math.round(latG * 111.0)
                         var gy = Math.round(lonG * 111.0)
                         var gr2 = Math.sqrt(gx * gx + gy * gy)
@@ -204,10 +223,7 @@ Item {
                             br.liveStore.gTick = br.gTick
                             br.liveStore.active = true
                         }
-                        AppNModeModel.latAccelCAN = Math.round(latG * 1000.0)
-                        AppNModeModel.longAccelCAN = Math.round(lonG * 1000.0)
-                        AppNModeModel.curGForceValue = pt
-                        AppNModeModel.currentIndexGForce = br.gTick
+                        if (AppNModeModel.currentIndexGForce === 0) AppNModeModel.currentIndexGForce = 1
                     }
                     if (f.ice && !isNaN(f.ice.brk) && (f.eok === 1 || f.ice.ok === 1)) {
                         // calculationBrakePress: bar = raw * 0.1
@@ -217,16 +233,17 @@ Item {
                     if (f.ice && f.ice.ok === 1) {
                         var rpm = Number(f.ice.rpm)
                         var thr = !isNaN(f.ice.thr) ? br.clamp(Number(f.ice.thr), 0.0, 100.0) : 0.0
-                        var idling = (spd < 2.0 && thr < 1.5)
+                        var idling = (spd < 2.5 && thr < 1.5)
+                        var footOff = (thr < 0.8)
                         if (!isNaN(rpm) && rpm >= 0) {
                             // slotN: rpm = raw * 0.25
                             AppNModeModel.slotN(br.clamp(Math.round(rpm * 4.0), 0, 65535))
                         }
                         if (br.hasBoost && !isNaN(f.ice.bst)) {
-                            // EMA-smoothed boost with 0.04 bar (~0.6 PSI) idle/overrun deadzone -> zero 0/1/2 PSI flicker
-                            var rawBst = Math.max(0.0, Number(f.ice.bst))
-                            br.emaBoostBar = br.emaBoostBar * 0.68 + rawBst * 0.32
-                            var bstBar = (idling || br.emaBoostBar < 0.04) ? 0.0 : br.emaBoostBar
+                            // EMA-smoothed boost with idle/foot-off decay -> zero 0/1/2 PSI flicker
+                            var rawBst = (idling || (footOff && Number(f.ice.bst) < 0.08)) ? 0.0 : Math.max(0.0, Number(f.ice.bst))
+                            br.emaBoostBar = br.emaBoostBar * 0.70 + rawBst * 0.30
+                            var bstBar = (idling || br.emaBoostBar < 0.045) ? 0.0 : br.emaBoostBar
                             if (br.liveStore) {
                                 br.liveStore.turboKpa = bstBar * 100.0
                                 br.liveStore.active = true
@@ -235,9 +252,9 @@ Item {
                             AppNModeModel.slotCR_Ems_BstPre(bstRaw)
                         }
                         if (!isNaN(f.ice.nm)) {
-                            // EMA-smoothed torque & power with idle deadzone -> zero 0/1/2 PS flicker
-                            var rawNm = br.clamp(Number(f.ice.nm), 0.0, 400.0)
-                            var rawPs = !isNaN(f.ice.ps) ? br.clamp(Number(f.ice.ps), 0.0, 300.0) : (rawNm * Math.max(0.0, rpm) / 7023.5)
+                            // EMA-smoothed torque & power with idle/overrun zeroing -> zero 0/1/2 PS flicker
+                            var rawNm = (idling || footOff) ? 0.0 : br.clamp(Number(f.ice.nm), 0.0, 400.0)
+                            var rawPs = (idling || footOff) ? 0.0 : (!isNaN(f.ice.ps) ? br.clamp(Number(f.ice.ps), 0.0, 300.0) : (rawNm * Math.max(0.0, rpm) / 7023.5))
                             br.emaNm = br.emaNm * 0.72 + rawNm * 0.28
                             br.emaPs = br.emaPs * 0.72 + rawPs * 0.28
                             var nm = (idling || br.emaNm < 5.0) ? 0.0 : br.emaNm

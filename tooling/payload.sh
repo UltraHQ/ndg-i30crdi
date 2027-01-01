@@ -387,6 +387,7 @@ HUB=0
 menu_down(){   # idempotent; safe to call when nothing is up. NOT ndg_canrx: the CAN block owns it
   killp_needed && killp $KILLP
   [ -f /tmp/.ndg_spdmon.pid ] && { kill "$(cat /tmp/.ndg_spdmon.pid)" 2>/dev/null; rm -f /tmp/.ndg_spdmon.pid; }
+  [ -f /tmp/.ndg_nmode/unlocked.pid ] && { : > /tmp/.ndg_nmode/was_unlocked; rm -f /tmp/.ndg_nmode/unlocked.pid; }
   i=0; while is_mnt "$HSQ" && [ $i -lt 4 ]; do umount "$HSQ" 2>/dev/null || umount -l "$HSQ" 2>/dev/null; i=$((i+1)); done
   [ -f "$MSTATE" ] && while read -r m; do [ -n "$m" ] && { umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null; }; done < "$MSTATE"
   rm -f "$MSTATE"
@@ -435,18 +436,20 @@ if [ "$HUB" = 1 ]; then
           else echo "  WARN: bind of qml_new2.0 main.qml failed - N-Mode bridge inactive" >>"$L"; fi
         else echo "  ABORT: injected main.qml looks wrong (bridge=$NMN lines $NMO->$NML) - left stock" >>"$L"; fi
       fi
-      # Bind CRDi C-CAN G-Force & Power/Torque/Turbo feed via main.qml root ndgLive object (100% immune to C++ M-CAN 0x15F/YRS11 overwrites)
+      # Bind CRDi C-CAN G-Force & Power/Torque/Turbo/Speed feed via main.qml root ndgLive object (100% immune to C++ M-CAN 0x15F/0x16E/0x56E overwrites)
       for _gf in \
         NMode/Q_Nmode_GForce.qml \
         NMode/Gauges/GForce.qml \
         NMode/GForce/Q_NMode_GForce.qml \
-        NMode/Component/trackWidgetCommon/Q_GForce_Widget.qml; do
+        NMode/Component/trackWidgetCommon/Q_GForce_Widget.qml \
+        NMode/Component/Q_MainScreen_WidgetItem_Racing.qml; do
         _gq="/app/share/AppHomeScreen/qml_new2.0/$_gf"
         _gc="$HSD/gf_$(basename "$_gf")"
         if [ -f "$_gq" ] && ! is_mnt "$_gq"; then
           sed -e 's/AppNModeModel\.currentLatAccelGForce/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.latG : AppNModeModel.currentLatAccelGForce)/g' \
               -e 's/AppNModeModel\.currentLongAccelGForce/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.lonG : AppNModeModel.currentLongAccelGForce)/g' \
               -e 's/AppNModeModel\.curGForceValue/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.gPt : AppNModeModel.curGForceValue)/g' \
+              -e 's/AppNModeModel\.curVehicleSpeed/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.spdKmh : AppNModeModel.curVehicleSpeed)/g' \
               "$_gq" > "$_gc"
           if [ -s "$_gc" ] && mount --bind "$_gc" "$_gq" 2>>"$L"; then
             echo "$_gq" >> "$MSTATE"
@@ -457,13 +460,17 @@ if [ "$HUB" = 1 ]; then
         NMode/Main_Screen_N_Mode.qml \
         NMode/Component/trackWidgetCommon/Q_Turbo_Widget.qml \
         NMode/Component/trackWidgetCommon/Q_Power_Widget.qml \
-        NMode/Component/trackWidgetCommon/Q_Torque_Widget.qml; do
+        NMode/Component/trackWidgetCommon/Q_Torque_Widget.qml \
+        NMode/Component/trackWidgetCommon/Q_Speed_Widget.qml \
+        NMode/Component/trackWidgetCommon/Q_SpeedGearRPM_Widget.qml \
+        NMode/SpeedGearRPM/Q_NMode_SpeedGearRPM.qml; do
         _nq="/app/share/AppHomeScreen/qml_new2.0/$_nw"
         _nc="$HSD/nw_$(basename "$_nw")"
         if [ -f "$_nq" ] && ! is_mnt "$_nq"; then
           sed -e 's/AppNModeModel\.recentValueTurbo/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.turboKpa : AppNModeModel.recentValueTurbo)/g' \
               -e 's/AppNModeModel\.recentValuePower/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.powerPs : AppNModeModel.recentValuePower)/g' \
               -e 's/AppNModeModel\.recentValueTorque/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.torqueNm : AppNModeModel.recentValueTorque)/g' \
+              -e 's/AppNModeModel\.recentValueSpeed/((typeof ndgLive !== "undefined" \&\& ndgLive.active) ? ndgLive.spdKmh : AppNModeModel.recentValueSpeed)/g' \
               "$_nq" > "$_nc"
           if [ -s "$_nc" ] && mount --bind "$_nc" "$_nq" 2>>"$L"; then
             echo "$_nq" >> "$MSTATE"
@@ -699,9 +706,10 @@ if [ -f "$BIN/ndg_nmode_shm" ]; then
   mkdir -p /tmp/.ndg_nmode
   cp "$BIN/ndg_nmode_shm" /tmp/.ndg_nmode/ndg_nmode_shm 2>/dev/null && chmod 0755 /tmp/.ndg_nmode/ndg_nmode_shm
   /tmp/.ndg_nmode/ndg_nmode_shm status >>"$L" 2>&1 || true
-  if [ "$(setv NMODE_AUTO)" = 1 ] && [ -f "$CODE/modules/n-mode/unlock.sh" ]; then
+  if { [ "$(setv NMODE_AUTO)" = 1 ] || [ -f /tmp/.ndg_nmode/was_unlocked ]; } && [ -f "$CODE/modules/n-mode/unlock.sh" ]; then
+    rm -f /tmp/.ndg_nmode/was_unlocked /tmp/.ndg_nmode/unlocked.pid
     ( sleep 4; sh "$CODE/modules/n-mode/unlock.sh" ) >>"$L" 2>&1 </dev/null &
-    echo "NMODE_AUTO=1: Factory N Mode unlock scheduled in background (RAM-only)" >>"$L"
+    echo "Factory N Mode unlock/reload scheduled in background (RAM-only)" >>"$L"
   fi
 fi
 # <<< mod:n-mode

@@ -5,6 +5,7 @@
     QtObject {
         id: ndgLive
         property bool active: false
+        property double spdKmh: 0.0
         property double latG: 0.0
         property double lonG: 0.0
         property point gPt: Qt.point(0, 0)

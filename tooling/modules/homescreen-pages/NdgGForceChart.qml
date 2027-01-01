@@ -31,7 +31,9 @@ Canvas {
     }
 
     onDataChanged: {
-        if (!data || data.length === 0) canvas.ndgHist = []
+        if (!(typeof ndgLive !== "undefined" && ndgLive && ndgLive.active)) {
+            if (!data || data.length === 0) canvas.ndgHist = []
+        }
         canvas.requestPaint()
     }
 
