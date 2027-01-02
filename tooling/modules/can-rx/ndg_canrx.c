@@ -154,7 +154,8 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        /* h: ICE / 1.6 CRDi / N-Mode engine, thermal, turbo, diesel/12V and TPMS signals (can0 GW_HU_PE_01/02 + can1 EMS/TCU/ESP/TPMS) */
        OIL_C, COOL_C, FUEL_C, ATF_C, RPM, BOOST_BAR, BOOST_MAX, TQI_PCT, TQ_REF, ENG_NM, ENG_KW, ENG_PS,
        THR_PCT, BRK_BAR, GEAR_CUR, GEAR_SEL, DPF_STAT, GLOW_STAT, INJ_MG, RAIL_BAR, RAIL_TGT, IBS_A, IBS_W, VB_12V, ALT_DUTY, GAS_DTE, FUEL_LVL,
-       TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN, NFLD };
+       TPMS_FL, TPMS_FR, TPMS_RL, TPMS_RR, TPMS_UNIT, TPMS_WARN,
+       RAIN_ACT, FOG_ACT, SLIP_ACT, LOW_FUEL, DOOR_MASK, NFLD };
 #define FIRST_NULLKEY BATT_KW
 static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BATW","HEATW","SOC","DTE","DTEC",
   "SPD","SPDU","ODO","WFL","WFR","WRL","WRR","AMB","GEAR","SCUPOS","CHG","CHGQ","RTIME","RTIMEQ","TSOC","TSOCQ",
@@ -166,7 +167,10 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "CDOOR","SOH",
   "OIL_C","COOL_C","FUEL_C","ATF_C","RPM","BOOST_BAR","BOOST_MAX","TQI_PCT","TQ_REF","ENG_NM","ENG_KW","ENG_PS",
   "THR_PCT","BRK_BAR","GEAR_CUR","GEAR_SEL","DPF_STAT","GLOW_STAT","INJ_MG","RAIL_BAR","RAIL_TGT","IBS_A","IBS_W","VB_12V","ALT_DUTY","GAS_DTE","FUEL_LVL",
-  "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN" };
+  "TPMS_FL","TPMS_FR","TPMS_RL","TPMS_RR","TPMS_UNIT","TPMS_WARN",
+  "RAIN_ACT","FOG_ACT","SLIP_ACT","LOW_FUEL","DOOR_MASK" };
+static int cgw_fog_frt, cgw_fog_rear, cgw_doors, mcan_doors, rain_raw_lvl, rain_hold_lvl, tcs_off_flag;
+static long rain_hold_until = -1, slip_hold_until = -1;
 static double fv[NFLD]; static long ft[NFLD]; static const char *fsrc[NFLD]; static int fset[NFLD];
 static void put(int f, double v, const char *src){ fv[f]=v; ft[f]=now_ms(); fsrc[f]=src; fset[f]=1; }
 static int ok(int f){ return fset[f]; }
@@ -483,7 +487,9 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
               adas_diff(); } return;   /* SCC11 */
   case 0x421: NEED(fam < 2); A.vsmw=(u>>4)&3; A.acc_mode=(u>>13)&3; A.stopreq=(u>>15)&1; adas_diff(); return;              /* SCC12 */
   case 0x340: NEED(fam < 2); A.ldws=(u>>2)&15; A.syswarn=(u>>6)&15; A.ldwl=(u>>10)&3; A.ldwr=(u>>12)&3; A.hba=(u>>14)&1; A.fcwreq=(u>>15)&1;
-              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; A.fusion=(u>>45)&3; A.fcwusm=(u>>56)&7; A.cam_ok=1; adas_diff(); return;          /* LKAS11 */
+              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; A.fusion=(u>>45)&3; A.fcwusm=(u>>56)&7; A.cam_ok=1;
+              put(FOG_ACT, ((cgw_fog_frt || cgw_fog_rear) ? 1 : 0) | ((A.syswarn == 14 || A.fcwusm == 7 || (A.fca_ok && A.fcafail != 0)) ? 2 : 0), "can1:340");
+              adas_diff(); return;          /* LKAS11 */
   case 0x251: NEED(fam < 2); A.drvtq=(u&0x7ff)*0.0078125-8.0; A.mdpstoi=(u>>13)&1; return;                                 /* MDPS12 */
   case 0x2B0: NEED(fam < 2); F.steer=(int16_t)(u&0xffff)*0.1; F.ok_s=1; return;                                           /* SAS11 angle, +left */
   case 0x386: NEED(fam < 2); for (int k=0;k<4;k++) F.w[k]=((u>>(16*k))&0x3fff)*0.03125; F.ok_w=1; return;                 /* WHL_SPD11 FL FR RL RR */
@@ -535,14 +541,44 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
     if (B(4) > 0 && B(4) < 0xff) put(TPMS_RL, B(4), "can1:593");
     if (B(5) > 0 && B(5) < 0xff) put(TPMS_RR, B(5), "can1:593");
     return;
-  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fcafail=(u>>32)&7; A.fcastat=(u>>18)&3; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
+  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fcafail=(u>>32)&7; A.fcastat=(u>>18)&3; A.fca_ok=1;
+              put(FOG_ACT, ((cgw_fog_frt || cgw_fog_rear) ? 1 : 0) | (((A.cam_ok && (A.syswarn == 14 || A.fcwusm == 7)) || A.fcafail != 0) ? 2 : 0), "can1:38D");
+              adas_diff(); return;                         /* FCA11 raw */
+  case 0x153: NEED(fam < 2); if (len < 3) return; {                     /* TCS11: live ESP/TCS slip intervention & off flags */
+    int act_slip = (((u>>9)&1) != 0) || (((u>>14)&1) != 0);             /* TCS_CTL | ESP_CTL */
+    tcs_off_flag = (((u>>2)&1) != 0) || (((u>>12)&1) != 0);             /* TCS_PAS | ESP_PAS */
+    if (act_slip) slip_hold_until = now_ms() + 10000L;
+    int sv = (act_slip || (slip_hold_until > 0 && now_ms() < slip_hold_until)) ? 2 : (tcs_off_flag ? 1 : 0);
+    put(SLIP_ACT, sv, "can1:153");
+    return; }
+  case 0x541: NEED(fam < 2); if (len < 8) return; {                     /* CGW1: rain sensor, wipers, front fog lamp, doors/trunk/hood */
+    unsigned rsns = (unsigned)((u>>28)&7);
+    int w_int = (int)((u>>24)&1), w_low = (int)((u>>25)&1), w_hi = (int)((u>>26)&1), w_mist = (int)((u>>47)&1);
+    int rlvl = 0;
+    if (w_hi || rsns >= 5) rlvl = 3;
+    else if (w_low || rsns >= 3) rlvl = 2;
+    else if (w_int || w_mist || rsns >= 1) rlvl = 1;
+    rain_raw_lvl = rlvl;
+    if (rlvl > 0){ rain_hold_lvl = rlvl; rain_hold_until = now_ms() + 22000L; }
+    int rout = (rlvl > 0) ? rlvl : ((rain_hold_until > 0 && now_ms() < rain_hold_until) ? rain_hold_lvl : 0);
+    put(RAIN_ACT, rout, "can1:541");
+    cgw_fog_frt = (int)((u>>40)&1);
+    put(FOG_ACT, ((cgw_fog_frt || cgw_fog_rear) ? 1 : 0) | (((A.cam_ok && (A.syswarn == 14 || A.fcwusm == 7)) || (A.fca_ok && A.fcafail != 0)) ? 2 : 0), "can1:541");
+    cgw_doors = ((((u>>8)&3) == 1) ? 1 : 0) | ((((u>>35)&1) == 1) ? 2 : 0) | ((((u>>12)&3) == 1) ? 16 : 0) | ((((u>>17)&3) == 1) ? 32 : 0);
+    put(DOOR_MASK, cgw_doors | mcan_doors, "can1:541");
+    return; }
+  case 0x553: NEED(fam < 2); if (len < 4) return;                       /* CGW2: CF_Gway_RearFogAct (bit 21) */
+    cgw_fog_rear = (int)((u>>21)&1);
+    put(FOG_ACT, ((cgw_fog_frt || cgw_fog_rear) ? 1 : 0) | (((A.cam_ok && (A.syswarn == 14 || A.fcwusm == 7)) || (A.fca_ok && A.fcafail != 0)) ? 2 : 0), "can1:553");
+    return;
   case 0x4F1: NEED(fam < 2); A.crsw=u&7; A.crmain=(u>>3)&1;
               F.spd=((unsigned)(u>>8)&0x1ff)*0.5; F.ok_v=1; fast_seen=1;
               put(SPD1, ((unsigned)(u>>8)&0x1ff)*0.5, "can1:4F1");     /* CLU11 CF_Clu_Vanz (opendbc layout, fits) */
               put(SPDU1, (u>>17)&1, "can1:4F1"); return;
-  case 0x50C: NEED(fam < 2); v = (unsigned)((u>>24)&0x3ff); put(DTE1, v, "can1:50C");
+  case 0x50C: NEED(fam < 2); put(LOW_FUEL, ((u&3) == 1 || (u&3) == 2) ? 1 : 0, "can1:50C");
+              v = (unsigned)((u>>24)&0x3ff); put(DTE1, v, "can1:50C");
               if (v > 0 && v < 0x3fe && !fresh(GAS_DTE)) put(GAS_DTE, v, "can1:50C");
-              v = (unsigned)((u>>18)&0x1f); if (v > 0) put(FUEL_LVL, v, "can1:50C"); return;  /* CLU13 CF_Clu_DTE + CF_Clu_FuelDispLvl */
+              v = (unsigned)((u>>18)&0x1f); if (v > 0) put(FUEL_LVL, v, "can1:50C"); return;  /* CLU13 CF_Clu_DTE + CF_Clu_FuelDispLvl + LowfuelWarn */
   case 0x549: NEED(fam < 2);
     if (len >= 3 && B(2) > 0 && B(2) <= 100) put(V12SOC, B(2), "can1:549");
     if (len >= 2){
@@ -603,7 +639,10 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
               put(ECLIM, B(4)*256 + B(5), "can0:56F");                 /* V2D CR_Datc_ClimatePowSum_Wh */
               put(ELDC, B(6)*10, "can0:56F"); return;                  /* V2D CR_LDC_LoadPwrSum x10 (vendor-exact scale; unit Wh?) */
   case 0x157: NEED(fam == 0); if (B(1) && B(1) < 255) put(TSR, B(1), "can0:157"); return;  /* GW_WARNING_PE_02 TSR speed */
-  case 0x15D: NEED(fam == 0); if (len < 8) return; v = B(7)>>4;            /* GW_HU_PE_00 DrivingModeState_New {7,4,4}, AppSetup 2D */
+  case 0x158: NEED(fam == 0); if (len >= 2 && !fresh(LOW_FUEL)) put(LOW_FUEL, (((B(1)>>4)&3) == 1) ? 1 : 0, "can0:158"); return; /* GW_CLU_PE CF_Clu_LowfuelWarning */
+  case 0x15D: NEED(fam == 0); if (len < 8) return; v = B(7)>>4;            /* GW_HU_PE_00 DrivingModeState_New + 4 doors & trunk */
+    mcan_doors = (((B(0)>>2)&1) ? 1 : 0) | ((B(0)&1) ? 2 : 0) | (((B(0)>>4)&1) ? 4 : 0) | (((B(0)>>6)&1) ? 8 : 0) | ((B(2)&1) ? 16 : 0);
+    put(DOOR_MASK, cgw_doors | mcan_doors, "can0:15D");
     if (v != 15) put(DRIVE_MODE, v, "can0:15D"); return;                    /* 0 Normal 1 Sport 2 Eco 8 Eco+ */
   case 0x15E: NEED(fam == 0); if (len < 5) return;                         /* GW_HU_PE_01 (AppHomeScreen 0x931fae exact): OilTemp B3, TEMP_ENG B4 */
     if (!fresh(OIL_C) && B(3) <= 0xfe) put(OIL_C, B(3)*0.75 - 40.0, "2D:15E");
@@ -1228,6 +1267,8 @@ static void bus_summary(int force){
 
 /* ---------------------------------------------------------------- outputs */
 static void write_state(const char *state, long t){
+  if (ok(RAIN_ACT) && rain_raw_lvl == 0 && rain_hold_until > 0 && now_ms() >= rain_hold_until){ rain_hold_until = -1; fv[RAIN_ACT] = 0; }
+  if (ok(SLIP_ACT) && fv[SLIP_ACT] == 2 && slip_hold_until > 0 && now_ms() >= slip_hold_until){ slip_hold_until = -1; fv[SLIP_ACT] = tcs_off_flag ? 1 : 0; }
   char tmp[512]; snprintf(tmp,sizeof tmp,"%s.tmp",state);
   FILE *o=fopen(tmp,"w"); if (!o) return;
   int nid=neff; for (int i=0;i<NBUS;i++) for (int id=0;id<MAXID;id++) nid+=seen[i][id];

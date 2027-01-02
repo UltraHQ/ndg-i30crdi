@@ -857,6 +857,22 @@ Item {
     property real oilTempC: 0.0
     property bool ambOk: false
     property real ambTempC: 99.0
+    property int canRainLvl: 0
+    property int canFogMask: 0
+    property int canSlipLvl: 0
+    property int dpfStat: 0
+    property bool dpfRegenUds: false
+    property bool lowFuelWarn: false
+    property int gasDteKm: 0
+    property bool tpmsAlert: false
+    property string tpmsMinTxt: ""
+    property int doorMask: 0
+    property bool low12vAlert: false
+    property string low12vTxt: ""
+    property int wxWet: 0
+    property bool wxSnow: false
+    property bool wxFog: false
+    property int pollTick: 0
     signal setButtonWidgetActive(bool value)
 
     function getAMPMText() {
@@ -889,7 +905,72 @@ Item {
         return (AppHomeModel.language == AppHome_Enum.E_LANGUAGE_FN) ? "." : ":"
     }
 
+    function readLiveWeather() {
+        var ic = ""
+        try {
+            if (load.status === Loader.Ready && load.item) {
+                if (load.item.img_ic_weather) {
+                    ic = String(load.item.img_ic_weather)
+                } else if (load.item.children) {
+                    for (var k = 0; k < load.item.children.length; k++) {
+                        var ch = load.item.children[k]
+                        if (ch && ch.item && ch.item.img_ic_weather) {
+                            ic = String(ch.item.img_ic_weather)
+                            break
+                        }
+                    }
+                }
+            }
+        } catch (e) {}
+        if (!ic) {
+            itemPage0.wxWet = 0
+            itemPage0.wxSnow = false
+            itemPage0.wxFog = false
+            return
+        }
+        var s = ic.toLowerCase()
+        var m = s.match(/weather_(?:day|night)_(\d+)\.png/)
+        var code = m ? parseInt(m[1], 10) : 0
+        var wet = 0
+        var snow = false
+        var fog = false
+        if (code > 0) {
+            // Bluelink 1..40 icon table (libWeatherWidget.so + CcsWeatherWidget Images.qml):
+            // 07..12 showers, 15..17 rain, 23..25 snow, 26..28 rain+snow, 31..33 snow+rain, 36..38 sleet, 39 thunderstorm, 40 fog/mist
+            if (code === 39) wet = 2
+            else if ((code >= 7 && code <= 12) || (code >= 15 && code <= 17) || (code >= 26 && code <= 28) || (code >= 31 && code <= 33) || (code >= 36 && code <= 38)) wet = 1
+            if ((code >= 23 && code <= 28) || (code >= 31 && code <= 38)) snow = true
+            if (code === 40) fog = true
+        } else {
+            if (s.indexOf("heavyrain") !== -1 || s.indexOf("thunder") !== -1 || s.indexOf("hail") !== -1 || s.indexOf("tornado") !== -1) wet = 2
+            else if (s.indexOf("rain") !== -1 || s.indexOf("shower") !== -1 || s.indexOf("sleet") !== -1) wet = 1
+            if (s.indexOf("snow") !== -1 || s.indexOf("ice") !== -1 || s.indexOf("sleet") !== -1) snow = true
+            if (s.indexOf("fog") !== -1 || s.indexOf("mist") !== -1 || s.indexOf("haze") !== -1 || s.indexOf("smoke") !== -1 || s.indexOf("dust") !== -1) fog = true
+        }
+        itemPage0.wxWet = wet
+        itemPage0.wxSnow = snow
+        itemPage0.wxFog = fog
+    }
+
+    function pollUdsRegen() {
+        try {
+            var u = new XMLHttpRequest()
+            u.onreadystatechange = function() {
+                if (u.readyState !== XMLHttpRequest.DONE) return
+                var ut = u.responseText || ""
+                if (!ut) { itemPage0.dpfRegenUds = false; return }
+                var uj = JSON.parse(ut)
+                itemPage0.dpfRegenUds = !!(uj && uj.ok === 1 && uj.ecm_ok === 1 && Number(uj.regen_act) === 1)
+            }
+            u.open("GET", "file:///tmp/.ndg_uds.json", true)
+            u.send()
+        } catch (e) {}
+    }
+
     function pollOilChip() {
+        itemPage0.readLiveWeather()
+        itemPage0.pollTick = (itemPage0.pollTick + 1) % 3
+        if (itemPage0.pollTick === 0) itemPage0.pollUdsRegen()
         try {
             var x = new XMLHttpRequest()
             x.onreadystatechange = function() {
@@ -897,17 +978,64 @@ Item {
                 var txt = x.responseText || ""
                 if (!txt) { itemPage0.oilOk = false; return }
                 var j = JSON.parse(txt)
-                if (j && j.OIL_C_OK === 1 && j.OIL_C !== undefined && !isNaN(j.OIL_C)) {
+                if (!j) return
+                if (j.OIL_C_OK === 1 && j.OIL_C !== undefined && !isNaN(j.OIL_C)) {
                     itemPage0.oilTempC = Number(j.OIL_C)
                     itemPage0.oilOk = true
                 } else {
                     itemPage0.oilOk = false
                 }
-                if (j && j.AMB_OK === 1 && j.AMB !== undefined && !isNaN(j.AMB)) {
+                if (j.AMB_OK === 1 && j.AMB !== undefined && !isNaN(j.AMB)) {
                     itemPage0.ambTempC = Number(j.AMB)
                     itemPage0.ambOk = true
                 } else {
                     itemPage0.ambOk = false
+                }
+                itemPage0.canRainLvl = (j.RAIN_ACT_OK === 1 && !isNaN(j.RAIN_ACT)) ? Number(j.RAIN_ACT) : 0
+                itemPage0.canFogMask = (j.FOG_ACT_OK === 1 && !isNaN(j.FOG_ACT)) ? Number(j.FOG_ACT) : 0
+                itemPage0.canSlipLvl = (j.SLIP_ACT_OK === 1 && !isNaN(j.SLIP_ACT)) ? Number(j.SLIP_ACT) : 0
+                itemPage0.dpfStat = (j.DPF_STAT_OK === 1 && !isNaN(j.DPF_STAT)) ? Number(j.DPF_STAT) : 0
+                itemPage0.lowFuelWarn = (j.LOW_FUEL_OK === 1 && Number(j.LOW_FUEL) > 0)
+                itemPage0.gasDteKm = (j.GAS_DTE_OK === 1 && j.GAS_DTE > 0) ? Math.round(Number(j.GAS_DTE)) : ((j.DTE1_OK === 1 && j.DTE1 > 0 && j.DTE1 < 1020) ? Math.round(Number(j.DTE1)) : 0)
+                itemPage0.doorMask = (j.DOOR_MASK_OK === 1 && !isNaN(j.DOOR_MASK)) ? Number(j.DOOR_MASK) : 0
+
+                // TPMS low-pressure check (can1:0x593)
+                var tw = (j.TPMS_WARN_OK === 1 && Number(j.TPMS_WARN) > 0)
+                var tunit = (j.TPMS_UNIT_OK === 1) ? Number(j.TPMS_UNIT) : 0
+                var rawMin = 9999
+                var keys = ["TPMS_FL", "TPMS_FR", "TPMS_RL", "TPMS_RR"]
+                for (var ti = 0; ti < 4; ti++) {
+                    var tk = keys[ti]
+                    if (j[tk + "_OK"] === 1 && j[tk] > 0 && j[tk] < rawMin) rawMin = Number(j[tk])
+                }
+                if (rawMin < 9999) {
+                    // Hyundai TPMS11: unit 0/2 = psi (1.0/LSB or 0.2 bar); raw ~32..38 on i30 = PSI -> bar = psi * 0.0689476
+                    var bar = (tunit === 1) ? (rawMin * 0.025) : ((tunit === 2) ? (rawMin * 0.1) : (rawMin * 0.0689476))
+                    if (bar > 0.5 && bar < 1.92) {
+                        itemPage0.tpmsAlert = true
+                        itemPage0.tpmsMinTxt = bar.toFixed(1) + " bar"
+                    } else {
+                        itemPage0.tpmsAlert = tw
+                        itemPage0.tpmsMinTxt = (tw && bar > 0.5 && bar < 4.5) ? (bar.toFixed(1) + " bar") : ""
+                    }
+                } else {
+                    itemPage0.tpmsAlert = tw
+                    itemPage0.tpmsMinTxt = ""
+                }
+
+                // 12V battery weak warning (only when engine off / not cranking so alternator transients never false-trigger)
+                var rpm = (j.RPM_OK === 1 && !isNaN(j.RPM)) ? Number(j.RPM) : 0
+                var vb = (j.VB_12V_OK === 1 && j.VB_12V > 5.0) ? Number(j.VB_12V) : 0
+                var vsoc = (j.V12SOC_OK === 1 && j.V12SOC > 0) ? Number(j.V12SOC) : 100
+                if (rpm < 350 && vb > 8.0 && vb < 11.85) {
+                    itemPage0.low12vAlert = true
+                    itemPage0.low12vTxt = vb.toFixed(1) + " V"
+                } else if (vsoc > 0 && vsoc <= 45) {
+                    itemPage0.low12vAlert = true
+                    itemPage0.low12vTxt = Math.round(vsoc) + " %"
+                } else {
+                    itemPage0.low12vAlert = false
+                    itemPage0.low12vTxt = ""
                 }
             }
             x.open("GET", "file:///tmp/.ndg_can.json", true)
@@ -916,7 +1044,7 @@ Item {
     }
 
     Timer {
-        interval: 3000
+        interval: 1500
         running: itemPage0.visible
         repeat: true
         triggeredOnStart: true
@@ -1015,13 +1143,16 @@ Item {
         }
     }
 
-    // Material 3 Date Chip + Live Engine Oil Temperature Pill
-    Row {
+    // Material 3 Smart Status & Hazard Pills (auto-wrapping Flow: Date, Oil, Ice, Wet/Slip, Fog/Visibility, DPF, Doors, Fuel, TPMS, 12V)
+    Flow {
         id: dateTime
         x: 76
-        y: 186
-        spacing: 12
+        y: height > 52 ? (height > 102 ? 120 : 148) : 182
+        width: AppHomeModel.isWideScr ? 932 : 588
+        spacing: 10
+        Behavior on y { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
+        // 1. Date Pill
         Rectangle {
             height: 40
             radius: 20
@@ -1042,12 +1173,13 @@ Item {
                 id: dateLabel
                 anchors.left: dateDot.right; anchors.leftMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                font.pixelSize: 23
+                font.pixelSize: 22
                 color: "#CBD7EA"
                 text: AppHomeModel.dateInfo
             }
         }
 
+        // 2. Live Engine Oil Temperature Pill
         Rectangle {
             visible: itemPage0.oilOk
             height: 40
@@ -1079,14 +1211,14 @@ Item {
             }
         }
 
-        // Material 3 Ice-Warning ("Glättegefahr") Pill when outside temp <= 4 °C (CAN0 0x1DF AMB)
+        // 3. Ice / Snow Hazard Pill ("Glättegefahr") — CAN outside temp <= 4 °C OR Bluelink Live Snow/Sleet/Ice
         Rectangle {
             id: icePill
-            visible: itemPage0.ambOk && itemPage0.ambTempC <= 4.0
+            visible: (itemPage0.ambOk && itemPage0.ambTempC <= 4.0) || itemPage0.wxSnow
             height: 40
             radius: 20
-            width: visible ? Math.max(170, iceLabel.implicitWidth + 50) : 0
-            property bool isSubZero: itemPage0.ambTempC <= 0.0
+            width: visible ? Math.max(164, iceLabel.implicitWidth + 48) : 0
+            property bool isSubZero: (itemPage0.ambOk && itemPage0.ambTempC <= 0.0) || itemPage0.wxSnow
             color: isSubZero ? "#3838BDF8" : "#2638BDF8"
             border.color: isSubZero ? "#AA7DD3FC" : "#6638BDF8"
             border.width: 1
@@ -1108,7 +1240,6 @@ Item {
                         var a = i * Math.PI / 3.0
                         var dx = Math.cos(a) * r, dy = Math.sin(a) * r
                         c.beginPath(); c.moveTo(cx - dx, cy - dy); c.lineTo(cx + dx, cy + dy); c.stroke()
-                        // Tiny snowflake branch ticks at both ends
                         for (var s = -1; s <= 1; s += 2) {
                             var bx = cx + s * dx * 0.62, by = cy + s * dy * 0.62
                             var a1 = a + 0.65, a2 = a - 0.65
@@ -1126,19 +1257,263 @@ Item {
                 font.pixelSize: 21
                 font.bold: true
                 color: parent.isSubZero ? "#E0F2FE" : "#BAE6FD"
-                text: "Glättegefahr · " + Math.round(itemPage0.ambTempC) + " °C"
+                text: itemPage0.wxSnow && (!itemPage0.ambOk || itemPage0.ambTempC > 4.0)
+                      ? "Glätte · Schnee"
+                      : ("Glättegefahr · " + Math.round(itemPage0.ambTempC) + " °C")
+            }
+        }
+
+        // 4. Wet-Road / Slip Hazard Pill ("Rutschgefahr") — Rain Sensor / Wipers (CGW1 0x541) + Bluelink Rain + ESP/TCS (TCS11 0x153)
+        Rectangle {
+            id: wetPill
+            visible: itemPage0.canSlipLvl > 0 || itemPage0.canRainLvl > 0 || itemPage0.wxWet > 0
+            height: 40
+            radius: 20
+            width: visible ? Math.max(168, wetLabel.implicitWidth + 48) : 0
+            property bool isEspWarn: itemPage0.canSlipLvl > 0
+            property bool isHeavy: itemPage0.canRainLvl >= 3 || itemPage0.wxWet >= 2
+            color: isEspWarn ? "#38F59E0B" : (isHeavy ? "#3622D3EE" : "#2622D3EE")
+            border.color: isEspWarn ? "#B0FBBF24" : (isHeavy ? "#9967E8F9" : "#6622D3EE")
+            border.width: 1
+            onIsEspWarnChanged: wetIcon.requestPaint()
+
+            Canvas {
+                id: wetIcon
+                width: 18; height: 18
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    var c = getContext("2d")
+                    if (!c) return
+                    c.reset()
+                    var col = wetPill.isEspWarn ? "#FCD34D" : "#67E8F9"
+                    c.fillStyle = col
+                    c.strokeStyle = col
+                    c.lineWidth = 1.8
+                    c.lineCap = "round"
+                    // Sleek raindrop + road wave underneath
+                    c.beginPath()
+                    c.moveTo(9.0, 1.8)
+                    c.bezierCurveTo(12.8, 6.2, 13.5, 8.5, 13.5, 10.2)
+                    c.arc(9.0, 10.2, 4.5, 0, Math.PI, false)
+                    c.bezierCurveTo(4.5, 8.5, 5.2, 6.2, 9.0, 1.8)
+                    c.fill()
+                    c.beginPath()
+                    c.moveTo(2.5, 16.2)
+                    c.quadraticCurveTo(5.8, 14.4, 9.0, 16.0)
+                    c.quadraticCurveTo(12.2, 17.6, 15.5, 15.8)
+                    c.stroke()
+                }
+            }
+
+            QText {
+                id: wetLabel
+                anchors.left: wetIcon.right; anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: wetPill.isEspWarn ? "#FEF3C7" : "#CFFAFE"
+                text: itemPage0.canSlipLvl === 2 ? "Rutschgefahr · Traktion!"
+                    : (itemPage0.canSlipLvl === 1 ? "ESP / Traktion AUS"
+                    : (wetPill.isHeavy ? "Rutschgefahr · Starkregen" : "Rutschgefahr · Nässe"))
+            }
+        }
+
+        // 5. Poor Visibility / Fog Pill ("Schlechte Sicht") — Bluelink Fog/Mist (40) + Fog Lamps (0x541/0x553) + ADAS Camera Blinded
+        Rectangle {
+            id: fogPill
+            visible: itemPage0.canFogMask > 0 || itemPage0.wxFog
+            height: 40
+            radius: 20
+            width: visible ? Math.max(176, fogLabel.implicitWidth + 48) : 0
+            property bool isCamOnly: (itemPage0.canFogMask & 2) !== 0 && !itemPage0.wxFog && (itemPage0.canFogMask & 1) === 0
+            color: "#33F59E0B"
+            border.color: "#99FBBF24"
+            border.width: 1
+
+            Canvas {
+                id: fogIcon
+                width: 18; height: 18
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    var c = getContext("2d")
+                    if (!c) return
+                    c.reset()
+                    c.strokeStyle = "#FCD34D"
+                    c.lineWidth = 2.0
+                    c.lineCap = "round"
+                    // Three layered horizontal mist/fog waves
+                    var ys = [4.5, 9.0, 13.5]
+                    for (var i = 0; i < 3; i++) {
+                        var y = ys[i], off = (i === 1) ? 2.0 : 0.0
+                        c.beginPath()
+                        c.moveTo(2.0 + off, y)
+                        c.quadraticCurveTo(6.0 + off, y - 1.6, 9.5 + off * 0.5, y)
+                        c.quadraticCurveTo(13.0, y + 1.6, 16.0 - (2.0 - off) * 0.5, y)
+                        c.stroke()
+                    }
+                }
+            }
+
+            QText {
+                id: fogLabel
+                anchors.left: fogIcon.right; anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: "#FEF3C7"
+                text: fogPill.isCamOnly ? "Schlechte Sicht · Kamera" : "Schlechte Sicht · Nebel"
+            }
+        }
+
+        // 6. Active Diesel DPF Regeneration Pill ("DPF-Regen aktiv") — prevents accidentally shutting off 1.6 CRDi mid-burn
+        Rectangle {
+            id: dpfPill
+            visible: itemPage0.dpfRegenUds || itemPage0.dpfStat > 0
+            height: 40
+            radius: 20
+            width: visible ? Math.max(156, dpfLabel.implicitWidth + 46) : 0
+            color: "#36FB923C"
+            border.color: "#99FB923C"
+            border.width: 1
+
+            Canvas {
+                id: dpfIcon
+                width: 18; height: 18
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    var c = getContext("2d")
+                    if (!c) return
+                    c.reset()
+                    c.strokeStyle = "#FDBA74"
+                    c.fillStyle = "#FDBA74"
+                    c.lineWidth = 1.8
+                    c.beginPath()
+                    c.rect(3.5, 4.5, 11.0, 9.0)
+                    c.stroke()
+                    c.beginPath(); c.moveTo(1.5, 9.0); c.lineTo(3.5, 9.0); c.stroke()
+                    c.beginPath(); c.moveTo(14.5, 9.0); c.lineTo(16.5, 9.0); c.stroke()
+                    c.beginPath(); c.arc(7.0, 9.0, 1.3, 0, Math.PI * 2); c.fill()
+                    c.beginPath(); c.arc(11.0, 9.0, 1.3, 0, Math.PI * 2); c.fill()
+                }
+            }
+
+            QText {
+                id: dpfLabel
+                anchors.left: dpfIcon.right; anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: "#FFEDD5"
+                text: itemPage0.dpfStat >= 2 ? "DPF prüfen!" : "DPF-Regen aktiv"
+            }
+        }
+
+        // 7. Door / Tailgate / Bonnet Open Pill (CGW1 0x541 + GW_HU_PE_00 0x15D)
+        Rectangle {
+            id: doorPill
+            visible: itemPage0.doorMask > 0
+            height: 40
+            radius: 20
+            width: visible ? Math.max(138, doorLabel.implicitWidth + 42) : 0
+            color: "#38EF4444"
+            border.color: "#99F87171"
+            border.width: 1
+
+            Rectangle {
+                id: doorDot
+                width: 8; height: 8; radius: 4
+                color: "#F87171"
+                anchors.left: parent.left; anchors.leftMargin: 15
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            QText {
+                id: doorLabel
+                anchors.left: doorDot.right; anchors.leftMargin: 9
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: "#FEE2E2"
+                text: (itemPage0.doorMask & 32) !== 0 ? "Motorhaube offen"
+                    : ((itemPage0.doorMask & 16) !== 0 ? "Heckklappe offen" : "Tür offen")
+            }
+        }
+
+        // 8. Low Fuel / Reserve Pill (CLU13 0x50C LowfuelWarn or Range <= 80 km)
+        Rectangle {
+            id: fuelPill
+            visible: itemPage0.lowFuelWarn || (itemPage0.gasDteKm > 0 && itemPage0.gasDteKm <= 80)
+            height: 40
+            radius: 20
+            width: visible ? Math.max(142, fuelLabel.implicitWidth + 42) : 0
+            color: "#36EF4444"
+            border.color: "#99F87171"
+            border.width: 1
+
+            Rectangle {
+                id: fuelDot
+                width: 8; height: 8; radius: 4
+                color: "#FB7185"
+                anchors.left: parent.left; anchors.leftMargin: 15
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            QText {
+                id: fuelLabel
+                anchors.left: fuelDot.right; anchors.leftMargin: 9
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: "#FFE4E6"
+                text: itemPage0.gasDteKm > 0 ? ("Reserve · " + itemPage0.gasDteKm + " km") : "Tankreserve"
+            }
+        }
+
+        // 9. Tire Pressure (TPMS 0x593) or Weak 12V Battery Pill
+        Rectangle {
+            id: healthPill
+            visible: itemPage0.tpmsAlert || itemPage0.low12vAlert
+            height: 40
+            radius: 20
+            width: visible ? Math.max(148, healthLabel.implicitWidth + 42) : 0
+            color: itemPage0.tpmsAlert ? "#38F43F5E" : "#33F59E0B"
+            border.color: itemPage0.tpmsAlert ? "#99FB7185" : "#99FBBF24"
+            border.width: 1
+
+            Rectangle {
+                id: healthDot
+                width: 8; height: 8; radius: 4
+                color: itemPage0.tpmsAlert ? "#FB7185" : "#FBBF24"
+                anchors.left: parent.left; anchors.leftMargin: 15
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            QText {
+                id: healthLabel
+                anchors.left: healthDot.right; anchors.leftMargin: 9
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 21
+                font.bold: true
+                color: itemPage0.tpmsAlert ? "#FFE4E6" : "#FEF3C7"
+                text: itemPage0.tpmsAlert
+                      ? (itemPage0.tpmsMinTxt !== "" ? ("Reifendruck · " + itemPage0.tpmsMinTxt) : "Reifendruck prüfen!")
+                      : ("12V schwach · " + itemPage0.low12vTxt)
             }
         }
     }
 
-    // Material 3 Hero Digital Clock
+    // Material 3 Hero Digital Clock (auto-adjusts smoothly when pills wrap onto 2 rows)
     Item {
         id: clock
         x: 72
-        y: 238
+        y: dateTime.y + dateTime.height + 12
         width: clockRow.width
         height: 156
         scale: clockMa.pressed ? 0.97 : 1.0
+        Behavior on y { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         Behavior on scale { NumberAnimation { duration: 95; easing.type: Easing.OutCubic } }
 
         Row {

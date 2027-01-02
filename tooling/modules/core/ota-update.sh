@@ -107,6 +107,16 @@ fi
   do
     grep -Fq " $_old " /proc/mounts 2>/dev/null && { umount "$_old" 2>/dev/null || umount -l "$_old" 2>/dev/null; }
   done
+  if [ -f "$USB_ROOT/bin/ndg_canrx" ] && [ -d /tmp/.ndg ]; then
+    _crx=$(pidof ndg_canrx 2>/dev/null)
+    if [ -n "$_crx" ]; then
+      kill -TERM $_crx 2>/dev/null || true
+      sleep 1
+    fi
+    cp -f "$USB_ROOT/bin/ndg_canrx" /tmp/.ndg/ndg_canrx 2>/dev/null && chmod 0755 /tmp/.ndg/ndg_canrx
+    _lraw=$(sed -n 's/^LOG_RAW=\([01]\)$/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)
+    [ -x /tmp/.ndg/ndg_canrx ] && NDG_LOG_RAW="${_lraw:-0}" /tmp/.ndg/ndg_canrx /tmp/.ndg_can.json - 0 >>"$L" 2>&1 </dev/null &
+  fi
   [ -f "$USB_ROOT/modules/core/perf-boost.sh" ] && L="$L" sh "$USB_ROOT/modules/core/perf-boost.sh" apply
   [ -f "$USB_ROOT/modules/core/material-vol.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-vol.sh" apply
   [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
