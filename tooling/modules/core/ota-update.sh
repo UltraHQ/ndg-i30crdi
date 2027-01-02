@@ -107,12 +107,18 @@ fi
   do
     grep -Fq " $_old " /proc/mounts 2>/dev/null && { umount "$_old" 2>/dev/null || umount -l "$_old" 2>/dev/null; }
   done
+  [ -f "$USB_ROOT/modules/core/perf-boost.sh" ] && L="$L" sh "$USB_ROOT/modules/core/perf-boost.sh" apply
   [ -f "$USB_ROOT/modules/core/material-vol.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-vol.sh" apply
   [ -f "$USB_ROOT/modules/core/material-ui.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-ui.sh" apply
   [ -f "$USB_ROOT/modules/core/material-extras.sh" ] && L="$L" sh "$USB_ROOT/modules/core/material-extras.sh" apply
   [ -f "$USB_ROOT/modules/core/speed-vol.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/speed-vol.sh" apply
   [ -f "$USB_ROOT/modules/core/oil-notify.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/oil-notify.sh" apply
+  _hsp_before=$(pidof AppHomeScreen 2>/dev/null | cut -d' ' -f1)
   [ -f "$USB_ROOT/modules/n-mode/_refresh_qml.sh" ] && L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/n-mode/_refresh_qml.sh"
+  _hsp_after=$(pidof AppHomeScreen 2>/dev/null | cut -d' ' -f1)
+  if [ -n "$_hsp_before" ] && [ "$_hsp_before" = "$_hsp_after" ] && [ -f "$USB_ROOT/modules/core/reload-homescreen.sh" ]; then
+    L="$L" NDG_CODE="$USB_ROOT" USB_ROOT="$USB_ROOT" sh "$USB_ROOT/modules/core/reload-homescreen.sh" >/dev/null 2>&1 || true
+  fi
 ) >/dev/null 2>&1 &
 
 cleanup

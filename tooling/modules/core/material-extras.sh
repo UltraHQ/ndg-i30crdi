@@ -1685,6 +1685,464 @@ do_homemain() {
   fi
 }
 
+# ============================================================ 6. SMOOTH 60 FPS MOTION & TOUCH ENGINE (SMOOTH_UI)
+# Replaces Hyundai's 4-frame 960 px Easing.InCubic jumps, 35000/50000 brick-wall swipe stops, 100 ms touch pressDelay,
+# and SnapToItem list teleports with modern Material 3 OutCubic micro-glides (56 px / 205 ms - never 0 ms!) and smooth
+# kinetic scrolling across AppHomeScreen, AppSetup, AppMediaPlayer, and BluetoothHMI.
+HS_ROOT=/app/share/AppHomeScreen/qml_new2.0
+AS_ROOT="/app/share/App""Setup/qml_""new2.0"
+
+write_smooth() {
+  mkdir -p "$D/smooth"
+
+  cat > "$D/smooth/QMainScreenAnimation.qml" <<'EOF'
+import QtQuick 2.2
+import "common"
+import HMIEVENTS 1.0
+import AppHome_Enum 1.0
+
+Q_Item {
+    id: root
+    property Item opacityTarget: root.parent
+    property Item positionTarget: null
+    property int aniDuration: 205
+    signal scrTransitionComplete(bool _isComplete)
+
+    function startAnimation() {
+        if (AppHomeModel.preventScreenAnimation) {
+            return
+        }
+        if (!AppHomeModel.isStopAni) {
+            AppHomeModel.editHomeWidgetPos = 0
+            opacityTarget.opacity = 0.0
+            positionTarget.x = 56
+            opacityAnimator.start()
+            xAnimator.start()
+            positionTarget.enabled = false
+        } else {
+            xAnimator.stop()
+            opacityAnimator.stop()
+            opacityTarget.opacity = 1.0
+            positionTarget.x = 0
+            positionTarget.enabled = true
+        }
+    }
+
+    OpacityAnimator {
+        id: opacityAnimator
+        target: opacityTarget
+        from: 0.0
+        to: 1.0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+    }
+
+    XAnimator {
+        id: xAnimator
+        target: positionTarget
+        from: 56
+        to: 0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+        onRunningChanged: {
+            if (!running) {
+                scrTransitionComplete(true)
+                positionTarget.enabled = true
+            }
+        }
+    }
+
+    Connections {
+        target: AppHomeModel
+        onSwitchToOtherApp: {
+            xAnimator.stop()
+            opacityAnimator.stop()
+            opacityTarget.opacity = 1.0
+            positionTarget.x = 0
+        }
+    }
+
+    Component.onDestruction: {
+        AppHomeModel.isStopAni = false
+    }
+}
+EOF
+
+  cat > "$D/smooth/QPopupAnimationItem.qml" <<'EOF'
+import QtQuick 2.2
+import HMIEVENTS 1.0
+
+Item {
+    id: root
+    function startCloseAnimation() { fadeOut.running = true }
+    function startOpenAnimation() { fadeIn.running = true }
+    signal closePopupFinish()
+
+    opacity: 0
+    property int aniDuration: 165
+
+    OpacityAnimator {
+        id: fadeIn
+        target: root
+        from: 0.0
+        to: 1.0
+        easing.type: Easing.OutCubic
+        duration: root.aniDuration
+        running: false
+    }
+
+    OpacityAnimator {
+        id: fadeOut
+        target: root
+        from: 1.0
+        to: 0.0
+        easing.type: Easing.InCubic
+        duration: 135
+        running: false
+        onStopped: closePopupFinish()
+    }
+
+    Connections {
+        target: AppHomeModel
+        onSwitchToOtherApp: {
+            if (fadeOut.running) {
+                fadeOut.stop()
+                if (fadeOut.target) fadeOut.target.opacity = 0
+            }
+            if (fadeIn.running) {
+                fadeIn.stop()
+                if (fadeIn.target) fadeIn.target.opacity = 1
+            }
+        }
+    }
+}
+EOF
+
+  cat > "$D/smooth/QMainScrFadeInAnimation.qml" <<'EOF'
+import QtQuick 2.2
+import HMIEVENTS 1.0
+import AppHome_Enum 1.0
+
+Q_Item {
+    id: root
+    property Item opacityTarget: root.parent
+    property Item positionTarget: null
+    property int aniDuration: 220
+    signal scrTransitionComplete(bool _isComplete)
+
+    function startAnimation() {
+        if (AppHomeModel.preventScreenAnimation) return
+        if (!AppHomeModel.isStopAni) {
+            AppHomeModel.editHomeWidgetPos = 0
+            opacityTarget.opacity = 0.0
+            positionTarget.x = 0
+            positionTarget.scale = 1.018
+            opacityAnimator.start()
+            scaleAnimator.start()
+            positionTarget.enabled = false
+        } else {
+            scaleAnimator.stop()
+            opacityAnimator.stop()
+            opacityTarget.opacity = 1.0
+            positionTarget.x = 0
+            positionTarget.scale = 1.0
+            positionTarget.enabled = true
+        }
+    }
+
+    OpacityAnimator {
+        id: opacityAnimator
+        target: opacityTarget
+        from: 0.0
+        to: 1.0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+    }
+
+    ScaleAnimator {
+        id: scaleAnimator
+        target: positionTarget
+        from: 1.018
+        to: 1.0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+        onRunningChanged: {
+            if (!running) {
+                scrTransitionComplete(true)
+                positionTarget.enabled = true
+            }
+        }
+    }
+
+    Connections {
+        target: AppHomeModel
+        onSwitchToOtherApp: {
+            scaleAnimator.stop()
+            opacityAnimator.stop()
+            opacityTarget.opacity = 1.0
+            positionTarget.scale = 1.0
+        }
+    }
+
+    Component.onDestruction: {
+        AppHomeModel.isStopAni = false
+    }
+}
+EOF
+
+  cat > "$D/smooth/QListViewHomePage.qml" <<'EOF'
+import QtQuick 2.3
+
+ListView {
+    id: rootLsv
+    property real posDownX: 0
+    property real posUpX: 0
+    highlightMoveDuration: 220
+    highlightMoveVelocity: -1
+
+    onMovingChanged: {
+        if (rootLsv.moving) {
+            posDownX = contentX
+        }
+    }
+
+    onFlickStarted: {
+        posUpX = contentX
+        var distance = Math.abs(posUpX - posDownX)
+        if (distance < 34) {
+            cancelFlick()
+            returnToBounds()
+        }
+    }
+}
+EOF
+
+  cat > "$D/smooth/QSubListMenu.qml" <<'EOF'
+import QtQuick 2.0
+import "common"
+import HMIEVENTS 1.0
+import AppHome_Enum 1.0
+
+Item {
+    id: root
+    property int    selectIndex:    -1
+    property int    focusIndex:     0
+    property alias  listInteractive: lstview.interactive
+    property alias  model:           lstview.model
+    property alias  count:           lstview.count
+    property alias  contentY:        lstview.contentY
+    property alias  contentHeight:   lstview.contentHeight
+    property alias  contentX:        lstview.contentX
+    property alias  currentIndex:    lstview.currentIndex
+    property alias  currentItem:     lstview.currentItem
+    property alias  delegate:        lstview.delegate
+    property alias  interactive:     lstview.interactive
+    property alias  lstviewHight:    lstview.height
+    property real _Curv_AFactor: -0.00125
+    property real _Curv_BFactor: 435
+    property real _Curv_CFactor: 0
+    property real _Curv_YOffset: 20
+    signal itemClicked(var index)
+    signal movementEnded()
+
+    function calc_X(index) {
+        var currentY = calc_Y(index)
+        return ((_Curv_AFactor * currentY * (currentY - _Curv_BFactor))) + _Curv_CFactor
+    }
+
+    function calc_Y(index) {
+        return index * 112 - lstview.contentY - _Curv_YOffset
+    }
+
+    function calc_Visible(index) {
+        var currentY = calc_Y(index)
+        return !(currentY < -67 || currentY >= (ConstantModel.DELEGATE_SUBLIST_Y * 4.6))
+    }
+
+    function positionViewAtIndex(index, mode) {
+        lstview.positionViewAtIndex(index, mode)
+    }
+
+    ListView {
+        id: lstview
+        anchors.left: parent.left; anchors.leftMargin: 397
+        y: ConstantModel.LSTVIEW_SUB_Y
+        width: ConstantModel.LSTVIEW_SUB_WIDTH
+        height: 550
+        interactive: true
+        boundsBehavior: Flickable.DragAndOvershootBounds
+        snapMode: ListView.NoSnap
+        flickDeceleration: 2200
+        maximumFlickVelocity: 4600
+        clip: true
+        onMovementEnded: {
+            root.movementEnded()
+        }
+    }
+}
+EOF
+
+  cat > "$D/smooth/QHMI_ScreenAnimationItem.qml" <<'EOF'
+import QtQuick 2.2
+
+Item {
+    id: root
+    property Item target: null
+    property int aniDuration: 205
+    property bool isMusic: false
+
+    function startAnimation() {
+        if (!isMusic) {
+            target.opacity = 0.01
+            opacityAnimator.restart()
+        }
+        target.x = 56
+        xAnimator.restart()
+    }
+
+    OpacityAnimator {
+        id: opacityAnimator
+        target: root.target
+        from: 0.0
+        to: 1.0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+        alwaysRunToEnd: true
+    }
+
+    XAnimator {
+        id: xAnimator
+        target: root.target
+        from: 56
+        to: 0
+        duration: root.aniDuration
+        easing.type: Easing.OutCubic
+        alwaysRunToEnd: true
+    }
+}
+EOF
+
+  cat > "$D/smooth/QHMI_PopupAnimationItem.qml" <<'EOF'
+import QtQuick 2.2
+
+Item {
+    id: root
+    property int durationAnimation: 165
+    function startCloseAnimation() { fadeOut.running = true }
+    function startOpenAnimation() { fadeIn.running = true }
+    signal closePopupFinish
+    opacity: 0
+
+    OpacityAnimator {
+        id: fadeIn
+        target: root
+        from: 0.0
+        to: 1.0
+        duration: root.durationAnimation
+        easing.type: Easing.OutCubic
+        running: false
+    }
+
+    OpacityAnimator {
+        id: fadeOut
+        target: root
+        from: 1.0
+        to: 0.0
+        duration: 135
+        easing.type: Easing.InCubic
+        running: false
+        onStopped: closePopupFinish()
+    }
+}
+EOF
+
+  # Patch stock swipe & list physics cleanly in RAM (only when NOT already mounted, so we always read pristine stock!)
+  if [ -f "$HS_ROOT/HomeScreen/QHMI_HomeScreenMain_Advanced.qml" ] && ! is_mnt "$HS_ROOT/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"; then
+    sed -e 's/flickDeceleration:[[:space:]]*35000/flickDeceleration: 4200; highlightMoveDuration: 220; highlightMoveVelocity: -1; maximumFlickVelocity: 5400/' \
+        -e 's/pressDelay:[[:space:]]*currentIndex[[:space:]]*==[[:space:]]*0[[:space:]]*?[[:space:]]*0[[:space:]]*:[[:space:]]*100/pressDelay: currentIndex == 0 ? 0 : 32/' \
+        "$HS_ROOT/HomeScreen/QHMI_HomeScreenMain_Advanced.qml" > "$D/smooth/QHMI_HomeScreenMain_Advanced.qml"
+  fi
+  if [ -f "$HS_ROOT/component/QCustomizedMenuListAllowEmpty.qml" ] && ! is_mnt "$HS_ROOT/component/QCustomizedMenuListAllowEmpty.qml"; then
+    sed -e 's/flickDeceleration:[[:space:]]*50000/flickDeceleration: 4200; highlightMoveDuration: 220; highlightMoveVelocity: -1; maximumFlickVelocity: 5400/' \
+        -e 's/pressDelay:[[:space:]]*totalPagesDisplay[[:space:]]*>[[:space:]]*1[[:space:]]*?[[:space:]]*100[[:space:]]*:[[:space:]]*0/pressDelay: totalPagesDisplay > 1 ? 32 : 0/' \
+        "$HS_ROOT/component/QCustomizedMenuListAllowEmpty.qml" > "$D/smooth/QCustomizedMenuListAllowEmpty.qml"
+  fi
+  if [ -f "$HS_ROOT/component/QCustomizedMenuList.qml" ] && ! is_mnt "$HS_ROOT/component/QCustomizedMenuList.qml"; then
+    sed -e 's/flickDeceleration:[[:space:]]*2000/flickDeceleration: 4200; highlightMoveDuration: 220; highlightMoveVelocity: -1; maximumFlickVelocity: 5400/' \
+        "$HS_ROOT/component/QCustomizedMenuList.qml" > "$D/smooth/QCustomizedMenuList.qml"
+  fi
+  if [ -f "$HS_ROOT/component/common/QListVew.qml" ] && ! is_mnt "$HS_ROOT/component/common/QListVew.qml"; then
+    sed -e 's/boundsBehavior:/flickDeceleration: 2200; maximumFlickVelocity: 4600; boundsBehavior:/' \
+        -e 's/if(rootlsv\.count > numberItemInview){/if(false \&\& rootlsv.count > numberItemInview){/' \
+        "$HS_ROOT/component/common/QListVew.qml" > "$D/smooth/QListVew.qml"
+  fi
+  if [ -f "$MP_BASE/components/qhmi_listview/QHMI_ListViewCommon.qml" ] && ! is_mnt "$MP_BASE/components/qhmi_listview/QHMI_ListViewCommon.qml"; then
+    sed -e 's/orientation:[[:space:]]*ListView\.Vertical/orientation: ListView.Vertical; flickDeceleration: 2200; maximumFlickVelocity: 4600; boundsBehavior: Flickable.DragAndOvershootBounds/' \
+        "$MP_BASE/components/qhmi_listview/QHMI_ListViewCommon.qml" > "$D/smooth/QHMI_ListViewCommon.qml"
+  fi
+  if [ -f "$BT_BASE/General_Listview.qml" ] && ! is_mnt "$BT_BASE/General_Listview.qml"; then
+    sed -e 's/boundsBehavior[[:space:]]*:[[:space:]]*Flickable\.StopAtBounds/boundsBehavior: Flickable.DragAndOvershootBounds; flickDeceleration: 2200; maximumFlickVelocity: 4600/' \
+        -e 's/snapMode:[[:space:]]*ListView\.SnapToItem/snapMode: ListView.NoSnap/' \
+        "$BT_BASE/General_Listview.qml" > "$D/smooth/General_Listview.qml"
+  fi
+  if [ -f "$AS_ROOT/main.qml" ] && ! is_mnt "$AS_ROOT/main.qml"; then
+    sed -e 's/property int aniDuration:[[:space:]]*150/property int aniDuration: 205/' \
+        -e 's/property int startX:[[:space:]]*root\.width\/2/property int startX: 56/' \
+        -e 's/easing\.type:[[:space:]]*Easing\.InCubic/easing.type: Easing.OutCubic/g' \
+        -e 's/easing\.type:[[:space:]]*Easing\.OutQuad/easing.type: Easing.OutCubic/g' \
+        "$AS_ROOT/main.qml" > "$D/smooth/as_main.qml"
+  fi
+  if [ -f "$AS_ROOT/components/QHMI_ListView.qml" ] && ! is_mnt "$AS_ROOT/components/QHMI_ListView.qml"; then
+    sed -e 's/snapMode:[[:space:]]*ListView\.SnapToItem/snapMode: ListView.NoSnap; flickDeceleration: 2200; maximumFlickVelocity: 4600; boundsBehavior: Flickable.DragAndOvershootBounds/' \
+        "$AS_ROOT/components/QHMI_ListView.qml" > "$D/smooth/as_QHMI_ListView.qml"
+  fi
+  if [ -f "$AS_ROOT/components/common/Q_ListView.qml" ] && ! is_mnt "$AS_ROOT/components/common/Q_ListView.qml"; then
+    sed -e 's/snapMode:[[:space:]]*ListView\.SnapToItem/snapMode: ListView.NoSnap; flickDeceleration: 2200; maximumFlickVelocity: 4600; boundsBehavior: Flickable.DragAndOvershootBounds/' \
+        "$AS_ROOT/components/common/Q_ListView.qml" > "$D/smooth/as_Q_ListView.qml"
+  fi
+}
+
+do_smooth() {
+  if [ "$1" = "on" ]; then
+    write_smooth
+    bind_one "$D/smooth/QMainScreenAnimation.qml" "$HS_ROOT/component/QMainScreenAnimation.qml"
+    bind_one "$D/smooth/QPopupAnimationItem.qml" "$HS_ROOT/component/common/QPopupAnimationItem.qml"
+    bind_one "$D/smooth/QMainScrFadeInAnimation.qml" "$HS_ROOT/NMode/Component/QMainScrFadeInAnimation.qml"
+    bind_one "$D/smooth/QListViewHomePage.qml" "$HS_ROOT/component/QListViewHomePage.qml"
+    bind_one "$D/smooth/QSubListMenu.qml" "$HS_ROOT/component/QSubListMenu.qml"
+    bind_one "$D/smooth/QHMI_HomeScreenMain_Advanced.qml" "$HS_ROOT/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+    bind_one "$D/smooth/QCustomizedMenuListAllowEmpty.qml" "$HS_ROOT/component/QCustomizedMenuListAllowEmpty.qml"
+    bind_one "$D/smooth/QCustomizedMenuList.qml" "$HS_ROOT/component/QCustomizedMenuList.qml"
+    bind_one "$D/smooth/QListVew.qml" "$HS_ROOT/component/common/QListVew.qml"
+    bind_one "$D/smooth/QHMI_ScreenAnimationItem.qml" "$MP_BASE/components/common/QHMI_ScreenAnimationItem.qml"
+    bind_one "$D/smooth/QHMI_PopupAnimationItem.qml" "$MP_BASE/components/common/QHMI_PopupAnimationItem.qml"
+    bind_one "$D/smooth/QHMI_ListViewCommon.qml" "$MP_BASE/components/qhmi_listview/QHMI_ListViewCommon.qml"
+    bind_one "$D/smooth/General_Listview.qml" "$BT_BASE/General_Listview.qml"
+    bind_one "$D/smooth/as_main.qml" "$AS_ROOT/main.qml"
+    bind_one "$D/smooth/as_QHMI_ListView.qml" "$AS_ROOT/components/QHMI_ListView.qml"
+    bind_one "$D/smooth/as_Q_ListView.qml" "$AS_ROOT/components/common/Q_ListView.qml"
+    echo "material-extras: SMOOTH ON (Material 3 OutCubic 56px glides & 60 FPS kinetic swipe/scroll physics)" >>"$L"
+  else
+    unbind_one "$HS_ROOT/component/QMainScreenAnimation.qml"
+    unbind_one "$HS_ROOT/component/common/QPopupAnimationItem.qml"
+    unbind_one "$HS_ROOT/NMode/Component/QMainScrFadeInAnimation.qml"
+    unbind_one "$HS_ROOT/component/QListViewHomePage.qml"
+    unbind_one "$HS_ROOT/component/QSubListMenu.qml"
+    unbind_one "$HS_ROOT/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+    unbind_one "$HS_ROOT/component/QCustomizedMenuListAllowEmpty.qml"
+    unbind_one "$HS_ROOT/component/QCustomizedMenuList.qml"
+    unbind_one "$HS_ROOT/component/common/QListVew.qml"
+    unbind_one "$MP_BASE/components/common/QHMI_ScreenAnimationItem.qml"
+    unbind_one "$MP_BASE/components/common/QHMI_PopupAnimationItem.qml"
+    unbind_one "$MP_BASE/components/qhmi_listview/QHMI_ListViewCommon.qml"
+    unbind_one "$BT_BASE/General_Listview.qml"
+    unbind_one "$AS_ROOT/main.qml"
+    unbind_one "$AS_ROOT/components/QHMI_ListView.qml"
+    unbind_one "$AS_ROOT/components/common/Q_ListView.qml"
+    echo "material-extras: SMOOTH OFF" >>"$L"
+  fi
+}
+
 get_cfg() {
   _v=$(sed -n "s/^$1=\([01]\)$/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | tail -n 1)
   echo "${_v:-1}"
@@ -1696,11 +2154,13 @@ case "${1:-apply}" in
   media)    do_media    "${2:-on}" ;;
   home)     do_home     "${2:-on}" ;;
   homemain) do_homemain "${2:-on}" ;;
+  smooth)   do_smooth   "${2:-on}" ;;
   apply|*)
     [ "$(get_cfg MATERIAL_CALL)" = "1" ]     && do_call on     || do_call off
     [ "$(get_cfg MATERIAL_WIDGETS)" = "1" ]  && do_widgets on  || do_widgets off
     [ "$(get_cfg MATERIAL_MEDIA)" = "1" ]    && do_media on    || do_media off
     [ "$(get_cfg MATERIAL_HOME)" = "1" ]     && do_home on     || do_home off
     [ "$(get_cfg MATERIAL_HOMEMAIN)" = "1" ] && do_homemain on || do_homemain off
+    [ "$(get_cfg SMOOTH_UI)" = "1" ]         && do_smooth on   || do_smooth off
     ;;
 esac

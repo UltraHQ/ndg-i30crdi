@@ -284,7 +284,15 @@ Item {
         id: pageLoader
         x: 350; y: 98; width: parent.width - 374; height: parent.height - 106
         source: hub.inNav(hub.page) && hub.guard === "" ? hub.page : ""
-        onLoaded: { if (item && item.hasOwnProperty("hub")) item.hub = hub }
+        onLoaded: {
+            if (item && item.hasOwnProperty("hub")) item.hub = hub
+            pageEnterAnim.restart()
+        }
+        ParallelAnimation {
+            id: pageEnterAnim
+            NumberAnimation { target: pageLoader; property: "opacity"; from: 0.0; to: 1.0; duration: 165; easing.type: Easing.OutCubic }
+            NumberAnimation { target: pageLoader; property: "x"; from: 368; to: 350; duration: 180; easing.type: Easing.OutCubic }
+        }
     }
     Rectangle {
         id: guardP
